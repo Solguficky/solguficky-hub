@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  descriptionEditText,
   descriptionHtml,
+  descriptionSourceText,
   plainDescription,
   richDescription,
   visibleDescription,
@@ -109,6 +111,55 @@ describe("description markup", () => {
     // Жирный, охвативший цитату, закрывается перед ней и открывается внутри.
     expect(richDescription("<b>x<blockquote>y</blockquote>z</b>")).toBe(
       "<b>x</b></p><blockquote><b>y</b></blockquote><p><b>z</b>",
+    );
+  });
+});
+
+describe("description source and edit answer (PER-935)", () => {
+  it("shows the stored markup as it is and a legacy line as it was typed", () => {
+    expect(descriptionSourceText("<b>Свои</b> игры")).toBe("<b>Свои</b> игры");
+    // Старое описание простым текстом: `&amp;` вместо `&` человеку не
+    // показывается — иначе правка вернула бы его двойным экранированием.
+    expect(descriptionSourceText("5 < 7 & 8 > 3")).toBe("5 < 7 & 8 > 3");
+  });
+
+  it("takes an edited source back as markup, not as visible tags", () => {
+    const edited = "<b>Свои</b> игры\n<blockquote>и чай</blockquote>";
+    // Desktop копирует блок `<pre>` сообщением с сущностью `pre` на весь текст.
+    expect(
+      descriptionEditText(edited, [
+        { type: "pre", offset: 0, length: edited.length },
+      ]),
+    ).toBe(edited);
+  });
+
+  it("keeps a pasted plain line plain without a code block", () => {
+    const text = "Берём свои игры";
+    expect(
+      descriptionEditText(text, [
+        { type: "pre", offset: 0, length: text.length },
+      ]),
+    ).toBe(text);
+  });
+
+  it("keeps rich formatting of a typed answer that carries no markup", () => {
+    expect(
+      descriptionEditText("Свои игры", [
+        { type: "bold", offset: 0, length: 4 },
+      ]),
+    ).toBe("<b>Свои</b> игры");
+  });
+
+  it("escapes a line that does not fold into markup", () => {
+    expect(descriptionEditText("<b>не закрыт", [])).toBe("&lt;b&gt;не закрыт");
+    expect(descriptionEditText("5 < 7 & 8 > 3", [])).toBe(
+      "5 &lt; 7 &amp; 8 &gt; 3",
+    );
+  });
+
+  it("escapes a bare ampersand inside markup without losing its tags", () => {
+    expect(descriptionEditText("<b>Свои</b> & чужие", [])).toBe(
+      "<b>Свои</b> &amp; чужие",
     );
   });
 });

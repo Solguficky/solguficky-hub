@@ -112,11 +112,15 @@ const tokenPattern =
   /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
 /**
- * Разбор сохранённого описания. Строка, которая не складывается в разметку
- * из набора — незакрытый или чужой тег, перекрёст, — читается целиком как
- * старое описание простым текстом.
+ * Разбор строки как разметки из набора. `undefined` — теги не складываются:
+ * незакрытый или чужой тег, перекрёст, недопустимая вложенность. `tolerateBare`
+ * разрешает голые `<`, `>` и `&` в тексте: их он экранирует, а не отвергает
+ * строку целиком (правка исходника описания, PER-935).
  */
-function tokens(stored: string): Token[] {
+function parseTokens(
+  stored: string,
+  tolerateBare: boolean,
+): Token[] | undefined {
   const result: Token[] = [];
   const stack: Tag[] = [];
   let cursor = 0;
@@ -133,31 +137,52 @@ function tokens(stored: string): Token[] {
     if (tag !== undefined) {
       const name = tag as Tag;
       if (slash === "/") {
-        if (stack.pop() !== name) return legacy(stored);
+        if (stack.pop() !== name) return undefined;
         result.push({ kind: "close", tag: name });
       } else {
-        if (!nestable(stack, name)) return legacy(stored);
+        if (!nestable(stack, name)) return undefined;
         stack.push(name);
         result.push({ kind: "open", tag: name, html: whole });
       }
     } else if (href !== undefined) {
       if (!linkSchemes.test(href) || !nestable(stack, "a")) {
-        return legacy(stored);
+        return undefined;
       }
       stack.push("a");
       result.push({ kind: "open", tag: "a", html: whole });
     } else if (whole === "</a>") {
-      if (stack.pop() !== "a") return legacy(stored);
+      if (stack.pop() !== "a") return undefined;
       result.push({ kind: "close", tag: "a" });
     } else if (whole.length > 1) {
       text(whole);
+    } else if (tolerateBare) {
+      text(escapeHtml(whole));
     } else {
-      return legacy(stored);
+      return undefined;
     }
   }
-  if (stack.length > 0) return legacy(stored);
+  if (stack.length > 0) return undefined;
   text(stored.slice(cursor));
   return result;
+}
+
+function strictTokens(stored: string): Token[] | undefined {
+  return parseTokens(stored, false);
+}
+
+/** Разметка обратно в строку: теги как есть, текст уже экранирован. */
+function serializeTokens(parsed: readonly Token[]): string {
+  return parsed
+    .map((token) => (token.kind === "close" ? `</${token.tag}>` : token.html))
+    .join("");
+}
+
+/**
+ * Разбор сохранённого описания. Строка, которая не складывается в разметку
+ * из набора, читается целиком как старое описание простым текстом.
+ */
+function tokens(stored: string): Token[] {
+  return strictTokens(stored) ?? legacy(stored);
 }
 
 // Вложенность, которую Telegram не принимает: внутри кода и блока кода тегов
@@ -177,9 +202,7 @@ function legacy(stored: string): Token[] {
 
 /** Описание для сообщения с `parse_mode: HTML`: переносы строк — как есть. */
 export function plainDescription(stored: string): string {
-  return tokens(stored)
-    .map((token) => (token.kind === "close" ? `</${token.tag}>` : token.html))
-    .join("");
+  return serializeTokens(tokens(stored));
 }
 
 /** Видимый текст описания: без тегов, сущности HTML раскрыты. */
@@ -196,6 +219,47 @@ export function unescapeHtml(html: string): string {
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
     .replaceAll("&amp;", "&");
+}
+
+/**
+ * Исходник описания для вопроса правки. Разметка из набора отдаётся как есть,
+ * чтобы её можно было править и вернуть обратно; старое описание простым
+ * текстом отдаётся так, как человек его набрал, без `&amp;` вместо `&`.
+ */
+export function descriptionSourceText(stored: string): string {
+  const parsed = strictTokens(stored);
+  return parsed === undefined ? stored : serializeTokens(parsed);
+}
+
+// Копия блока `<pre>` в Telegram Desktop приходит сообщением с сущностью `pre`
+// (или `code`) на весь текст. Это обёртка вставки, а не оформление описания:
+// она не должна ни превращать обычную строку в блок кода, ни прятать разметку.
+const containerEntities = new Set<MessageEntity["type"]>(["pre", "code"]);
+
+/**
+ * Ответ на вопрос правки описания. Изменённый исходник, который складывается
+ * в разметку из набора, принимается как разметка, а не экранируется: человек
+ * правит блок из вопроса, и его теги — оформление, а не текст. Голые `<` и `&`
+ * в нём экранируются, а не отменяют разметку целиком. Всё остальное — обычная
+ * строка: текст с сущностями ответа, без обёртки вставки.
+ */
+export function descriptionEditText(
+  text: string,
+  entities: readonly MessageEntity[] = [],
+): string {
+  const rest = entities.filter(
+    (entity) =>
+      !(
+        entity.offset === 0 &&
+        entity.length === text.length &&
+        containerEntities.has(entity.type)
+      ),
+  );
+  const parsed = parseTokens(text, true);
+  if (parsed !== undefined && parsed.some((token) => token.kind === "open")) {
+    return serializeTokens(parsed);
+  }
+  return descriptionHtml(text, rest);
 }
 
 /**

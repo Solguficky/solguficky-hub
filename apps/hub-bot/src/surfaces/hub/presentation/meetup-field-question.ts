@@ -33,8 +33,8 @@ const questionMessageLimit = 4096;
 export type MeetupFieldQuestion = {
   text: string;
   // Только непустое поле: подсказка держит показанный исходник, чтобы ответ
-  // «как есть» прошёл без экранирования. Для описания это канонический
-  // HTML Telegram из `plainDescription`.
+  // «как есть» прошёл без экранирования. Для описания это исходник
+  // `descriptionSourceText`: разметка из набора или старое описание как набрано.
   source?: string;
   format?: "HTML";
 };
