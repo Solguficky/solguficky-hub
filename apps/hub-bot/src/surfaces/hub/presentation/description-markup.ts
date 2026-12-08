@@ -10,7 +10,7 @@ import { escapeHtml } from "./screens/kit.js";
 /** Предел видимого текста описания: запас под заголовок и статус плоской карточки. */
 export const descriptionLimit = 3000;
 
-type InlineTag = "b" | "i" | "u" | "s" | "tg-spoiler" | "code";
+type InlineTag = "b" | "i" | "u" | "s" | "tg-spoiler" | "code" | "tg-emoji";
 type BlockTag = "pre" | "blockquote";
 type Tag = InlineTag | BlockTag | "a";
 
@@ -27,11 +27,12 @@ export type TelegramMarkupEntity = {
   offset: number;
   length: number;
   url?: string | undefined;
+  custom_emoji_id?: string | undefined;
 };
 
-// `custom_emoji` здесь нет намеренно: Telegram разрешает свои эмодзи только
-// ботам с купленным username или Premium у владельца, поэтому остаётся его
-// обычный символ из текста — тот же фолбэк, что у описания сходки.
+// `custom_emoji` здесь нет: его тег несёт id сущности, а не имя, и он
+// включается только там, где это разрешено поведением экрана. Описание сходки
+// по-прежнему оставляет свой эмодзи обычным символом.
 const entityTags: Partial<Record<string, InlineTag | BlockTag>> = {
   bold: "b",
   italic: "i",
@@ -50,16 +51,36 @@ const linkSchemes = /^(https?|tg|mailto):/i;
 
 type Opening = { tag: Tag; html: string; end: number };
 
-function opening(entity: TelegramMarkupEntity): Opening | undefined {
+function opening(
+  entity: TelegramMarkupEntity,
+  customEmoji: boolean,
+): Opening | undefined {
   const end = entity.offset + entity.length;
   if (entity.type === "text_link") {
     return entity.url !== undefined && linkSchemes.test(entity.url)
       ? { tag: "a", html: `<a href="${escapeHtml(entity.url)}">`, end }
       : undefined;
   }
+  if (entity.type === "custom_emoji") {
+    return customEmoji && entity.custom_emoji_id !== undefined
+      ? {
+          tag: "tg-emoji",
+          html: `<tg-emoji emoji-id="${escapeHtml(entity.custom_emoji_id)}">`,
+          end,
+        }
+      : undefined;
+  }
   const tag = entityTags[entity.type];
   return tag === undefined ? undefined : { tag, html: `<${tag}>`, end };
 }
+
+export type DescriptionMarkupOptions = {
+  /**
+   * Свои эмодзи — `<tg-emoji emoji-id="…">`. По умолчанию они остаются
+   * обычным символом: так ведёт себя описание сходки (PER-902).
+   */
+  customEmoji?: boolean;
+};
 
 /**
  * Текст ответа с сущностями Telegram — в HTML Telegram. Смещения сущностей —
@@ -69,6 +90,7 @@ function opening(entity: TelegramMarkupEntity): Opening | undefined {
 export function descriptionHtml(
   text: string,
   entities: readonly TelegramMarkupEntity[] = [],
+  options: DescriptionMarkupOptions = {},
 ): string {
   const openings = entities
     .filter(
@@ -78,11 +100,18 @@ export function descriptionHtml(
         entity.offset + entity.length <= text.length,
     )
     .flatMap((entity) => {
-      const open = opening(entity);
+      const open = opening(entity, options.customEmoji === true);
       return open === undefined ? [] : [{ offset: entity.offset, open }];
     })
     // Внешняя сущность открывается раньше вложенной: при общем начале — длинная.
-    .sort((a, b) => a.offset - b.offset || b.open.end - a.open.end);
+    // Свой эмодзи — лист: при совпадении границ он открывается последним, иначе
+    // `<tg-emoji>` охватил бы жирный и Telegram отверг бы вложенность.
+    .sort(
+      (a, b) =>
+        a.offset - b.offset ||
+        b.open.end - a.open.end ||
+        Number(a.open.tag === "tg-emoji") - Number(b.open.tag === "tg-emoji"),
+    );
   const points = [
     ...new Set([
       0,
@@ -120,7 +149,7 @@ export function descriptionHtml(
 }
 
 const tokenPattern =
-  /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
+  /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|<tg-emoji emoji-id="([^"<>]*)">|<\/tg-emoji>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
 /**
  * Разбор сохранённого описания. Строка, которая не складывается в разметку
@@ -140,7 +169,7 @@ function tokens(stored: string): Token[] {
   for (const match of stored.matchAll(tokenPattern)) {
     text(stored.slice(cursor, match.index));
     cursor = match.index + match[0].length;
-    const [whole, slash, tag, href] = match;
+    const [whole, slash, tag, href, emojiId] = match;
     if (tag !== undefined) {
       const name = tag as Tag;
       if (slash === "/") {
@@ -160,6 +189,13 @@ function tokens(stored: string): Token[] {
     } else if (whole === "</a>") {
       if (stack.pop() !== "a") return legacy(stored);
       result.push({ kind: "close", tag: "a" });
+    } else if (emojiId !== undefined) {
+      if (!nestable(stack, "tg-emoji")) return legacy(stored);
+      stack.push("tg-emoji");
+      result.push({ kind: "open", tag: "tg-emoji", html: whole });
+    } else if (whole === "</tg-emoji>") {
+      if (stack.pop() !== "tg-emoji") return legacy(stored);
+      result.push({ kind: "close", tag: "tg-emoji" });
     } else if (whole.length > 1) {
       text(whole);
     } else {
@@ -175,7 +211,13 @@ function tokens(stored: string): Token[] {
 // нет, блок в блоке — отказ Bot API. Сущности ответа такой не дают, она
 // бывает только в старом описании простым текстом.
 function nestable(stack: readonly Tag[], tag: Tag): boolean {
-  if (stack.includes("code") || stack.includes("pre")) return false;
+  if (
+    stack.includes("code") ||
+    stack.includes("pre") ||
+    stack.includes("tg-emoji")
+  ) {
+    return false;
+  }
   return !(
     (tag === "pre" || tag === "blockquote") &&
     stack.includes("blockquote")

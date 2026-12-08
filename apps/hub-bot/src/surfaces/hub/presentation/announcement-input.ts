@@ -36,6 +36,7 @@ const EntitySchema = z.object({
   offset: z.number().int().nonnegative(),
   length: z.number().int().nonnegative(),
   url: z.string().optional(),
+  custom_emoji_id: z.string().optional(),
 });
 
 const PreviewSchema = z.object({

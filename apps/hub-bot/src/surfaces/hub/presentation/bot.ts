@@ -277,6 +277,7 @@ import {
   isCommunitySupergroup,
   parseCommunityPostLink,
   postTooLongError,
+  withCustomEmojiFallback,
 } from "./meetup-announcement.js";
 import {
   meetupStartLink,
@@ -2445,10 +2446,14 @@ async function handleMessage(
         };
         return;
       }
-      const preview = await ctx.reply(checked.html, { parse_mode: "HTML" });
+      const preview = await withCustomEmojiFallback(
+        checked.html,
+        (html) => ctx.reply(html, { parse_mode: "HTML" }),
+        announceCustomEmojiFallback(runtime, "edit preview"),
+      );
       const token = uuidToToken(pending.meetupId);
       const materialToken = uuidToToken(pending.materialId);
-      const print = announcementPrint(checked.html);
+      const print = announcementPrint(preview.html);
       const confirmation = await ctx.reply(
         [
           heading("Изменить текст анонса?"),
@@ -2460,7 +2465,7 @@ async function handleMessage(
           ),
         ].join("\n"),
         {
-          reply_parameters: { message_id: preview.message_id },
+          reply_parameters: { message_id: preview.value.message_id },
           parse_mode: "HTML",
           ...screenMark("meetup-text-edit-confirm"),
           reply_markup: confirmKeyboard({
@@ -6427,18 +6432,18 @@ async function handleCallback(
         }
         let editError: unknown;
         try {
-          await ctx.api.editMessageText(
-            pending.chatId,
-            pending.messageId,
+          await withCustomEmojiFallback(
             announcementPostText(pending.signature, pending.body),
-            {
-              ...screenMark("meetup-announcement-post"),
-              parse_mode: "HTML",
-              reply_markup: new InlineKeyboard().url(
-                pending.keyboard.text,
-                pending.keyboard.url,
-              ),
-            },
+            (html) =>
+              ctx.api.editMessageText(pending.chatId, pending.messageId, html, {
+                ...screenMark("meetup-announcement-post"),
+                parse_mode: "HTML",
+                reply_markup: new InlineKeyboard().url(
+                  pending.keyboard.text,
+                  pending.keyboard.url,
+                ),
+              }),
+            announceCustomEmojiFallback(runtime, "edit retry"),
           );
         } catch (cause) {
           editError = cause;
@@ -6666,18 +6671,23 @@ async function handleCallback(
         // вызов и CAS уже идут в общей критической секции.
         const signature = target.record.signature;
         try {
-          await ctx.api.editMessageText(
-            target.ref.chatId,
-            target.ref.messageId,
+          await withCustomEmojiFallback(
             announcementPostText(signature, preview.html),
-            {
-              ...screenMark("meetup-announcement-post"),
-              parse_mode: "HTML",
-              reply_markup: new InlineKeyboard().url(
-                target.record.keyboard.text,
-                target.record.keyboard.url,
+            (html) =>
+              ctx.api.editMessageText(
+                target.ref.chatId,
+                target.ref.messageId,
+                html,
+                {
+                  ...screenMark("meetup-announcement-post"),
+                  parse_mode: "HTML",
+                  reply_markup: new InlineKeyboard().url(
+                    target.record.keyboard.text,
+                    target.record.keyboard.url,
+                  ),
+                },
               ),
-            },
+            announceCustomEmojiFallback(runtime, "edit"),
           );
         } catch (cause) {
           // Сеть, 429 и 5xx — неопределённость: Telegram мог применить правку.
@@ -8609,6 +8619,19 @@ async function sendBroadcastConfirmation(
 // повторная доставка update несут тот же ключ, поэтому материал выводится из
 // него, а пост, уже отправленный до сбоя записи материала, — из памяти процесса.
 
+/** След явного фолбэка custom emoji: пост ушёл базовыми символами. */
+function announceCustomEmojiFallback(
+  runtime: BotRuntime,
+  operation: string,
+): (cause: unknown) => void {
+  return (cause) => {
+    runtime.logger.warn("announcement custom emoji fallback", {
+      operation,
+      error: cause instanceof Error ? cause.message : String(cause),
+    });
+  };
+}
+
 /** Текст анонса отдельным сообщением и кадр подтверждения под ним. */
 async function sendAnnouncementConfirmation(
   ctx: UpdateContext,
@@ -8617,12 +8640,14 @@ async function sendAnnouncementConfirmation(
   html: string,
   meetupTitle: string,
 ): Promise<void> {
-  const preview = await ctx.reply(html, { parse_mode: "HTML" });
+  const preview = await withCustomEmojiFallback(html, (text) =>
+    ctx.reply(text, { parse_mode: "HTML" }),
+  );
   const token = uuidToToken(meetupId);
   await ctx.reply(
     `${heading("Опубликовать анонс?")}\n\n${subjectLine(meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы».")}`,
     {
-      reply_parameters: { message_id: preview.message_id },
+      reply_parameters: { message_id: preview.value.message_id },
       parse_mode: "HTML",
       ...screenMark("meetup-announcement-confirm"),
       reply_markup: confirmKeyboard({
@@ -8631,7 +8656,7 @@ async function sendAnnouncementConfirmation(
           token,
           version,
           announcementKey(),
-          announcementPrint(html),
+          announcementPrint(preview.html),
         ),
         noData: cancelAnnouncementData(token),
         irreversible: true,
@@ -8976,19 +9001,20 @@ async function publishMeetupAnnouncement(
   const organizer = ctx.from?.first_name ?? "Организатор";
   if (messageId === undefined) {
     try {
-      const posted = await ctx.api.sendMessage(
-        chat.chatId,
+      const posted = await withCustomEmojiFallback(
         announcementPostText(organizer, body ?? ""),
-        {
-          ...screenMark("meetup-announcement-post"),
-          parse_mode: "HTML",
-          reply_markup: new InlineKeyboard().url(
-            "Открыть сходку",
-            meetupStartLink(ctx.me.username, meetupId),
-          ),
-        },
+        (html) =>
+          ctx.api.sendMessage(chat.chatId, html, {
+            ...screenMark("meetup-announcement-post"),
+            parse_mode: "HTML",
+            reply_markup: new InlineKeyboard().url(
+              "Открыть сходку",
+              meetupStartLink(ctx.me.username, meetupId),
+            ),
+          }),
+        announceCustomEmojiFallback(runtime, "publish"),
       );
-      messageId = posted.message_id;
+      messageId = posted.value.message_id;
     } catch (cause) {
       if (communityRightsError(cause)) {
         await showRefusal(

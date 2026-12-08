@@ -42,7 +42,9 @@ export function announcementHtml(
       ? [{ ...entity, offset: start - lead, length: stop - start }]
       : [];
   });
-  return descriptionHtml(text.slice(lead, end), adjusted);
+  return descriptionHtml(text.slice(lead, end), adjusted, {
+    customEmoji: true,
+  });
 }
 
 /**
@@ -57,6 +59,50 @@ export function announcementBodyCheck(
   return checked.kind === "ok"
     ? { kind: "ok", html: announcementHtml(text, entities) }
     : checked;
+}
+
+/**
+ * Свои эмодзи в HTML анонса — тег `<tg-emoji emoji-id="…">`. Фолбэк снимает
+ * только эти теги: базовый символ и вся остальная разметка остаются.
+ */
+export function withoutCustomEmoji(html: string): string {
+  return html.replace(/<tg-emoji[^>]*>|<\/tg-emoji>/g, "");
+}
+
+/**
+ * Отказ Telegram по недоступности custom emoji: истёк Premium владельца,
+ * ограничение целевого чата или недопустимый id. Коды в ответах разные
+ * (`CUSTOM_EMOJI_INVALID`, `CUSTOM_EMOJIS_NOT_ALLOWED`,
+ * `ENTITY_CUSTOM_EMOJI_INVALID`, `PREMIUM_ACCOUNT_REQUIRED`), поэтому смотрим
+ * на описание, а не на одно значение.
+ */
+export function customEmojiError(cause: unknown): boolean {
+  return (
+    cause instanceof GrammyError &&
+    /(?:custom[ _-]?emoji|tg-emoji|tg:\/\/emoji|emoji-id|premium_account_required)/i.test(
+      cause.description,
+    )
+  );
+}
+
+/**
+ * Отправка с явным фолбэком: если Telegram отказал из-за custom emoji, тот же
+ * текст уходит ещё раз без тегов `<tg-emoji>`, с базовыми символами. Отказ,
+ * не связанный с custom emoji, и отказ повторной отправки пробрасываются.
+ */
+export async function withCustomEmojiFallback<T>(
+  html: string,
+  send: (html: string) => Promise<T>,
+  onFallback?: (cause: unknown) => void,
+): Promise<{ value: T; html: string }> {
+  try {
+    return { value: await send(html), html };
+  } catch (cause) {
+    const fallback = withoutCustomEmoji(html);
+    if (!customEmojiError(cause) || fallback === html) throw cause;
+    onFallback?.(cause);
+    return { value: await send(fallback), html: fallback };
+  }
 }
 
 /** Ключ действия: 12 знаков uuid — 72 бита, в кнопку укладывается с запасом. */

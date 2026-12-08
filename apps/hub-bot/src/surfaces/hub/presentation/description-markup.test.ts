@@ -111,4 +111,34 @@ describe("description markup", () => {
       "<b>x</b></p><blockquote><b>y</b></blockquote><p><b>z</b>",
     );
   });
+
+  it("keeps custom emoji as base text unless the caller asks for tg-emoji", () => {
+    const entities = [
+      {
+        type: "custom_emoji",
+        offset: 0,
+        length: 2,
+        custom_emoji_id: "5368324170671202286",
+      },
+    ];
+    expect(descriptionHtml("🎲 Игры", entities)).toBe("🎲 Игры");
+    expect(descriptionHtml("🎲 Игры", entities, { customEmoji: true })).toBe(
+      '<tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji> Игры',
+    );
+    expect(
+      visibleDescription(
+        '<tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji> Игры',
+      ),
+    ).toBe("🎲 Игры");
+  });
+
+  it("opens a custom emoji after the emphasis with the same range", () => {
+    const entities = [
+      { type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "1" },
+      { type: "bold", offset: 0, length: 2 },
+    ];
+    expect(descriptionHtml("🎲", entities, { customEmoji: true })).toBe(
+      '<b><tg-emoji emoji-id="1">🎲</tg-emoji></b>',
+    );
+  });
 });

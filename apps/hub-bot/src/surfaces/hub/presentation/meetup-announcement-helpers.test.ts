@@ -10,9 +10,12 @@ import {
   communityMessageLink,
   communityRightsError,
   createAnnouncementPosts,
+  customEmojiError,
   isCommunitySupergroup,
   parseCommunityPostLink,
   postTooLongError,
+  withCustomEmojiFallback,
+  withoutCustomEmoji,
 } from "./meetup-announcement.js";
 
 const meetupId = "01800000-0000-7000-8000-000000000001";
@@ -21,6 +24,15 @@ function tooLong(): GrammyError {
   return new GrammyError(
     "Bad Request: message is too long",
     { ok: false, error_code: 400, description: "message is too long" },
+    "sendMessage",
+    {},
+  );
+}
+
+function refusal(description: string): GrammyError {
+  return new GrammyError(
+    `Bad Request: ${description}`,
+    { ok: false, error_code: 400, description },
     "sendMessage",
     {},
   );
@@ -185,12 +197,83 @@ describe("анонс сходки в чат сообщества", () => {
     ).toEqual({ kind: "ok", html: "<b>жирно</b>" });
   });
 
-  it("custom emoji остаётся обычным символом: согласованный фолбэк", () => {
+  it("custom emoji идёт через tg-emoji, сохраняя базовый символ", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        {
+          type: "custom_emoji",
+          offset: 0,
+          length: 2,
+          custom_emoji_id: "5368324170671202286",
+        },
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: '<tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji> <b>Игры</b>',
+    });
+  });
+
+  it("custom emoji без id остаётся обычным символом", () => {
     expect(
       announcementBodyCheck("🎲 Игры", [
         { type: "custom_emoji", offset: 0, length: 2 },
         { type: "bold", offset: 3, length: 4 },
       ]),
     ).toEqual({ kind: "ok", html: "🎲 <b>Игры</b>" });
+  });
+
+  it("предел считает видимый текст без tg-emoji", () => {
+    expect(
+      announcementFits(
+        "Иван",
+        '<tg-emoji emoji-id="1">🎲</tg-emoji>'.repeat(2044),
+      ),
+    ).toBe(true);
+    expect(
+      announcementFits(
+        "Иван",
+        '<tg-emoji emoji-id="1">🎲</tg-emoji>'.repeat(2045),
+      ),
+    ).toBe(false);
+  });
+
+  it("узнаёт отказ Telegram по custom emoji и снимает только его теги", () => {
+    for (const description of [
+      "CUSTOM_EMOJI_INVALID",
+      "CUSTOM_EMOJI_NOT_ALLOWED",
+      "CUSTOM_EMOJIS_NOT_ALLOWED",
+      "ENTITY_CUSTOM_EMOJI_INVALID",
+      "PREMIUM_ACCOUNT_REQUIRED",
+      "Bad Request: can't parse entities: custom emoji is not allowed",
+    ]) {
+      expect(customEmojiError(refusal(description))).toBe(true);
+    }
+    expect(customEmojiError(tooLong())).toBe(false);
+    expect(customEmojiError(new Error("CUSTOM_EMOJI_INVALID"))).toBe(false);
+    expect(
+      withoutCustomEmoji(
+        '<b>до</b> <tg-emoji emoji-id="1">🎲</tg-emoji> <i>после</i>',
+      ),
+    ).toBe("<b>до</b> 🎲 <i>после</i>");
+  });
+
+  it("повторяет отправку без custom emoji только на его отказе", async () => {
+    const sent: string[] = [];
+    const fallback = await withCustomEmojiFallback(
+      '<tg-emoji emoji-id="1">🎲</tg-emoji>',
+      async (html) => {
+        sent.push(html);
+        if (sent.length === 1) throw refusal("CUSTOM_EMOJI_NOT_ALLOWED");
+        return "ok";
+      },
+    );
+    expect(fallback.html).toBe("🎲");
+    expect(sent).toEqual(['<tg-emoji emoji-id="1">🎲</tg-emoji>', "🎲"]);
+    await expect(
+      withCustomEmojiFallback("простой", async () => {
+        throw refusal("CUSTOM_EMOJI_NOT_ALLOWED");
+      }),
+    ).rejects.toBeInstanceOf(GrammyError);
   });
 });

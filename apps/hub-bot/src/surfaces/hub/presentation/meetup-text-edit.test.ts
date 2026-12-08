@@ -204,6 +204,7 @@ type TestEntity = {
   offset: number;
   length: number;
   url?: string;
+  custom_emoji_id?: string;
 };
 
 function replyUpdate(
@@ -402,12 +403,17 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(editPayload.text).toBe(`<b>${recordedSignature}:</b>\n\n${html}`);
   });
 
-  it("custom emoji falls back to its usual symbol on edit", async () => {
+  it("carries custom emoji through preview and edit", async () => {
     const h = setup();
     const text = "Игры 🎲";
     const entities: TestEntity[] = [
       { type: "bold", offset: 0, length: 4 },
-      { type: "custom_emoji", offset: 5, length: 2 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "5368324170671202286",
+      },
     ];
     const confirm = await openConfirmationFor(
       h,
@@ -418,8 +424,55 @@ describe("meetup announcement text edit (PER-926)", () => {
     await h.bot.handleUpdate(confirm());
     const editPayload = editCalls(h.calls)[0]?.payload as { text?: string };
     expect(editPayload.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>`,
+    );
+  });
+
+  it("falls back to the base emoji when Telegram refuses custom emoji on edit", async () => {
+    let failed = false;
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "editMessageText" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji") &&
+          !failed
+        ) {
+          failed = true;
+          return telegramError("CUSTOM_EMOJI_NOT_ALLOWED");
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(2);
+    const firstEdit = edits[0]?.payload as { text?: string };
+    const secondEdit = edits[1]?.payload as { text?: string };
+    expect(firstEdit.text).toContain("<tg-emoji");
+    expect(secondEdit.text).toBe(
       `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
     );
+    expect(
+      h.records.some(
+        (record) => record.message === "material text edit confirmed",
+      ),
+    ).toBe(true);
   });
 
   it("rechecks rights on confirmation so a former organizer cannot edit", async () => {
