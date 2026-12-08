@@ -234,7 +234,7 @@ describe("inspectCall", () => {
     expect(confirm([[key("✔️ Да, отменить сходку"), key("✖️ Нет")]])).toEqual([]);
     expect(
       confirm([
-        [{ text: "Открыть источник ↗", url: "https://t.me/c/1/2" }],
+        [{ text: "Открыть источник", url: "https://t.me/c/1/2" }],
         [key("✔️ Да, прикрепить"), key("✖️ Нет")],
       ]),
     ).toEqual([]);
@@ -511,7 +511,7 @@ describe("inspectCall", () => {
     ).toEqual(["nav"]);
   });
 
-  it("requires links marked with ↗ and only them under a no-access frame with a way out", () => {
+  it("requires links without the manual sign under a no-access frame with a way out", () => {
     const link = (text: string): Key => ({ text, url: "https://t.me/x_bot" });
     const linked = (rows: Key[][]) =>
       rulesOf(
@@ -519,18 +519,18 @@ describe("inspectCall", () => {
         screen("no-access-link", "<b>Заявка ждёт проверки</b>", rows),
       );
 
-    expect(linked([[link("Бот аукциона ↗")]])).toEqual([]);
+    expect(linked([[link("Бот аукциона")]])).toEqual([]);
     // Кадр со ссылкой, потерявший её, не проходит за кадр без выхода.
     expect(linked([])).toEqual(["nav"]);
-    expect(linked([[link("Бот аукциона")]])).toEqual(["nav"]);
-    expect(linked([[link("Бот аукциона ↗")], [key("‹ Сходки")]])).toEqual([
+    expect(linked([[link("Бот аукциона ↗")]])).toEqual(["nav"]);
+    expect(linked([[link("Бот аукциона")], [key("‹ Сходки")]])).toEqual([
       "nav",
     ]);
     // Под кадром без выхода ссылка по-прежнему нарушение.
     expect(
       rulesOf(
         "sendMessage",
-        screen("no-access", "<b>Доступ закрыт</b>", [[link("Бот аукциона ↗")]]),
+        screen("no-access", "<b>Доступ закрыт</b>", [[link("Бот аукциона")]]),
       ),
     ).toEqual(["nav"]);
   });

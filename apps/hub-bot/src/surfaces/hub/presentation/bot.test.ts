@@ -47,11 +47,7 @@ import type {
   SourceChannelAdministrator,
 } from "../identity/port.js";
 import type { MeetupSnapshot, Meetups } from "../meetups/port.js";
-import type {
-  CategoryState,
-  MeetupCategory,
-  Notifications,
-} from "../notifications/port.js";
+import type { Notifications } from "../notifications/port.js";
 import { createBot } from "./bot.js";
 import { managerCommands } from "./commands.js";
 import { tokenToUuid, uuidToToken } from "./meetup-deep-link.js";
@@ -2695,7 +2691,7 @@ describe("presentation adapter", () => {
         inline_keyboard: [
           [
             {
-              text: "Написать в поддержку ↗",
+              text: "Написать в поддержку",
               url: "https://t.me/solguficky_support_bot?start=hub",
             },
           ],
@@ -3767,10 +3763,10 @@ describe("presentation adapter", () => {
         const payload = JSON.stringify(calls.at(-1)?.payload);
         if (hasUsername) {
           expect(payload).toContain("https://t.me/ivan_p");
-          expect(payload).toContain("Профиль ↗");
+          expect(payload).toContain("Профиль");
         } else {
           expect(payload).not.toContain("https://t.me/");
-          expect(payload).not.toContain("Профиль ↗");
+          expect(payload).not.toContain("Профиль");
         }
       },
     );
@@ -6236,7 +6232,7 @@ describe("presentation adapter", () => {
       );
     });
 
-    // Ряд «Написать в поддержку ↗» стоит над «‹ Меню», когда адрес бота
+    // Ряд «Написать в поддержку» стоит над «‹ Меню», когда адрес бота
     // поддержки задан, и ведёт в него с меткой поверхности (PER-625, ADR-068).
     it("puts the support row above the menu exit in the help", async () => {
       const { bot, calls } = createHarness(
@@ -6256,7 +6252,7 @@ describe("presentation adapter", () => {
             [{ text: "Что нового", callback_data: "v1:wn" }],
             [
               {
-                text: "Написать в поддержку ↗",
+                text: "Написать в поддержку",
                 url: "https://t.me/solguficky_support_bot?start=hub",
               },
             ],
@@ -7973,6 +7969,15 @@ function screen(call: RecordedCall | undefined): RenderedScreen {
   return (call?.payload ?? {}) as RenderedScreen;
 }
 
+// Карточка идёт rich-сообщением: её HTML лежит в `rich_message`, а не в
+// `text`. Обычный кадр читается из `text`.
+function shownHtml(call: RecordedCall | undefined): string {
+  const payload = call?.payload as
+    | { text?: string; rich_message?: { html?: string } }
+    | undefined;
+  return payload?.text ?? payload?.rich_message?.html ?? "";
+}
+
 describe("notification frames", () => {
   const token = "AZjypHwefTqbIU-OEqs0zw";
   const meetupId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cf";
@@ -8055,10 +8060,10 @@ describe("notification frames", () => {
     );
   });
 
-  // Подписка — экран исхода (PER-472, решение владельца 10 октября 2026
-  // года): исход в заголовке, сходка в кавычках, «Настроить уведомления» над
-  // выходом к сходке. Сообщение правится на месте, нового нет.
-  it("answers a subscription press with an outcome screen", async () => {
+  // Подписка правит карточку и клавиатуру на месте (PER-938, пересматривает
+  // экран исхода PER-472): исход виден на самой карточке, лишнего перехода
+  // «‹ Сходка» нет, настройки сходки остаются её кнопкой.
+  it("updates the card and keyboard in place after subscribing", async () => {
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
       meetup,
@@ -8075,17 +8080,17 @@ describe("notification frames", () => {
     );
     expect(calls[1]?.method).toBe("editMessageText");
     const shown = screen(calls[1]);
-    expect(shown.text).toBe(
-      "<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>",
-    );
-    expect(shown.reply_markup?.inline_keyboard).toEqual([
-      [
-        {
-          text: "Настроить уведомления",
-          callback_data: `v1:notify:settings:${token}`,
-        },
-      ],
-      [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
+    expect(shownHtml(calls[1])).toContain("Настолки у Лёши");
+    expect(shownHtml(calls[1])).not.toContain("Подписка включена");
+    expect(shown.reply_markup?.inline_keyboard[1]).toEqual([
+      {
+        text: "🔕 Отписаться",
+        callback_data: `v1:notify:sub:${token}:0`,
+      },
+      {
+        text: "⚙️ Уведомления сходки",
+        callback_data: `v1:notify:settings:${token}`,
+      },
     ]);
   });
 
@@ -8119,8 +8124,9 @@ describe("notification frames", () => {
     );
   });
 
-  // Отписка устроена так же, без продолжения: настраивать больше нечего.
-  it("answers an unsubscription press with an outcome screen", async () => {
+  // Отписка устроена так же: карточка сразу показывает прежнюю кнопку
+  // подписки, а не экран исхода.
+  it("updates the card and keyboard in place after unsubscribing", async () => {
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
       meetup,
@@ -8129,153 +8135,16 @@ describe("notification frames", () => {
     const { bot, calls } = createHarness(resolvedIdentity(), { execute });
     await bot.init();
     await bot.handleUpdate(callbackUpdate(`v1:notify:sub:${token}:0`));
+    expect(calls[1]?.method).toBe("editMessageText");
     const shown = screen(calls[1]);
-    expect(shown.text).toBe(
-      "<b>Подписка выключена</b>\n\n<b>Настолки у Лёши</b>\n\nУведомления по этой сходке больше не придут.",
-    );
-    expect(shown.reply_markup?.inline_keyboard).toEqual([
-      [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
-    ]);
-  });
-
-  // Из одной кнопки не видно, что даёт подписка (PER-402): ответ на неё
-  // называет, что будет приходить, и куда идти за выключенным напоминанием.
-  describe("subscription note", () => {
-    // Полезная нагрузка записана как unknown: заметка подписки — экран исхода
-    // с текстом, карточка идёт rich-сообщением, а отсутствие поля даёт пустую
-    // строку, а не падение.
-    const cardHtml = (call: RecordedCall | undefined): string => {
-      const payload = call?.payload as
-        | { text?: string; rich_message?: { html?: string } }
-        | undefined;
-      return payload?.text ?? payload?.rich_message?.html ?? "";
-    };
-    const allCategories = (
-      enabled: Partial<Record<MeetupCategory, boolean>>,
-    ): CategoryState<MeetupCategory>[] =>
-      (["changes", "material", "reminder", "organizer"] as const).map(
-        (category) => ({ category, enabled: enabled[category] ?? false }),
-      );
-    const subscribe = async (
-      result: Awaited<ReturnType<Dispatcher["execute"]>>,
-      data = `v1:notify:sub:${token}:1`,
-    ): Promise<string> => {
-      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue(result);
-      const { bot, calls } = createHarness(resolvedIdentity(), { execute });
-      await bot.init();
-      await bot.handleUpdate(callbackUpdate(data));
-      return cardHtml(calls[1]);
-    };
-
-    it("lists what will come and points to the disabled reminder", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: true },
-          { category: "material", enabled: true },
-          { category: "reminder", enabled: false },
-          { category: "organizer", enabled: true },
-        ],
-      });
-      expect(html).toContain(
-        "<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>\n\nПо этой сходке будут приходить: изменения данных и статуса, новые материалы, сообщения организатора.",
-      );
-      expect(html).toContain(
-        "Напоминание перед началом выключено, включить его можно в «Уведомлениях сходки».",
-      );
-    });
-
-    // Перечень берётся из действующих значений: включённое заранее напоминание
-    // входит в список, выключенные материалы из него выпадают.
-    it("follows the effective values rather than product defaults", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: true },
-          { category: "material", enabled: false },
-          { category: "reminder", enabled: true },
-          { category: "organizer", enabled: true },
-        ],
-      });
-      expect(html).toContain(
-        "будут приходить: изменения данных и статуса, напоминание перед началом, сообщения организатора.",
-      );
-      expect(html).not.toContain("новые материалы");
-      expect(html).not.toContain("Напоминание перед началом выключено");
-    });
-
-    it("says nothing will come when every category is off", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: false },
-          { category: "material", enabled: false },
-          { category: "reminder", enabled: false },
-          { category: "organizer", enabled: false },
-        ],
-      });
-      expect(html).toContain("<b>Подписка включена</b>");
-      expect(html).toContain(
-        "По этой сходке сейчас ничего не приходит: все категории выключены.",
-      );
-      expect(html).toContain("Включить их можно в «Уведомлениях сходки».");
-    });
-
-    // Пропуск категории в ответе неотличим от «выключено»: пояснения тогда
-    // нет вовсе, а не «ничего не приходит».
-    it.each([
-      ["an empty", []],
-      ["an incomplete", [{ category: "changes" as const, enabled: true }]],
-    ])(
-      "explains nothing for %s category snapshot",
-      async (_name, categories) => {
-        const html = await subscribe({
-          kind: "meetup-card",
-          meetup,
-          subscribed: true,
-          categories,
-        });
-        expect(html).toBe("<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>");
+    expect(shownHtml(calls[1])).toContain("Настолки у Лёши");
+    expect(shownHtml(calls[1])).not.toContain("Подписка выключена");
+    expect(shown.reply_markup?.inline_keyboard[1]).toEqual([
+      {
+        text: "🔔 Подписаться на сходку",
+        callback_data: `v1:notify:sub:${token}:1`,
       },
-    );
-
-    it("explains no categories on unsubscribing or on a plain card view", async () => {
-      const everything = allCategories({
-        changes: true,
-        material: true,
-        organizer: true,
-      });
-      const unsubscribed = await subscribe(
-        {
-          kind: "meetup-card",
-          meetup,
-          subscribed: false,
-          categories: everything,
-        },
-        `v1:notify:sub:${token}:0`,
-      );
-      expect(unsubscribed).toContain("<b>Подписка выключена</b>");
-      expect(unsubscribed).not.toContain("будут приходить");
-      // Категории в результате есть, но заметка — ответ на нажатие, а не
-      // свойство карточки: просмотр её не показывает.
-      const viewed = await subscribe(
-        {
-          kind: "meetup-card",
-          meetup,
-          subscribed: true,
-          categories: everything,
-        },
-        `v1:view:${token}`,
-      );
-      expect(viewed).toContain("Настолки у Лёши");
-      expect(viewed).not.toContain("Подписка включена");
-    });
+    ]);
   });
 
   // Кадр настроек кнопки подписки не несёт: действие живёт в карточке, и макет

@@ -185,11 +185,7 @@ import type {
   MeetupSnapshot,
   MeetupSummary,
 } from "../meetups/port.js";
-import type {
-  CategoryState,
-  MeetupCategory,
-  NotificationCategory,
-} from "../notifications/port.js";
+import type { NotificationCategory } from "../notifications/port.js";
 import {
   parseAnnouncementMedia,
   parsePreviewText,
@@ -726,7 +722,7 @@ export type BotRuntime = {
   // `s_<код>`. Нет — экран отдаёт только ссылку в бот хаба.
   auctionBotUsername?: string;
   // Имя бота поддержки без «@»: «Помощь» и кадр ожидания допуска несут
-  // ссылку «Написать в поддержку ↗» (PER-625). Нет — ни ряда, ни кнопки.
+  // ссылку «Написать в поддержку» (PER-625). Нет — ни ряда, ни кнопки.
   supportBotUsername?: string;
   // Данные сборки образа (PER-736): строку версии «Помощь» показывает
   // мейнтейнеру. Нет — версия называется локальной сборкой.
@@ -7559,9 +7555,11 @@ async function handleCallback(
       });
       return;
     }
-    // Подписка и отписка отвечают экраном исхода (PER-472, решение владельца
-    // 10 октября 2026 года): исход не стоит над карточкой, а карточку человек
-    // открывает возвратом «‹ Сходка» и видит на ней обновлённую кнопку.
+    // Подписка и отписка правят карточку и клавиатуру на месте (PER-938,
+    // пересматривает решение владельца 10 октября 2026 года): отдельный экран
+    // исхода требовал лишнего перехода «‹ Сходка» ради той же кнопки, которую
+    // человек только что нажал. Состояние видно на самой карточке, а настройки
+    // сходки остаются её кнопкой.
     if (action.kind === "notify-subscription") {
       const meetupId = tokenToUuid(action.token);
       const result = await runtime.dispatcher.execute({
@@ -7569,22 +7567,15 @@ async function handleCallback(
         intent: "set-meetup-subscription",
         meetupId,
         subscribed: action.subscribed,
+        withCard: true,
         ...rpcCall(ctx, useCase),
       });
       if (result.kind === "meetup-card") {
-        // Пояснение разовое: оно отвечает на нажатие и при следующем открытии
-        // карточки не повторяется, чтобы подписанному не читать его каждый
-        // раз. Поэтому его собирает этот обработчик, а не рендер карточки.
-        await showScreen(
+        await renderMeetupCard(
           ctx,
-          subscriptionOutcomeScreen(
-            action.token,
-            result.meetup.title,
-            action.subscribed,
-            action.subscribed && result.categories !== undefined
-              ? subscriptionExplanation(result.categories)
-              : undefined,
-          ),
+          result,
+          true,
+          runtime.presentation ?? "rich",
         );
       } else if (result.kind === "meetup-not-found") {
         await renderMeetupCard(
@@ -7790,7 +7781,7 @@ function materialConfirmationKeyboard(
     ),
     noData: materialsDeclineData(origin, meetupToken),
     ...(source.kind === "message-link"
-      ? { lead: { text: "Открыть источник ↗", url: source.url } }
+      ? { lead: { text: "Открыть источник", url: source.url } }
       : {}),
   });
 }
@@ -8889,7 +8880,7 @@ async function publishMeetupAnnouncement(
           ...screenMark("meetup-announcement-post"),
           parse_mode: "HTML",
           reply_markup: new InlineKeyboard().url(
-            "Открыть сходку ↗",
+            "Открыть сходку",
             meetupStartLink(ctx.me.username, meetupId),
           ),
         },
@@ -8956,7 +8947,7 @@ async function publishMeetupAnnouncement(
       meetupId,
       signature: organizer,
       keyboard: {
-        text: "Открыть сходку ↗",
+        text: "Открыть сходку",
         url: meetupStartLink(ctx.me.username, meetupId),
       },
     });
@@ -10616,76 +10607,6 @@ async function openNextMeetup(
     useCase,
     meetupId: nearest.id,
   });
-}
-
-const meetupCategoryOrder: readonly MeetupCategory[] = [
-  "changes",
-  "material",
-  "reminder",
-  "organizer",
-];
-
-// Экран исхода подписки (дизайн-код, «Уведомления»): исход в заголовке,
-// название сходки в кавычках, у подписки — пояснение, что будет приходить, и
-// «Настроить уведомления» над выходом: настройки сходки — продолжение начатого.
-// Выход — «‹ Сходка»; возврат из настроек ведёт к карточке, как
-// всегда.
-function subscriptionOutcomeScreen(
-  token: string,
-  title: string,
-  subscribed: boolean,
-  explanation: string | undefined,
-): ShownScreen {
-  const keyboard = new InlineKeyboard();
-  if (subscribed) {
-    keyboard.text("Настроить уведомления", `v1:notify:settings:${token}`);
-  }
-  return {
-    id: "outcome",
-    text: outcomeText(
-      [
-        subscribed ? "Подписка включена." : "Подписка выключена.",
-        subscribed
-          ? explanation
-          : "Уведомления по этой сходке больше не придут.",
-      ]
-        .filter((part) => part !== undefined)
-        .join(" "),
-      meetupTitleLabel(title),
-    ),
-    keyboard: withNav(keyboard, toCard(token)),
-    format: "HTML",
-  };
-}
-
-// Перечень строится по действующим значениям, а не по умолчаниям продукта:
-// человек, который раньше включил напоминание или выключил материалы, иначе
-// прочёл бы неправду. Напоминание названо отдельно, потому что по умолчанию
-// оно выключено и без подсказки его не найти. Снимок без какой-то категории
-// пояснения не даёт: пропуск неотличим от «выключено», и «ничего не приходит»
-// на пустом ответе было бы выдумкой.
-function subscriptionExplanation(
-  categories: readonly CategoryState<MeetupCategory>[],
-): string | undefined {
-  const known = meetupCategoryOrder
-    .map((category) => categories.find((entry) => entry.category === category))
-    .filter(
-      (state): state is CategoryState<MeetupCategory> => state !== undefined,
-    );
-  if (known.length !== meetupCategoryOrder.length) return undefined;
-  const enabled = known
-    .filter((state) => state.enabled)
-    .map((state) => categoryLabels[state.category].toLowerCase());
-  if (enabled.length === 0) {
-    return "По этой сходке сейчас ничего не приходит: все категории выключены. Включить их можно в «Уведомлениях сходки».";
-  }
-  const lines = [`По этой сходке будут приходить: ${enabled.join(", ")}.`];
-  if (known.some((state) => state.category === "reminder" && !state.enabled)) {
-    lines.push(
-      "Напоминание перед началом выключено, включить его можно в «Уведомлениях сходки».",
-    );
-  }
-  return lines.join(" ");
 }
 
 // Карточка, которую представление собирает из результата формы или команды —

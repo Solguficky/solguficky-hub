@@ -89,9 +89,9 @@ export type DeepLink =
   | { kind: "meetup"; payload: string }
   | { kind: "source"; code: string }
   // Раздел «Сходки» (PER-683): вход из шёпота чата сообщества «Все сходки в
-  // боте ↗» открывает список, а не пустой чат с ботом.
+  // боте» открывает список, а не пустой чат с ботом.
   | { kind: "meetups" }
-  // Раздел «События» (PER-884): вход из шёпота `/events` «Все события в боте ↗».
+  // Раздел «События» (PER-884): вход из шёпота `/events` «Все события в боте».
   | { kind: "events" }
   | { kind: "unclassified"; payload: string };
 export type FormField = "title" | "schedule" | "venue" | "description";
@@ -1832,6 +1832,12 @@ export type NotificationRequest =
       intent: "set-meetup-subscription";
       meetupId: string;
       subscribed: boolean;
+      /**
+       * Вызывающий собирается показать карточку и правит её на месте
+       * (PER-938): тогда диспетчер дочитывает аукцион для её строки
+       * состояния. Шёпот карточку не показывает и лишнего чтения не делает.
+       */
+      withCard?: boolean;
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -1880,9 +1886,7 @@ export type ExecuteResult =
   | { kind: "archived-meetup-list"; meetups: readonly ArchivedMeetupSummary[] }
   // `subscribed` отсутствует, когда Notifications не ответил или не настроен:
   // состояние подписки тогда не показывается вовсе, а не подставляется
-  // устаревшим или выдуманным значением. `categories` — действующие значения
-  // категорий сходки, их несёт только ответ на подписку: по ним карточка
-  // называет, что будет приходить (PER-402).
+  // устаревшим или выдуманным значением.
   // `auction` отсутствует, когда Auction не ответил или не настроен: тогда ни
   // входа в аукцион, ни кнопки включения на карточке нет — по тому же правилу,
   // что у подписки.
@@ -1890,7 +1894,6 @@ export type ExecuteResult =
       kind: "meetup-card";
       meetup: MeetupSnapshot;
       subscribed?: boolean;
-      categories?: readonly CategoryState<MeetupCategory>[];
       people?: MeetupPeople;
       viewer?: MeetupViewer;
       auction?: MeetupAuctionView;

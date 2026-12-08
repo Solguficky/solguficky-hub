@@ -46,10 +46,10 @@ describe("FAQ content", () => {
     // Текст организатора уже размечен и уходит как есть.
     expect(screen.text).toBe("<b>Правила</b>\n\nТекст &amp; ещё");
     expect(screen.keyboard[0]).toEqual([
-      { text: "Прочитать подробнее ↗", url: "https://example.org/rules" },
+      { text: "Прочитать подробнее", url: "https://example.org/rules" },
     ]);
     expect(screen.keyboard[1]).toEqual([
-      { text: "Задать вопрос ↗", url: "https://t.me/organizer" },
+      { text: "Задать вопрос", url: "https://t.me/organizer" },
     ]);
   });
 

@@ -351,12 +351,26 @@ export function createDispatcher(
           return form === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
             : withCardAuction(await form(request), request);
+        // Подписка из карточки возвращает карточку, и представление правит её
+        // на месте (PER-938): строку аукциона дочитывает тот же `withAuction`,
+        // что у просмотра, иначе после переключения она исчезла бы. Шёпот
+        // карточку не показывает и флага не ставит: лишнее чтение Auction в
+        // его окне 15 секунд не нужно.
+        case "set-meetup-subscription": {
+          if (settings === undefined)
+            return { kind: "rejected", reason: "notifications-not-configured" };
+          const result = await settings(request);
+          return request.withCard === true &&
+            result.kind === "meetup-card" &&
+            meetupAuction !== undefined
+            ? meetupAuction.withAuction(result, request)
+            : result;
+        }
         case "view-global-notifications":
         case "set-global-category":
         case "view-auction-notifications":
         case "set-auction-notifications":
         case "view-meetup-notifications":
-        case "set-meetup-subscription":
         case "set-meetup-category":
           if (settings === undefined)
             return { kind: "rejected", reason: "notifications-not-configured" };

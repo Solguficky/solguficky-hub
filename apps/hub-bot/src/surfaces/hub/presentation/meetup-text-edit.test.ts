@@ -30,7 +30,7 @@ const body = "Новый текст анонса";
 const recordedSignature = "Анна";
 const editorName = "Борис";
 const recordedKeyboard = {
-  text: "Открыть сходку ↗",
+  text: "Открыть сходку",
   url: "https://t.me/test_bot?start=m_original",
 };
 

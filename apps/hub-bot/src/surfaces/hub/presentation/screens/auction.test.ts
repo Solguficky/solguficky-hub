@@ -90,7 +90,7 @@ describe("lot card in the hub shell", () => {
 
   it("puts the stream and the screen of the final into one row of the root", () => {
     expect(labels(rootView())).not.toContainEqual(
-      expect.arrayContaining(["Стрим финала ↗"]),
+      expect.arrayContaining(["Стрим финала"]),
     );
     const rows = auctionScreen(
       rootView({
@@ -99,9 +99,9 @@ describe("lot card in the hub shell", () => {
       }),
     ).screen.keyboard.inline_keyboard;
     expect(rows.at(-2)).toEqual([
-      { text: "Стрим финала ↗", url: "https://stream.example.org/live" },
+      { text: "Стрим финала", url: "https://stream.example.org/live" },
       {
-        text: "Экран финала ↗",
+        text: "Экран финала",
         url: `https://hall.example.org/screen/${auctionId}`,
       },
     ]);

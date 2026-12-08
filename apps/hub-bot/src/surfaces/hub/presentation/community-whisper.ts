@@ -60,7 +60,11 @@ import { actionBudgetMs } from "./waiting.js";
 /** Кадр шёпота — запись каталога с префиксом `whisper-`. */
 export type WhisperScreenId = Extract<ScreenId, `whisper-${string}`>;
 
-/** Кнопка шёпота — ссылка в бот. Знак «↗» ставит отправитель. */
+/**
+ * Кнопка шёпота — ссылка в бот. Ручной знак «↗» не ставится (PER-938):
+ * системный индикатор ссылки рисует клиент, и вторая стрелка на телефоне
+ * читалась как лишняя.
+ */
 export type WhisperLink = { label: string; url: string };
 
 /** Кнопка действия на самом шёпоте; данные — из `whisperActionData`. */
@@ -753,21 +757,6 @@ const unavailableFrame: WhisperFrame = {
   buttons: [],
 };
 
-// Подпись кнопки не длиннее, чем Telegram покажет без обрыва (`buttonText`
-// экранов), вместе со знаком ссылки. Режется по символам, а не по единицам
-// UTF-16: половина эмодзи в названии сделала бы строку невалидной, и Telegram
-// отверг бы весь шёпот.
-const linkSign = " ↗";
-const labelLimit = 64;
-
-function linkText(label: string): string {
-  const room = labelLimit - linkSign.length;
-  const symbols = Array.from(label);
-  const fitted =
-    symbols.length <= room ? label : `${symbols.slice(0, room - 1).join("")}…`;
-  return `${fitted}${linkSign}`;
-}
-
 async function sendWhisper(
   ctx: ShellContext,
   command: InvisibleCommand,
@@ -819,7 +808,7 @@ function keyboardOf(frame: WhisperFrame): { reply_markup?: InlineKeyboard } {
       const row: readonly WhisperButton[] = isRow(button) ? button : [button];
       return row.map((item) =>
         "url" in item
-          ? InlineKeyboard.url(linkText(item.label), item.url)
+          ? InlineKeyboard.url(item.label, item.url)
           : InlineKeyboard.text(item.label, item.data),
       );
     })

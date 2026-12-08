@@ -337,13 +337,14 @@ describe("whisper to an invisible /meetups in the community chat", () => {
       ephemeral_message_parameters: { receiver_user_id: person.id },
     });
     expect(sent.text).toBe(
-      "<b>Ближайшие сходки</b>\n\nИ ещё 1 без даты — в боте",
+      "<b>Ближайшие сходки</b>\n\n1. 15 ноября · Настолки\n2. 22 ноября · Прогулка\n\nИ ещё 1 без даты — в боте",
     );
-    // По ссылке `m_…` на каждую видимую сходку, ближайшая первой; скрытая,
-    // прошедшая и сходка без даты в шёпот не идут (ADR-078, п. 4).
+    // Дата и полное название — в теле, номер кнопки ведёт по ссылке `m_…` на
+    // каждую видимую сходку, ближайшая первой (PER-938); скрытая, прошедшая и
+    // сходка без даты в шёпот не идут (ADR-078, п. 4).
     expect(buttons(sent)).toEqual([
-      { text: "15 ноября · Настолки ↗", url: startLink(sooner.id) },
-      { text: "22 ноября · Прогулка ↗", url: startLink(later.id) },
+      { text: "1", url: startLink(sooner.id) },
+      { text: "2", url: startLink(later.id) },
     ]);
     const shown = JSON.stringify(sent);
     for (const absent of [hidden, past, undated]) {
@@ -362,6 +363,38 @@ describe("whisper to an invisible /meetups in the community chat", () => {
         }),
       }),
     );
+  });
+
+  // Название приходит от человека и уходит в тело HTML: оно экранируется,
+  // как в любом теле экрана, и не ломает нумерованную строку.
+  it("escapes a meetup title in the numbered body", async () => {
+    const tricky = meetup(
+      "88888888-8888-4888-8888-888888888888",
+      "<b>Настолки</b> & игры",
+      { day: 15 },
+    );
+    const { bot, calls } = harness({ meetups: [tricky] });
+    await bot.init();
+    await bot.handleUpdate(invisible("/meetups"));
+    expect(onlyWhisper(calls).text).toContain(
+      "1. 15 ноября · &lt;b&gt;Настолки&lt;/b&gt; &amp; игры",
+    );
+  });
+
+  // Сверхдлинное название не отнимает шёпот целиком: Telegram отверг бы
+  // сообщение длиннее 4096 знаков, и человек не увидел бы ни списка, ни кнопок.
+  it("keeps the whisper within the Telegram message limit for a long title", async () => {
+    const long = meetup(
+      "99999999-9999-4999-8999-999999999999",
+      "Очень длинное название ".repeat(100),
+      { day: 15 },
+    );
+    const { bot, calls } = harness({ meetups: [long] });
+    await bot.init();
+    await bot.handleUpdate(invisible("/meetups"));
+    const text = onlyWhisper(calls).text;
+    expect(Array.from(text).length).toBeLessThanOrEqual(4096);
+    expect(text).toContain("…");
   });
 
   // PER-914: сходки без даты в шёпот не идут, но кадр называет их числом —
@@ -384,7 +417,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     );
     expect(buttons(sent)).toEqual([
       {
-        text: "Сходки в боте ↗",
+        text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -410,9 +443,9 @@ describe("whisper to an invisible /meetups in the community chat", () => {
       buttons(whisper).map((key) => key.text),
     );
     expect(labels).toEqual([
-      ["Сходки в боте ↗"],
-      ["Сходки в боте ↗"],
-      ["Подать заявку в боте ↗"],
+      ["Сходки в боте"],
+      ["Сходки в боте"],
+      ["Подать заявку в боте"],
     ]);
   });
 
@@ -429,7 +462,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     expect(sent.text).toBe("<b>Ближайшие сходки</b>\n\nБлижайших сходок нет.");
     expect(buttons(sent)).toEqual([
       {
-        text: "Сходки в боте ↗",
+        text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -446,15 +479,13 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     const { bot, calls } = harness({ meetups: many });
     await bot.init();
     await bot.handleUpdate(invisible("/meetups"));
-    const labels = buttons(onlyWhisper(calls)).map((button) => button.text);
-    expect(labels).toEqual([
-      "15 ноября · Сходка 1 ↗",
-      "16 ноября · Сходка 2 ↗",
-      "17 ноября · Сходка 3 ↗",
-      "18 ноября · Сходка 4 ↗",
-      "19 ноября · Сходка 5 ↗",
-      "Все сходки в боте ↗",
-    ]);
+    const sent = onlyWhisper(calls);
+    expect(sent.text).toContain(
+      "1. 15 ноября · Сходка 1\n2. 16 ноября · Сходка 2\n3. 17 ноября · Сходка 3\n4. 18 ноября · Сходка 4\n5. 19 ноября · Сходка 5",
+    );
+    expect(sent.text).not.toContain("Сходка 6");
+    const labels = buttons(sent).map((button) => button.text);
+    expect(labels).toEqual(["1", "2", "3", "4", "5", "Все сходки в боте"]);
     // Ряд ведёт в раздел «Сходки», а не в пустой чат с ботом (PER-683, Q-7).
     expect(buttons(onlyWhisper(calls)).at(-1)?.url).toBe(
       `https://t.me/${botInfo.username}?start=meetups`,
@@ -477,7 +508,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     expect(sent.text).not.toContain("Настолки");
     expect(buttons(sent)).toEqual([
       {
-        text: "Подать заявку в боте ↗",
+        text: "Подать заявку в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -1051,15 +1082,15 @@ describe("subscription toggle on the meetups whisper", () => {
     await bot.init();
     await bot.handleUpdate(invisible("/meetups"));
     expect(keys(onlyWhisper(calls) as never)).toEqual([
-      { text: "15 ноября · Настолки ↗", url: startLink(sooner.id) },
+      { text: "1", url: startLink(sooner.id) },
       { text: "🔔", callback_data: subscribe(sooner.id) },
-      { text: "22 ноября · Прогулка ↗", url: startLink(later.id) },
+      { text: "2", url: startLink(later.id) },
       { text: "🔔", callback_data: subscribe(later.id) },
     ]);
   });
 
   // Критерий приёмки PER-914: пять сходок дают пять рядов «ссылка + 🔔»
-  // и ряд «Все сходки в боте ↗», всего не больше 12 рядов.
+  // и ряд «Все сходки в боте», всего не больше 12 рядов.
   it("keeps five paired rows and the meetups link within the row limit", async () => {
     const many = Array.from({ length: 7 }, (_, index) =>
       meetup(
@@ -1078,19 +1109,72 @@ describe("subscription toggle on the meetups whisper", () => {
     ).reply_markup.inline_keyboard;
     expect(rows).toHaveLength(6);
     expect(rows.length).toBeLessThanOrEqual(12);
-    for (const row of rows.slice(0, 5)) {
+    rows.slice(0, 5).forEach((row, index) => {
       expect(row).toHaveLength(2);
-      expect(row[0]?.text.endsWith(" ↗")).toBe(true);
+      expect(row[0]?.text).toBe(String(index + 1));
       expect(row[0]?.url).toBeDefined();
       expect(row[1]?.text).toBe("🔔");
       expect(row[1]?.callback_data).toMatch(/^v1:w:sub:/);
-    }
+    });
     expect(rows[5]).toEqual([
       {
-        text: "Все сходки в боте ↗",
+        text: "Все сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
+  });
+
+  // Критерий приёмки PER-938: две сходки с одинаковым началом длинного
+  // названия различимы по номеру в теле и на кнопке, и колокольчик переключает
+  // свою сходку, а не соседнюю.
+  it("distinguishes two meetups with the same long title prefix by number", async () => {
+    const morning = meetup(
+      "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      "Настольные игры в библиотеке на Покровке: утренняя встреча",
+      { day: 15 },
+    );
+    const evening = meetup(
+      "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      "Настольные игры в библиотеке на Покровке: вечерняя встреча",
+      { day: 16 },
+    );
+    const { bot, calls, setSubscription, subscribed } = subscriptionHarness({
+      meetups: [morning, evening],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisible("/meetups"));
+    const sent = onlyWhisper(calls);
+    expect(sent.text).toContain(
+      "1. 15 ноября · Настольные игры в библиотеке на Покровке: утренняя встреча",
+    );
+    expect(sent.text).toContain(
+      "2. 16 ноября · Настольные игры в библиотеке на Покровке: вечерняя встреча",
+    );
+    expect(keys(sent)).toEqual([
+      { text: "1", url: startLink(morning.id) },
+      { text: "🔔", callback_data: subscribe(morning.id) },
+      { text: "2", url: startLink(evening.id) },
+      { text: "🔔", callback_data: subscribe(evening.id) },
+    ]);
+
+    await bot.handleUpdate(whisperPress(subscribe(evening.id)));
+    expect(setSubscription).toHaveBeenLastCalledWith(
+      identityId,
+      evening.id,
+      true,
+      expect.anything(),
+    );
+    expect(subscribed.has(evening.id)).toBe(true);
+    expect(subscribed.has(morning.id)).toBe(false);
+    const edited = keys(lastEdit(calls));
+    expect(edited[1]).toEqual({
+      text: "🔔",
+      callback_data: subscribe(morning.id),
+    });
+    expect(edited[3]).toEqual({
+      text: "🔕",
+      callback_data: unsubscribe(evening.id),
+    });
   });
 
   it("subscribes on a press, unsubscribes on the next and shows the state", async () => {
@@ -1111,7 +1195,7 @@ describe("subscription toggle on the meetups whisper", () => {
       chat_id: community,
       receiver_user_id: person.id,
       ephemeral_message_id: 8,
-      text: "<b>Ближайшие сходки</b>",
+      text: "<b>Ближайшие сходки</b>\n\n1. 15 ноября · Настолки\n2. 22 ноября · Прогулка",
     });
     expect(keys(first)[1]).toEqual({
       text: "🔕",
@@ -1213,9 +1297,9 @@ describe("subscription toggle on the meetups whisper", () => {
     await bot.init();
     await bot.handleUpdate(invisible("/meetups"));
     expect(keys(onlyWhisper(calls) as never).map((key) => key.text)).toEqual([
-      "15 ноября · Настолки ↗",
+      "1",
       "🔔",
-      "22 ноября · Прогулка ↗",
+      "2",
     ]);
   });
 
@@ -1249,7 +1333,9 @@ describe("subscription toggle on the meetups whisper", () => {
     await bot.handleUpdate(whisperPress(subscribe(sooner.id)));
     expect(setSubscription).not.toHaveBeenCalled();
     const edited = lastEdit(calls);
-    expect(edited.text).toBe("<b>Ближайшие сходки</b>");
+    expect(edited.text).toBe(
+      "<b>Ближайшие сходки</b>\n\n1. 15 ноября · Настолки\n2. 22 ноября · Прогулка",
+    );
     expect(keys(edited)[1]?.text).toBe("🔔");
     expect(records).toContainEqual(
       expect.objectContaining({
@@ -1444,7 +1530,7 @@ describe("whisper to an invisible /events in the community chat", () => {
     // Строка состояния аукциона — та же, что под строкой в «Событиях».
     expect(sent.text).toContain("розыгрыш: регистрация до");
     expect(buttons(sent)).toEqual([
-      { text: "Все события в боте ↗", url: eventsLink },
+      { text: "Все события в боте", url: eventsLink },
     ]);
     expect(currentAuction).toHaveBeenCalledTimes(1);
     expect(records).toContainEqual(
@@ -1495,7 +1581,7 @@ describe("whisper to an invisible /events in the community chat", () => {
     expect(sent.text).not.toContain("Аукцион");
     expect(buttons(sent)).toEqual([
       {
-        text: "Сходки в боте ↗",
+        text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -1510,10 +1596,10 @@ describe("whisper to an invisible /events in the community chat", () => {
     expect(sent.text).toBe(
       "<b>События</b>\n\nСейчас не идут события, привязанные к сходкам.",
     );
-    // «Сходки в боте ↗» шёпота одна у всех команд (R-6): `?start=meetups`.
+    // «Сходки в боте» шёпота одна у всех команд (R-6): `?start=meetups`.
     expect(buttons(sent)).toEqual([
       {
-        text: "Сходки в боте ↗",
+        text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);

@@ -297,7 +297,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(keys(shown)).toEqual([
       { text: "15 ноября · Настолки", callback_data: pick(own) },
       {
-        text: "Сходки в боте ↗",
+        text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -332,7 +332,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(keys(whisper(calls)).map((key) => key.text)).toEqual([
       "15 ноября · Настолки",
       "22 ноября · Прогулка",
-      "Сходки в боте ↗",
+      "Сходки в боте",
     ]);
   });
 
@@ -354,7 +354,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
     expect(keys(whisper(calls)).map((key) => key.text)).toEqual([
       "25 ноября · Своя",
-      "Сходки в боте ↗",
+      "Сходки в боте",
     ]);
   });
 
@@ -388,7 +388,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     );
     expect(keys(edited)).toEqual([
       {
-        text: "Открыть сходку ↗",
+        text: "Открыть сходку",
         url: `https://t.me/${botInfo.username}?start=${meetupDeepLinkPayload(own.id)}`,
       },
     ]);
@@ -438,7 +438,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(shown.text).toContain(
       "К прошедшей сходке материал прикрепляется в боте",
     );
-    expect(keys(shown).map((key) => key.text)).toEqual(["Сходки в боте ↗"]);
+    expect(keys(shown).map((key) => key.text)).toEqual(["Сходки в боте"]);
     expect(reads).toEqual({ list: 0, get: 0 });
     calls.length = 0;
     await bot.handleUpdate(attachPress(pick(own)));
@@ -495,7 +495,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(attachMaterial).not.toHaveBeenCalled();
     expect(keys(lastEdit(calls)).map((key) => key.text)).toEqual([
       "15 ноября · Настолки",
-      "Сходки в боте ↗",
+      "Сходки в боте",
     ]);
     expect(records).toContainEqual(
       expect.objectContaining({
@@ -560,7 +560,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     );
     expect(keys(edited).map((key) => key.text)).toEqual([
       "15 ноября · Настолки",
-      "Сходки в боте ↗",
+      "Сходки в боте",
     ]);
     expect(records).toContainEqual(
       expect.objectContaining({

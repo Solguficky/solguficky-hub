@@ -295,32 +295,33 @@ function checkRules(
       // Кадр без доступа, которому есть куда уйти вне бота: ссылка не ведёт
       // по дереву, поэтому возврат здесь нарушение, как у `none`.
       // Пустая клавиатура — тоже нарушение: кадр без выхода — это `none`, и
-      // потерянная ссылка иначе прошла бы молча.
+      // потерянная ссылка иначе прошла бы молча. Ручной «↗» не ставится:
+      // системный индикатор рисует клиент (PER-938).
       const stray = buttons.filter(
-        (button) => button.url === undefined || !button.text.endsWith(linkSign),
+        (button) => button.url === undefined || button.text.endsWith(linkSign),
       );
       if (buttons.length === 0 || stray.length > 0) {
         found.push([
           "nav",
-          `здесь хотя бы одна кнопка и только ссылки со знаком «↗», а пришло ${describeRows(rows)}`,
+          `здесь хотя бы одна кнопка и только ссылки без ручной «↗», а пришло ${describeRows(rows)}`,
         ]);
       }
       break;
     }
     case "whisper": {
-      // Шёпот с действиями (PER-686, PER-914): ссылки в бот и действия на
-      // самом шёпоте по одной в ряд, без возврата. Зависимые кнопки — пара одной
-      // группы: у кадра с `pairedContent` ссылка на сходку «↗» и её колокольчик
-      // без текста, относящийся к этой сходке, стоят одним рядом, первой идёт ссылка, вторым — действие шёпота.
+      // Шёпот с действиями (PER-686, PER-914, PER-938): ссылки в бот и действия
+      // на самом шёпоте по одной в ряд, без возврата. Ручной знак «↗» у ссылки
+      // не ставится: системный индикатор рисует клиент, и вторая стрелка на
+      // телефоне читалась как лишняя. Зависимые кнопки — пара одной группы: у
+      // кадра с `pairedContent` ссылка на сходку и её колокольчик без текста,
+      // относящийся к этой сходке, стоят одним рядом, первой идёт ссылка,
+      // вторым — действие шёпота.
       const paired = (row: readonly Button[]): boolean =>
         entry.pairedContent === true &&
         row.length === 2 &&
         row[0]?.url !== undefined &&
-        row[0]?.text.endsWith(linkSign) &&
         row[1]?.callback_data !== undefined;
-      const links = buttons.filter(
-        (button) => button.url !== undefined && button.text.endsWith(linkSign),
-      );
+      const links = buttons.filter((button) => button.url !== undefined);
       const stray = rows.filter(
         (row) =>
           (row.length > 1 && !paired(row)) ||
@@ -329,13 +330,13 @@ function checkRules(
               button.text.startsWith(backSign) ||
               (button.url === undefined) ===
                 (button.callback_data === undefined) ||
-              (button.url !== undefined && !button.text.endsWith(linkSign)),
+              (button.url !== undefined && button.text.endsWith(linkSign)),
           ),
       );
       if (links.length === 0 || stray.length > 0) {
         found.push([
           "nav",
-          `здесь ссылки «↗» и действия шёпота по одной в ряд, а пара «ссылка + действие» — только у кадра с pairedContent, без возврата, а пришло ${describeRows(rows)}`,
+          `здесь URL-кнопки без ручной «↗» и действия шёпота по одной в ряд, а пара «ссылка + действие» — только у кадра с pairedContent, без возврата, а пришло ${describeRows(rows)}`,
         ]);
       }
       break;
@@ -504,7 +505,13 @@ function checkRules(
         "«Отмена» — выход из вопроса или выбора даты, а не с экрана",
       ]);
     }
-    if (button.text === "Открыть сходку" && entry.class !== "trace") {
+    if (
+      button.text === "Открыть сходку" &&
+      entry.class !== "trace" &&
+      // Шёпот не живёт в дереве и возврата «‹ Сходка» у него нет: карточку
+      // открывает эта ссылка, и ADR-078 называет её подпись прямо (PER-938).
+      entry.nav !== "whisper"
+    ) {
       found.push([
         "vocabulary",
         "«Открыть сходку» — кнопка следа; экран возвращает «‹ Сходка»",
