@@ -1,4 +1,5 @@
 using Notifications.Facts;
+using Notifications.Infrastructure;
 
 namespace Notifications.Replica;
 
@@ -243,10 +244,20 @@ public abstract record Decoded
 
 /// <summary>Итог применения одного события: реплика и порождённые им факты.</summary>
 /// <param name="Facts">Разворот повода; <c>null</c>, если событие поводом не было.</param>
-public sealed record ReplicaApplication(ReplicaOutcome Outcome, ProducedFacts? Facts)
+/// <param name="Entry">
+/// Вход в состав организаторов и что он сделал с подпиской; <c>null</c>, если
+/// событие в состав никого не вводило.
+/// </param>
+public sealed record ReplicaApplication(ReplicaOutcome Outcome, ProducedFacts? Facts, OrganizerEntry? Entry = null)
 {
     public static readonly ReplicaApplication Duplicate = new(ReplicaOutcome.Duplicate, null);
 }
+
+/// <summary>
+/// Человек, вошедший в состав организаторов этим событием, и итог его
+/// автоподписки (PER-909, PER-936).
+/// </summary>
+public sealed record OrganizerEntry(Guid IdentityId, OrganizerSubscription Subscription);
 
 /// <summary>Что применение сделало с репликой.</summary>
 public enum ReplicaOutcome

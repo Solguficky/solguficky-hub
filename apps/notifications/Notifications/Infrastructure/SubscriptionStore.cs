@@ -65,6 +65,13 @@ public sealed class SubscriptionStore
         ON CONFLICT (identity_id, meetup_id) DO NOTHING;
         """;
 
+    private const string IsUnsubscribedSql = """
+        SELECT EXISTS (
+            SELECT 1 FROM meetup_unsubscription
+            WHERE identity_id = @IdentityId AND meetup_id = @MeetupId
+        );
+        """;
+
     private const string IsSubscribedSql = """
         SELECT EXISTS (
             SELECT 1 FROM meetup_subscription
@@ -122,7 +129,12 @@ public sealed class SubscriptionStore
     /// не трогает: его выбор сильнее входа в состав. Живую подписку тоже не
     /// трогает — момент подписки остаётся прежним.
     /// </summary>
-    public static async Task AutoSubscribe(
+    /// <returns>
+    /// Что вход сделал с подпиской. Итог нужен журналу: без него запись о
+    /// применённом назначении не отличает явную отписку от потерянной
+    /// подписки (PER-936).
+    /// </returns>
+    public static async Task<OrganizerSubscription> AutoSubscribe(
         UnitOfWork work,
         Guid identityId,
         Guid meetupId,
@@ -132,10 +144,22 @@ public sealed class SubscriptionStore
         var parameters = new { IdentityId = identityId, MeetupId = meetupId };
 
         await work.Execute(PairLockSql, parameters, cancellationToken);
-        await work.Execute(
+        var inserted = await work.Execute(
             AutoSubscribeSql,
             new { IdentityId = identityId, MeetupId = meetupId, SubscribedAt = now.UtcDateTime },
             cancellationToken);
+
+        if (inserted > 0)
+        {
+            return OrganizerSubscription.Subscribed;
+        }
+
+        // Вставки не было: либо подписка уже жива, либо человек отписался сам.
+        // Блокировка пары держится до конца транзакции, и второе чтение видит
+        // то же состояние, что и вставка.
+        return await work.Scalar(IsUnsubscribedSql, parameters, cancellationToken)
+            ? OrganizerSubscription.KeptUnsubscribed
+            : OrganizerSubscription.AlreadySubscribed;
     }
 
     /// <summary>Следит ли человек за сходкой сейчас.</summary>
@@ -145,4 +169,17 @@ public sealed class SubscriptionStore
         Guid meetupId,
         CancellationToken cancellationToken) =>
         work.Scalar(IsSubscribedSql, new { IdentityId = identityId, MeetupId = meetupId }, cancellationToken);
+}
+
+/// <summary>Что вход в состав организаторов сделал с подпиской человека на сходку.</summary>
+public enum OrganizerSubscription
+{
+    /// <summary>Подписки не было, и вход её завёл.</summary>
+    Subscribed,
+
+    /// <summary>Подписка уже была жива; момент подписки не сдвинут.</summary>
+    AlreadySubscribed,
+
+    /// <summary>Человек отписался сам, и вход подписку не вернул.</summary>
+    KeptUnsubscribed,
 }

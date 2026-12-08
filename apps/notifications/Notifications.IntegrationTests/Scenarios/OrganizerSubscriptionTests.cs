@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
 using Dapper;
 using Grpc.Net.Client;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Notifications.IntegrationTests.Infrastructure;
 using Notifications.Infrastructure;
 using Notifications.Replica;
@@ -24,6 +27,7 @@ namespace Notifications.IntegrationTests.Scenarios;
 public class OrganizerSubscriptionTests
 {
     private const string MeetupCreated = "events.meetups.meetup_created";
+    private const string MeetupPublished = "events.meetups.meetup_published";
     private const string MeetupChanged = "events.meetups.meetup_changed";
     private const string OrganizerAppointed = "events.meetups.meetup_organizer_appointed";
     private const string OrganizerDismissed = "events.meetups.meetup_organizer_dismissed";
@@ -245,10 +249,205 @@ public class OrganizerSubscriptionTests
         entered.IsCompleted.ShouldBeFalse();
 
         await unsubscribe.Commit(cancellation);
-        await entered;
+        (await entered).ShouldBe(OrganizerSubscription.KeptUnsubscribed);
         await subscribe.Commit(cancellation);
 
         (await FactFixtures.IsSubscribed(db, person, meetupId.ToString())).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Первое назначение на чистой сходке (PER-936): снимок карточки показывает
+    /// активную подписку, уведомление разрешённой категории доходит назначенному,
+    /// а журнал реплики фиксирует <c>organizer_subscription=subscribed</c>.
+    /// </summary>
+    [Fact]
+    public async Task When_OrganizerAppointedOnCleanMeetup_Expect_CardShowsSubscribedNoticeDeliveredAndLogged()
+    {
+        using var db = new IsolatedDatabase();
+        Migrations.Apply(db.ConnectionString);
+        await using var nats = await NatsUnderTest.Start();
+
+        var meetupId = EventFactory.NewId();
+        var creation = EventFactory.Creation(meetupId);
+        var author = Guid.Parse(creation.State.Author);
+        var appointed = Guid.CreateVersion7();
+
+        await Person(db, blocked: false, MemberHolding, identityId: author);
+        await Person(db, blocked: false, MemberHolding, identityId: appointed);
+
+        using var logs = new ReplicaLogCapture();
+        await using var silo = await SiloUnderTest.StartOnBus(
+            db.ConnectionString,
+            nats.Url,
+            services => services.AddSingleton<ILoggerProvider>(logs));
+
+        var published = EventFactory.Meetup(meetupId, version: 2);
+        published.State.Author = author.ToString();
+        await nats.Publish(MeetupCreated, creation);
+        await nats.Publish(MeetupPublished, published);
+        await nats.Publish(
+            OrganizerAppointed,
+            EventFactory.OrganizerChange(
+                meetupId, version: 3, appointed.ToString(), appointed: true, author.ToString(), author: author.ToString()));
+
+        await Eventually(() => ReplicaVersion(db, meetupId), version => version == 3);
+        await Eventually(() => nats.Unacknowledged(ReplicaFeeds.Meetups), pending => pending == 0);
+
+        var client = new NotificationsService.NotificationsServiceClient(
+            SiloUnderTest.AsBot(GrpcChannel.ForAddress(silo.Address)));
+        var card = await client.GetMeetupNotificationPreferencesAsync(
+            new GetMeetupNotificationPreferencesRequest { IdentityId = appointed.ToString(), MeetupId = meetupId },
+            cancellationToken: TestContext.Current.CancellationToken);
+        card.Subscribed.ShouldBeTrue();
+
+        var appointedLog = (await Eventually(
+            () => Task.FromResult(logs.ForOperation(OrganizerAppointed)),
+            entries => entries.Count == 1)).Single();
+        appointedLog["outcome"].ShouldBe("applied");
+        appointedLog["identity_id"].ShouldBe(appointed);
+        appointedLog["organizer_subscription"].ShouldBe("subscribed");
+
+        var changed = EventFactory.Meetup(meetupId, version: 4, title: "Обновлённое название");
+        changed.State.Author = author.ToString();
+        changed.MeetupChanged = new Meetups.V1.MeetupChanged();
+        await nats.Publish(MeetupChanged, changed);
+
+        var delivered = await Eventually(
+            async () => (await nats.PublishedFacts())
+                .Select(item => item.Fact)
+                .Where(fact => fact.TypeCase == Notification.TypeOneofCase.MeetupChanged
+                    && fact.RecipientId == appointed.ToString())
+                .ToArray(),
+            facts => facts.Length == 1);
+        delivered.Single().MeetupChanged.Meetup.Id.ShouldBe(meetupId);
+
+        var changedLog = (await Eventually(
+            () => Task.FromResult(logs.ForOperation(MeetupChanged)),
+            entries => entries.Count == 1)).Single();
+        changedLog.ContainsKey("organizer_subscription").ShouldBeFalse();
+        changedLog.ContainsKey("identity_id").ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// Журнал реплики различает повторный вход с живой подпиской и повторный
+    /// вход после явной отписки (PER-936): без этого по логам stage нельзя
+    /// отличить память отписки от дефекта первичного назначения.
+    /// </summary>
+    [Fact]
+    public async Task When_OrganizerReappointed_Expect_LogDistinguishesAlreadySubscribedFromKeptUnsubscribed()
+    {
+        using var db = new IsolatedDatabase();
+        Migrations.Apply(db.ConnectionString);
+        await using var nats = await NatsUnderTest.Start();
+
+        using var logs = new ReplicaLogCapture();
+        await using var silo = await SiloUnderTest.StartOnBus(
+            db.ConnectionString,
+            nats.Url,
+            services => services.AddSingleton<ILoggerProvider>(logs));
+
+        var meetupId = EventFactory.NewId();
+        var creation = EventFactory.Creation(meetupId);
+        var author = creation.State.Author;
+        var appointed = Guid.CreateVersion7();
+
+        await nats.Publish(MeetupCreated, creation);
+        await nats.Publish(
+            OrganizerAppointed,
+            EventFactory.OrganizerChange(meetupId, version: 2, appointed.ToString(), appointed: true, author, author: author));
+        await Eventually(() => ReplicaVersion(db, meetupId), version => version == 2);
+
+        // Снятие и повторное назначение без отписки: подписка уже жива.
+        await nats.Publish(
+            OrganizerDismissed,
+            EventFactory.OrganizerChange(meetupId, version: 3, appointed.ToString(), appointed: false, author, author: author));
+        await nats.Publish(
+            OrganizerAppointed,
+            EventFactory.OrganizerChange(meetupId, version: 4, appointed.ToString(), appointed: true, author, author: author));
+        await Eventually(() => ReplicaVersion(db, meetupId), version => version == 4);
+
+        var client = new NotificationsService.NotificationsServiceClient(
+            SiloUnderTest.AsBot(GrpcChannel.ForAddress(silo.Address)));
+        (await client.GetMeetupNotificationPreferencesAsync(
+            new GetMeetupNotificationPreferencesRequest { IdentityId = appointed.ToString(), MeetupId = meetupId },
+            cancellationToken: TestContext.Current.CancellationToken)).Subscribed.ShouldBeTrue();
+
+        // Явная отписка, затем снятие и новое назначение: память отписки сохраняется.
+        await client.UnsubscribeFromMeetupAsync(
+            new UnsubscribeFromMeetupRequest { IdentityId = appointed.ToString(), MeetupId = meetupId },
+            cancellationToken: TestContext.Current.CancellationToken);
+        await nats.Publish(
+            OrganizerDismissed,
+            EventFactory.OrganizerChange(meetupId, version: 5, appointed.ToString(), appointed: false, author, author: author));
+        await nats.Publish(
+            OrganizerAppointed,
+            EventFactory.OrganizerChange(meetupId, version: 6, appointed.ToString(), appointed: true, author, author: author));
+        await Eventually(() => ReplicaVersion(db, meetupId), version => version == 6);
+        await Eventually(() => nats.Unacknowledged(ReplicaFeeds.Meetups), pending => pending == 0);
+
+        (await client.GetMeetupNotificationPreferencesAsync(
+            new GetMeetupNotificationPreferencesRequest { IdentityId = appointed.ToString(), MeetupId = meetupId },
+            cancellationToken: TestContext.Current.CancellationToken)).Subscribed.ShouldBeFalse();
+
+        var appointedLogs = await Eventually(
+            () => Task.FromResult(logs.ForOperation(OrganizerAppointed)),
+            entries => entries.Count == 3);
+        var outcomes = appointedLogs
+            .Select(entry => entry["organizer_subscription"])
+            .ToArray();
+        outcomes.ShouldBe(["subscribed", "already_subscribed", "kept_unsubscribed"]);
+        appointedLogs
+            .All(entry => Equals(entry["identity_id"], appointed))
+            .ShouldBeTrue();
+
+        var dismissedLogs = await Eventually(
+            () => Task.FromResult(logs.ForOperation(OrganizerDismissed)),
+            entries => entries.Count == 2);
+        dismissedLogs
+            .All(entry => !entry.ContainsKey("organizer_subscription"))
+            .ShouldBeTrue();
+    }
+
+    private sealed class ReplicaLogCapture : ILoggerProvider
+    {
+        private readonly ConcurrentQueue<IReadOnlyDictionary<string, object?>> entries = new();
+
+        public ILogger CreateLogger(string categoryName) =>
+            categoryName == typeof(ReplicaHandler).FullName
+                ? new Sink(entries)
+                : NullLogger.Instance;
+
+        public IReadOnlyList<IReadOnlyDictionary<string, object?>> ForOperation(string operation) =>
+            entries.Where(entry => entry.TryGetValue("operation", out var value) && Equals(value, operation)).ToArray();
+
+        public void Dispose() { }
+
+        private sealed class Sink(ConcurrentQueue<IReadOnlyDictionary<string, object?>> entries) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (state is IReadOnlyList<KeyValuePair<string, object?>> pairs)
+                {
+                    entries.Enqueue(pairs.ToDictionary(pair => pair.Key, pair => pair.Value));
+                }
+            }
+        }
+
+        private sealed class NullLogger : ILogger
+        {
+            public static readonly NullLogger Instance = new();
+            public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+            public bool IsEnabled(LogLevel logLevel) => false;
+            public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) { }
+        }
     }
 
     private static async Task<long> ReplicaVersion(IsolatedDatabase db, string meetupId)
