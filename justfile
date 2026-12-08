@@ -624,7 +624,7 @@ notifications-build:
 # изменением. Порог держит исчезновение тестов из набора; частичный пропуск
 # ловит --fail-skips.
 NOTIFICATIONS_UNIT_TEST_THRESHOLD := "754"
-NOTIFICATIONS_INTEGRATION_TEST_THRESHOLD := "362"
+NOTIFICATIONS_INTEGRATION_TEST_THRESHOLD := "364"
 
 # Unit-тесты (L0): Docker не нужен.
 # Runner — Microsoft.Testing.Platform (опция `test` в global.json); он принимает
