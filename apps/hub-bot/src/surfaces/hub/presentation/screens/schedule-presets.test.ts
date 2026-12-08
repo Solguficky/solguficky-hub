@@ -79,6 +79,32 @@ describe("day presets", () => {
       expect(label.length).toBeLessThanOrEqual(6);
     }
   });
+
+  it("marks the current day among the presets and keeps the row width", () => {
+    const keyboard = dayPresetKeyboard(
+      picker,
+      { year: 2026, month: 10, day: 1 },
+      { year: 2026, month: 10, day: 3 },
+    );
+
+    expect(rows(keyboard)[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
+    for (const label of rows(keyboard).slice(0, 2).flat()) {
+      expect(label.length).toBeLessThanOrEqual(6);
+    }
+  });
+
+  it("leaves the presets unmarked without a current value", () => {
+    const keyboard = dayPresetKeyboard(picker, {
+      year: 2026,
+      month: 10,
+      day: 1,
+    });
+    expect(
+      rows(keyboard)
+        .flat()
+        .some((label) => label.startsWith("•")),
+    ).toBe(false);
+  });
 });
 
 describe("time presets", () => {
@@ -119,6 +145,25 @@ describe("time presets", () => {
     expect(parseCallback(`v1:manage:when:${token}:e:t:31132026`)).toEqual({
       kind: "malformed",
     });
+  });
+
+  it("marks the current time on its own day only", () => {
+    expect(
+      rows(timePresetKeyboard({ token, mode: "e" }, "03102026", "19:30")),
+    ).toEqual([
+      ["12:00", "15:00", "17:00", "18:00"],
+      ["19:00", "•19:30", "20:00", "21:00"],
+      ["‹ День"],
+      ["Ввести время"],
+      ["Отмена"],
+    ]);
+    expect(rows(timePresetKeyboard({ token, mode: "e" }, "03102026"))).toEqual([
+      ["12:00", "15:00", "17:00", "18:00"],
+      ["19:00", "19:30", "20:00", "21:00"],
+      ["‹ День"],
+      ["Ввести время"],
+      ["Отмена"],
+    ]);
   });
 
   it("fits every button of every mode into the callback budget and parses it back", () => {
@@ -174,5 +219,47 @@ describe("date presets screen", () => {
       "<b>Публикация</b>\n\nСейчас назначено: &lt;завтра&gt;\n\nКогда опубликовать сходку? Выбери день. Время — по времени сообщества.",
     );
     expect(data(screen.keyboard).at(-1)).toBe(`v1:manage:when:${token}:d:x`);
+  });
+
+  it("marks the current day and the current time of that day", () => {
+    const dayScreen = datePresetsScreen({
+      picker: { token, mode: "e" },
+      today,
+      lead: "Сейчас: 03.10.2026 19:30",
+      current: { year: 2026, month: 10, day: 3, hours: 19, minutes: 30 },
+    });
+    expect(rows(dayScreen.keyboard)[0]).toEqual([
+      "чт 1",
+      "пт 2",
+      "•сб 3",
+      "вс 4",
+    ]);
+
+    const timeScreen = datePresetsScreen({
+      picker: { token, mode: "e" },
+      today,
+      picked: { digits: "03102026", day: { year: 2026, month: 10, day: 3 } },
+      current: { year: 2026, month: 10, day: 3, hours: 19, minutes: 30 },
+    });
+    expect(rows(timeScreen.keyboard)[1]).toEqual([
+      "19:00",
+      "•19:30",
+      "20:00",
+      "21:00",
+    ]);
+
+    // Чужой день текущего времени не показывает: заготовки — время выбранного.
+    const otherDay = datePresetsScreen({
+      picker: { token, mode: "e" },
+      today,
+      picked: { digits: "04102026", day: { year: 2026, month: 10, day: 4 } },
+      current: { year: 2026, month: 10, day: 3, hours: 19, minutes: 30 },
+    });
+    expect(rows(otherDay.keyboard)[1]).toEqual([
+      "19:00",
+      "19:30",
+      "20:00",
+      "21:00",
+    ]);
   });
 });

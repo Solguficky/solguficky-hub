@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  descriptionEditText,
   descriptionHtml,
+  descriptionSourceText,
   plainDescription,
   richDescription,
   visibleDescription,
@@ -140,5 +142,103 @@ describe("description markup", () => {
     expect(descriptionHtml("🎲", entities, { customEmoji: true })).toBe(
       '<b><tg-emoji emoji-id="1">🎲</tg-emoji></b>',
     );
+  });
+});
+
+describe("description source and edit answer (PER-935)", () => {
+  it("shows the stored markup as it is and a legacy line as it was typed", () => {
+    expect(descriptionSourceText("<b>Свои</b> игры")).toBe("<b>Свои</b> игры");
+    // Старое описание простым текстом: `&amp;` вместо `&` человеку не
+    // показывается — иначе правка вернула бы его двойным экранированием.
+    expect(descriptionSourceText("5 < 7 & 8 > 3")).toBe("5 < 7 & 8 > 3");
+  });
+
+  it("takes an edited source back as markup, not as visible tags", () => {
+    const edited = "<b>Свои</b> игры\n<blockquote>и чай</blockquote>";
+    // Desktop копирует блок `<pre>` сообщением с сущностью `pre` на весь текст.
+    expect(
+      descriptionEditText(edited, [
+        { type: "pre", offset: 0, length: edited.length },
+      ]),
+    ).toBe(edited);
+  });
+
+  it("keeps a pasted plain line plain without a code block", () => {
+    const text = "Берём свои игры";
+    expect(
+      descriptionEditText(text, [
+        { type: "pre", offset: 0, length: text.length },
+      ]),
+    ).toBe(text);
+  });
+
+  it("keeps rich formatting of a typed answer that carries no markup", () => {
+    expect(
+      descriptionEditText("Свои игры", [
+        { type: "bold", offset: 0, length: 4 },
+      ]),
+    ).toBe("<b>Свои</b> игры");
+  });
+
+  it("escapes a line that does not fold into markup", () => {
+    expect(descriptionEditText("<b>не закрыт", [])).toBe("&lt;b&gt;не закрыт");
+    expect(descriptionEditText("5 < 7 & 8 > 3", [])).toBe(
+      "5 &lt; 7 &amp; 8 &gt; 3",
+    );
+  });
+
+  it("escapes a bare ampersand inside markup without losing its tags", () => {
+    expect(descriptionEditText("<b>Свои</b> & чужие", [])).toBe(
+      "<b>Свои</b> &amp; чужие",
+    );
+  });
+
+  // Ревью Neon 1 и CodeRabbit: сохранённые сущности plain-описания не
+  // экранируются второй раз при правке.
+  it("keeps stored HTML entities of a plain description from double escaping", () => {
+    expect(descriptionEditText("Чай &amp; кофе", [])).toBe("Чай &amp; кофе");
+    expect(descriptionEditText("Клуб &quot;Игры&quot;", [])).toBe(
+      "Клуб &quot;Игры&quot;",
+    );
+    expect(descriptionEditText("билет &lt; 500", [])).toBe("билет &lt; 500");
+  });
+
+  // Ревью Neon 3: нативное форматирование нового слова не теряется рядом с
+  // тегами исходника. Смещения — по тексту ответа, включая символы тегов.
+  it("overlays native entities on the source markup", () => {
+    const source = "<b>Свои</b> игры и чай";
+    expect(
+      descriptionEditText(source, [
+        { type: "italic", offset: source.indexOf("чай"), length: 3 },
+      ]),
+    ).toBe("<b>Свои</b> игры и <i>чай</i>");
+  });
+
+  it("keeps a native link on a new word of the source", () => {
+    const source = "<b>Свои</b> игры";
+    expect(
+      descriptionEditText(source, [
+        {
+          type: "text_link",
+          offset: source.indexOf("игры"),
+          length: 4,
+          url: "https://example.org/rules",
+        },
+      ]),
+    ).toBe('<b>Свои</b> <a href="https://example.org/rules">игры</a>');
+  });
+
+  it("drops a native entity that covers source tag characters", () => {
+    const source = "<b>Свои</b> игры";
+    expect(
+      descriptionEditText(source, [{ type: "bold", offset: 0, length: 6 }]),
+    ).toBe(source);
+  });
+
+  it("does not put native tags inside a code block of the source", () => {
+    const source = "<pre>код</pre>";
+    expect(
+      descriptionEditText(source, [{ type: "bold", offset: 5, length: 3 }]),
+    ).toBe(source);
   });
 });

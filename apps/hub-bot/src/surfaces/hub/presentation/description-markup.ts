@@ -1,3 +1,4 @@
+import type { MessageEntity } from "grammy/types";
 import { escapeHtml } from "./screens/kit.js";
 
 // Разметка описания сходки (PER-902, вариант A владельца 19.11.2026). Описание
@@ -53,7 +54,7 @@ type Opening = { tag: Tag; html: string; end: number };
 
 function opening(
   entity: TelegramMarkupEntity,
-  customEmoji: boolean,
+  customEmoji = false,
 ): Opening | undefined {
   const end = entity.offset + entity.length;
   if (entity.type === "text_link") {
@@ -81,6 +82,53 @@ export type DescriptionMarkupOptions = {
    */
   customEmoji?: boolean;
 };
+
+type PositionedOpening = { offset: number; open: Opening };
+
+// Готовая разметка с открытиями в позициях `offset`: `escapeSlices` — текст
+// между ними экранировать (ответ Telegram) или принять как уже готовый HTML
+// (наложение сущностей на исходник описания).
+function renderOpenings(
+  text: string,
+  openings: readonly PositionedOpening[],
+  escapeSlices: boolean,
+): string {
+  const points = [
+    ...new Set([
+      0,
+      text.length,
+      ...openings.flatMap(({ offset, open }) => [offset, open.end]),
+    ]),
+  ].sort((a, b) => a - b);
+  const stack: Opening[] = [];
+  let html = "";
+  let cursor = 0;
+  let next = 0;
+  for (const point of points) {
+    const slice = text.slice(cursor, point);
+    html += escapeSlices ? escapeHtml(slice) : slice;
+    cursor = point;
+    if (stack.some((open) => open.end === point)) {
+      const reopen: Opening[] = [];
+      while (stack.some((open) => open.end === point)) {
+        const top = stack.pop() as Opening;
+        html += `</${top.tag}>`;
+        if (top.end !== point) reopen.unshift(top);
+      }
+      for (const open of reopen) {
+        html += open.html;
+        stack.push(open);
+      }
+    }
+    while (next < openings.length && openings[next]?.offset === point) {
+      const { open } = openings[next] as PositionedOpening;
+      next += 1;
+      html += open.html;
+      stack.push(open);
+    }
+  }
+  return html;
+}
 
 /**
  * Текст ответа с сущностями Telegram — в HTML Telegram. Смещения сущностей —
@@ -112,51 +160,22 @@ export function descriptionHtml(
         b.open.end - a.open.end ||
         Number(a.open.tag === "tg-emoji") - Number(b.open.tag === "tg-emoji"),
     );
-  const points = [
-    ...new Set([
-      0,
-      text.length,
-      ...openings.flatMap(({ offset, open }) => [offset, open.end]),
-    ]),
-  ].sort((a, b) => a - b);
-  const stack: Opening[] = [];
-  let html = "";
-  let cursor = 0;
-  let next = 0;
-  for (const point of points) {
-    html += escapeHtml(text.slice(cursor, point));
-    cursor = point;
-    if (stack.some((open) => open.end === point)) {
-      const reopen: Opening[] = [];
-      while (stack.some((open) => open.end === point)) {
-        const top = stack.pop() as Opening;
-        html += `</${top.tag}>`;
-        if (top.end !== point) reopen.unshift(top);
-      }
-      for (const open of reopen) {
-        html += open.html;
-        stack.push(open);
-      }
-    }
-    while (next < openings.length && openings[next]?.offset === point) {
-      const { open } = openings[next] as { open: Opening };
-      next += 1;
-      html += open.html;
-      stack.push(open);
-    }
-  }
-  return html;
+  return renderOpenings(text, openings, true);
 }
 
 const tokenPattern =
   /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|<tg-emoji emoji-id="([^"<>]*)">|<\/tg-emoji>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
 /**
- * Разбор сохранённого описания. Строка, которая не складывается в разметку
- * из набора — незакрытый или чужой тег, перекрёст, — читается целиком как
- * старое описание простым текстом.
+ * Разбор строки как разметки из набора. `undefined` — теги не складываются:
+ * незакрытый или чужой тег, перекрёст, недопустимая вложенность. `tolerateBare`
+ * разрешает голые `<`, `>` и `&` в тексте: их он экранирует, а не отвергает
+ * строку целиком (правка исходника описания, PER-935).
  */
-function tokens(stored: string): Token[] {
+function parseTokens(
+  stored: string,
+  tolerateBare: boolean,
+): Token[] | undefined {
   const result: Token[] = [];
   const stack: Tag[] = [];
   let cursor = 0;
@@ -173,38 +192,59 @@ function tokens(stored: string): Token[] {
     if (tag !== undefined) {
       const name = tag as Tag;
       if (slash === "/") {
-        if (stack.pop() !== name) return legacy(stored);
+        if (stack.pop() !== name) return undefined;
         result.push({ kind: "close", tag: name });
       } else {
-        if (!nestable(stack, name)) return legacy(stored);
+        if (!nestable(stack, name)) return undefined;
         stack.push(name);
         result.push({ kind: "open", tag: name, html: whole });
       }
     } else if (href !== undefined) {
       if (!linkSchemes.test(href) || !nestable(stack, "a")) {
-        return legacy(stored);
+        return undefined;
       }
       stack.push("a");
       result.push({ kind: "open", tag: "a", html: whole });
     } else if (whole === "</a>") {
-      if (stack.pop() !== "a") return legacy(stored);
+      if (stack.pop() !== "a") return undefined;
       result.push({ kind: "close", tag: "a" });
     } else if (emojiId !== undefined) {
-      if (!nestable(stack, "tg-emoji")) return legacy(stored);
+      if (!nestable(stack, "tg-emoji")) return undefined;
       stack.push("tg-emoji");
       result.push({ kind: "open", tag: "tg-emoji", html: whole });
     } else if (whole === "</tg-emoji>") {
-      if (stack.pop() !== "tg-emoji") return legacy(stored);
+      if (stack.pop() !== "tg-emoji") return undefined;
       result.push({ kind: "close", tag: "tg-emoji" });
     } else if (whole.length > 1) {
       text(whole);
+    } else if (tolerateBare) {
+      text(escapeHtml(whole));
     } else {
-      return legacy(stored);
+      return undefined;
     }
   }
-  if (stack.length > 0) return legacy(stored);
+  if (stack.length > 0) return undefined;
   text(stored.slice(cursor));
   return result;
+}
+
+function strictTokens(stored: string): Token[] | undefined {
+  return parseTokens(stored, false);
+}
+
+/** Разметка обратно в строку: теги как есть, текст уже экранирован. */
+function serializeTokens(parsed: readonly Token[]): string {
+  return parsed
+    .map((token) => (token.kind === "close" ? `</${token.tag}>` : token.html))
+    .join("");
+}
+
+/**
+ * Разбор сохранённого описания. Строка, которая не складывается в разметку
+ * из набора, читается целиком как старое описание простым текстом.
+ */
+function tokens(stored: string): Token[] {
+  return strictTokens(stored) ?? legacy(stored);
 }
 
 // Вложенность, которую Telegram не принимает: внутри кода и блока кода тегов
@@ -230,9 +270,7 @@ function legacy(stored: string): Token[] {
 
 /** Описание для сообщения с `parse_mode: HTML`: переносы строк — как есть. */
 export function plainDescription(stored: string): string {
-  return tokens(stored)
-    .map((token) => (token.kind === "close" ? `</${token.tag}>` : token.html))
-    .join("");
+  return serializeTokens(tokens(stored));
 }
 
 /** Видимый текст описания: без тегов, сущности HTML раскрыты. */
@@ -249,6 +287,133 @@ export function unescapeHtml(html: string): string {
     .replaceAll("&gt;", ">")
     .replaceAll("&quot;", '"')
     .replaceAll("&amp;", "&");
+}
+
+/**
+ * Исходник описания для вопроса правки. Разметка из набора отдаётся как есть,
+ * чтобы её можно было править и вернуть обратно; старое описание простым
+ * текстом отдаётся так, как человек его набрал, без `&amp;` вместо `&`.
+ */
+export function descriptionSourceText(stored: string): string {
+  const parsed = strictTokens(stored);
+  return parsed === undefined ? stored : serializeTokens(parsed);
+}
+
+// Копия блока `<pre>` в Telegram Desktop приходит сообщением с сущностью `pre`
+// (или `code`) на весь текст. Это обёртка вставки, а не оформление описания:
+// она не должна ни превращать обычную строку в блок кода, ни прятать разметку.
+const containerEntities = new Set<MessageEntity["type"]>(["pre", "code"]);
+
+/**
+ * Ответ на вопрос правки описания. Изменённый исходник, который складывается
+ * в разметку из набора, принимается как разметка, а не экранируется: человек
+ * правит блок из вопроса, и его теги — оформление, а не текст. Голые `<` и `&`
+ * в нём экранируются, а не отменяют разметку целиком. Всё остальное — обычная
+ * строка: текст с сущностями ответа, без обёртки вставки.
+ */
+const inlineTags = new Set<Tag>([
+  "b",
+  "i",
+  "u",
+  "s",
+  "tg-spoiler",
+  "code",
+  "a",
+]);
+
+/**
+ * Сущности Telegram поверх исходника описания: жирный, курсив, ссылка и другое
+ * нативное форматирование нового слова сохраняются рядом с тегами исходника
+ * (PER-935, ревью Neon 3). Смещения сущностей — по тексту ответа, поэтому
+ * сущность, задевшая символы тегов, отбрасывается: привязать её к видимому
+ * тексту нельзя. Внутри кода и блока кода тегов нет — там сущности не
+ * накладываются. Блочные сущности (`pre`, `quote`) тоже не накладываются.
+ */
+function applyEntitiesToMarkup(
+  parsed: readonly Token[],
+  textLength: number,
+  entities: readonly MessageEntity[],
+): Token[] {
+  const ranges: {
+    token: Token;
+    start: number;
+    end: number;
+    blocked: boolean;
+  }[] = [];
+  const stack: Tag[] = [];
+  let cursor = 0;
+  for (const token of parsed) {
+    const length =
+      token.kind === "close" ? token.tag.length + 3 : token.html.length;
+    const blocked =
+      token.kind === "text" &&
+      (stack.includes("code") || stack.includes("pre"));
+    ranges.push({ token, start: cursor, end: cursor + length, blocked });
+    if (token.kind === "open") stack.push(token.tag);
+    else if (token.kind === "close") stack.pop();
+    cursor += length;
+  }
+  const accepted = entities.flatMap((entity) => {
+    if (entity.length <= 0 || entity.offset < 0) return [];
+    if (entity.offset + entity.length > textLength) return [];
+    const open = opening(entity);
+    if (open === undefined || !inlineTags.has(open.tag)) return [];
+    const owner = ranges.find(
+      ({ token, start, end }) =>
+        token.kind === "text" &&
+        entity.offset >= start &&
+        entity.offset + entity.length <= end,
+    );
+    if (owner === undefined || owner.blocked) return [];
+    return [{ offset: entity.offset, open }];
+  });
+  if (accepted.length === 0) return [...parsed];
+  return ranges.map(({ token, start, end, blocked }) => {
+    if (token.kind !== "text" || blocked) return token;
+    const local = accepted
+      .filter(({ offset, open }) => offset >= start && open.end <= end)
+      .map(({ offset, open }) => ({
+        offset: offset - start,
+        open: { ...open, end: open.end - start },
+      }));
+    return local.length === 0
+      ? token
+      : {
+          kind: "text" as const,
+          html: renderOpenings(token.html, local, false),
+        };
+  });
+}
+
+/**
+ * Ответ на вопрос правки описания. Изменённый исходник, который складывается
+ * в разметку из набора, принимается как разметка, а не экранируется: человек
+ * правит блок из вопроса, и его теги — оформление, а не текст. Уже
+ * экранированные сущности сохраняются и без тегов, поэтому повторная отправка
+ * не даёт `&amp;amp;`. Голые `<` и `&` экранируются, а нативное форматирование
+ * нового слова накладывается на исходник. Обёртка вставки `pre`/`code` на всё
+ * сообщение отбрасывается.
+ */
+export function descriptionEditText(
+  text: string,
+  entities: readonly MessageEntity[] = [],
+): string {
+  const rest = entities.filter(
+    (entity) =>
+      !(
+        entity.offset === 0 &&
+        entity.length === text.length &&
+        containerEntities.has(entity.type)
+      ),
+  );
+  const parsed = strictTokens(text);
+  if (parsed !== undefined) {
+    return serializeTokens(applyEntitiesToMarkup(parsed, text.length, rest));
+  }
+  // Строка с голыми `<` и `&`: теги целы, а спецсимволы экранируются.
+  const tolerant = parseTokens(text, true);
+  if (tolerant !== undefined) return serializeTokens(tolerant);
+  return descriptionHtml(text, rest);
 }
 
 /**

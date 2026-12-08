@@ -9480,6 +9480,172 @@ describe("deferred publication frames", () => {
       ).toBe(true);
     });
 
+    it("shows and keeps a draft description with its markup", async () => {
+      const filled = {
+        ...draft,
+        description: "<b>Свои</b> игры\n<blockquote>и чай</blockquote>",
+      };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      expect(question?.payload).toMatchObject({
+        parse_mode: "HTML",
+        text: expect.stringContaining(
+          "<pre>&lt;b&gt;Свои&lt;/b&gt; игры\n&lt;blockquote&gt;и чай&lt;/blockquote&gt;</pre>",
+        ),
+      });
+
+      const edited = "<b>Свои</b> игры\n<blockquote>и чай в 20:00</blockquote>";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+          entities: [{ type: "pre", offset: 0, length: edited.length }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    // Ревью CodeRabbit: признак показанного исходника едет в кнопке вопроса,
+    // поэтому ответ на черновик остаётся разметкой и после рестарта процесса.
+    it("keeps a draft description source across a restart", async () => {
+      const filled = { ...draft, description: "<b>Свои</b> игры" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const first = createHarness(resolvedIdentity("admin"), { execute });
+      await first.bot.init();
+      await first.bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = first.calls.findLast(
+        (call) => call.method === "sendMessage",
+      );
+      const markup = question?.payload as
+        | { reply_markup?: unknown }
+        | undefined;
+      const restarted = createHarness(resolvedIdentity("admin"), { execute });
+      await restarted.bot.init();
+
+      const edited = "<b>Свои</b> игры и чай";
+      await restarted.bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(first.calls),
+          replyFromId: 1,
+          replyMarkup: markup?.reply_markup,
+          entities: [{ type: "pre", offset: 0, length: edited.length }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    // Ревью Neon 1 и CodeRabbit: сущности plain-описания не экранируются
+    // второй раз — ни при правке, ни без неё.
+    it("keeps stored entities of a plain draft description", async () => {
+      const filled = { ...draft, description: "Чай &amp; кофе" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const edited = "Чай &amp; кофе и чай";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    // Ревью CodeRabbit: усечённый блок не предлагается — иначе его возврат
+    // заменил бы полное описание началом.
+    it("does not offer a truncated description source", async () => {
+      const filled = { ...draft, description: "&amp;".repeat(3000) };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      const text = sendMessageText(question);
+      expect(text).not.toContain("<pre>");
+      expect(text).toContain("слишком длинное");
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "Коротко",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: "Коротко" });
+    });
+
     it("shows the current description with its markup when editing", async () => {
       const meetup = {
         ...publishedMeetup(),
@@ -9545,7 +9711,42 @@ describe("deferred publication frames", () => {
       expect(answer).toMatchObject({ field: "description", value: copied });
     });
 
-    it("keeps typed markup as text when the answer is not the copied source", async () => {
+    it("takes an edited source back with its markup and without an extra code block", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        description: "<b>Свои</b> игры\n<blockquote>и чай в 19:00</blockquote>",
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      // Desktop копирует блок `<pre>` сообщением с сущностью `pre` на весь
+      // текст: это обёртка вставки, а не оформление.
+      const edited = "<b>Свои</b> игры\n<blockquote>и чай в 20:00</blockquote>";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+          entities: [{ type: "pre", offset: 0, length: edited.length }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    it("keeps a typed plain line plain", async () => {
       const meetup = { ...publishedMeetup(), description: "Берём свои игры" };
       const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
         kind: "meetup-card",
@@ -9561,7 +9762,7 @@ describe("deferred publication frames", () => {
       );
       await bot.handleUpdate(
         replyUpdate({
-          text: "<b>текст</b>",
+          text: "Берём свои игры и чай",
           fromId: 42,
           replyMessageId: lastQuestionId(calls),
           replyFromId: 1,
@@ -9572,7 +9773,38 @@ describe("deferred publication frames", () => {
       )?.[0];
       expect(answer).toMatchObject({
         field: "description",
-        value: "&lt;b&gt;текст&lt;/b&gt;",
+        value: "Берём свои игры и чай",
+      });
+    });
+
+    it("escapes a line that does not fold into markup", async () => {
+      const meetup = { ...publishedMeetup(), description: "Берём свои игры" };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "<b>текст",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: "&lt;b&gt;текст",
       });
     });
   });
@@ -9677,6 +9909,140 @@ describe("deferred publication frames", () => {
         ["Ввести дату"],
         ["Отмена"],
       ]);
+    });
+
+    it("marks the current day and time when editing the schedule", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        schedule: {
+          year: 2026,
+          month: 10,
+          day: 3,
+          hours: 19,
+          minutes: 30,
+        },
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+        viewer: { manages: true, administrator: true },
+      });
+      const { bot, calls } = createHarness(
+        resolvedIdentity("admin"),
+        { execute },
+        [],
+        undefined,
+        undefined,
+        () => ({ year: 2026, month: 10, day: 1 }),
+      );
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:schedule`),
+      );
+      const dayScreen = calls.at(-1);
+      expect(dayScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(dayScreen)).toEqual([
+        ["чт 1", "пт 2", "•сб 3", "вс 4"],
+        ["сб 10", "вс 11"],
+        ["Ввести дату"],
+        ["Отмена"],
+      ]);
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${uuidToToken(meetup.id)}:e:03102026`),
+      );
+      const timeScreen = calls.at(-1);
+      expect(timeScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(timeScreen)?.[1]).toEqual([
+        "19:00",
+        "•19:30",
+        "20:00",
+        "21:00",
+      ]);
+
+      // «Отмена» возвращает в «Управление»: команды правки нет, значение
+      // остаётся прежним.
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${uuidToToken(meetup.id)}:e:x`),
+      );
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "update-meetup-field",
+        ),
+      ).toBe(false);
+      expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+        `v1:manage:field:${uuidToToken(meetup.id)}:schedule`,
+      );
+    });
+
+    it("marks the date of a draft with a schedule already set", async () => {
+      const filled = {
+        ...draft,
+        schedule: {
+          year: 2026,
+          month: 10,
+          day: 3,
+          hours: 19,
+          minutes: 30,
+        },
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup: filled,
+        viewer: { manages: true, administrator: true },
+      });
+      const { bot, calls } = createHarness(
+        resolvedIdentity("admin"),
+        { execute },
+        [],
+        undefined,
+        undefined,
+        () => ({ year: 2026, month: 10, day: 1 }),
+      );
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:schedule`),
+      );
+
+      const screen = calls.at(-1);
+      expect(screen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(screen)?.[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
+
+      // Нажатие дня не теряет «Сейчас» и отметку времени (PER-935).
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:c:03102026`),
+      );
+      const timeScreen = calls.at(-1);
+      expect(timeScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(timeScreen)?.[1]).toEqual([
+        "19:00",
+        "•19:30",
+        "20:00",
+        "21:00",
+      ]);
+
+      // Возврат «‹ День» тоже сохраняет отметку дня.
+      await bot.handleUpdate(callbackUpdate(`v1:manage:when:${draftToken}:c`));
+      const dayScreen = calls.at(-1);
+      expect(dayScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(dayScreen)?.[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
     });
 
     it("asks the date as text from the other date button", async () => {
@@ -9801,7 +10167,11 @@ describe("deferred publication frames", () => {
     });
 
     it("turns the day presets into time presets in the same message", async () => {
-      const execute = vi.fn<Dispatcher["execute"]>();
+      // Черновик читается и в режиме `c`: иначе шаг времени теряет «Сейчас»
+      // и отметку текущего выбора (PER-935, ревью CodeRabbit).
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup: draft });
       const { bot, calls } = createHarness(
         resolvedIdentity("admin"),
         { execute },
@@ -9816,8 +10186,14 @@ describe("deferred publication frames", () => {
         callbackUpdate(`v1:manage:when:${draftToken}:c:03102026`),
       );
 
-      // Сервис не нужен: день сменяется временем на месте.
-      expect(execute).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "view-meetup" }),
+      );
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "set-meetup-field",
+        ),
+      ).toBe(false);
       const edited = calls.at(-1);
       expect(edited).toMatchObject({
         method: "editMessageText",
@@ -9833,6 +10209,7 @@ describe("deferred publication frames", () => {
         ["Ввести время"],
         ["Отмена"],
       ]);
+      expect(JSON.stringify(edited?.payload)).not.toContain("Сейчас:");
       expect(JSON.stringify(edited?.payload)).toContain(
         `v1:manage:when:${draftToken}:c:x`,
       );

@@ -1111,6 +1111,18 @@ describe("notification callbacks", () => {
         `v1:q:fc:${token}:title`,
         { kind: "field", mode: "create", token, field: "title" },
       ],
+      // Вопрос показал копируемый исходник описания (PER-935): признак едет в
+      // кнопке вопроса и переживает рестарт процесса.
+      [
+        `v1:q:fc:${token}:description:s`,
+        {
+          kind: "field",
+          mode: "create",
+          token,
+          field: "description",
+          source: "shown",
+        },
+      ],
       // Вопрос «Ввести время» (PER-907): день занимает место имени поля — поле
       // у него одно, `schedule`.
       [
@@ -1194,6 +1206,32 @@ describe("notification callbacks", () => {
     expect(parseCallback(`v1:q:fe:${token}:venue:01`)).toEqual({
       kind: "malformed",
     });
+  });
+
+  it("carries the shown-source marker of a field question in its button", () => {
+    const token = "AZLzpLXGfY6fChssPU5fYA";
+    const step: QuestionStep = {
+      kind: "field",
+      mode: "create",
+      token,
+      field: "description",
+      source: "shown",
+    };
+    const asked = questionData(step, 42);
+    expect(asked).toBe(`v1:q:fc:${token}:description:s:42`);
+    expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+    expect(parseCallback(asked)).toEqual({
+      kind: "question",
+      step,
+      askedBy: 42,
+    });
+    // Другой маркер и маркер у вопроса «Ввести время» не разбираются.
+    for (const bad of [
+      `v1:q:fc:${token}:description:q`,
+      `v1:q:fc:${token}:03102026:s`,
+    ]) {
+      expect(parseCallback(bad)).toEqual({ kind: "malformed" });
+    }
   });
 
   it("parses the date presets: the day list, a chosen day and a chosen moment", () => {
