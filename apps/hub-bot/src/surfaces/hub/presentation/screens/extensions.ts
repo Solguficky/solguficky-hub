@@ -40,7 +40,7 @@ export const toSettingsExtensions: Parent = {
   data: settingsExtensionsData,
 };
 
-// Стадии, пока идут торги (PER-825): только в них «Стрим финала ↗» и «Экран финала ↗»
+// Стадии, пока идут торги (PER-825): только в них «Стрим финала» и «Экран финала»
 // стоят в «Расширениях».
 const tradingStages: ReadonlySet<AuctionStageView> = new Set([
   "prebidding",

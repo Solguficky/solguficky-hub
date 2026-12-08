@@ -1058,7 +1058,7 @@ export function materialsScreen(
       meetup.lifecycle !== "cancelled" &&
       /^[1-9]\d{0,8}$/.test(String(meetup.version));
     if (material.source.kind === "message-link") {
-      keyboard.url(buttonText(`${title} ↗`), material.source.url);
+      keyboard.url(buttonText(title), material.source.url);
       // Правка текста поста (PER-926): кнопка стоит только у ссылки на
       // сообщение настроенного чата сообщества. Тот же критерий, что в
       // callback: без чата или со ссылкой в другой чат кнопки нет, а ручная

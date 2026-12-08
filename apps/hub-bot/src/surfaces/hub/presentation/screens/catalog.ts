@@ -415,7 +415,7 @@ export const screenCatalog = {
   // сумма с автоставкой, «Ставки» с избранным (PER-495), «Лоты сета»
   // (ADR-073, п. 7), «🛠 Изменить лот» администратора своим рядом, листание
   // `[◀️][🔄 Обновить][▶️]` и навигация — семь, у участника шесть. Ссылок
-  // «Стрим финала ↗» и «Экран финала ↗» на карточке нет: они в корне
+  // «Стрим финала» и «Экран финала» на карточке нет: они в корне
   // аукциона (PER-832).
   lot: {
     class: "screen",
@@ -1119,7 +1119,7 @@ export const screenCatalog = {
   outcome: { class: "screen", nav: "exit" },
   "no-access": { class: "screen", nav: "none" },
   // Кадр ожидания допуска, когда адрес бота поддержки задан (PER-625,
-  // ADR-068): одна кнопка-ссылка «Написать в поддержку ↗», навигации нет.
+  // ADR-068): одна кнопка-ссылка «Написать в поддержку», навигации нет.
   "no-access-support": { class: "screen", nav: "links" },
   // Приветствие человека без права хаба (PER-592, дополнение ADR-060): заявку
   // ставит только его кнопка «Подать заявку». Заголовка нет — первое
@@ -1147,9 +1147,9 @@ export const screenCatalog = {
     pairedContent: true,
   },
   // Шёпот `/events` (PER-884): строки раздела «События» и ссылка в него.
-  "whisper-events": { class: "screen", nav: "links", title: "События" },
+  "whisper-events": { class: "screen", nav: "whisper", title: "События" },
   // Шёпот `/attach` (PER-885, PER-914): кнопки сходок для прикрепления ссылки
-  // и «Сходки в боте ↗», подсказка формата без кнопок, «нет сходок» со ссылкой
+  // и «Сходки в боте», подсказка формата без кнопок, «нет сходок» со ссылкой
   // в бот, исход со ссылкой на сходку и устаревший выбор без кнопок.
   "whisper-attach": {
     class: "screen",
@@ -1163,7 +1163,7 @@ export const screenCatalog = {
   },
   "whisper-attach-none": {
     class: "screen",
-    nav: "links",
+    nav: "whisper",
     title: "Прикрепить материал",
   },
   "whisper-attach-stale": {
@@ -1171,8 +1171,8 @@ export const screenCatalog = {
     nav: "none",
     title: "Прикрепить материал",
   },
-  "whisper-attached": { class: "screen", nav: "links" },
-  "whisper-invitation-only": { class: "screen", nav: "links" },
+  "whisper-attached": { class: "screen", nav: "whisper" },
+  "whisper-invitation-only": { class: "screen", nav: "whisper" },
   "whisper-no-access": { class: "screen", nav: "none" },
   "whisper-unavailable": { class: "screen", nav: "none" },
   notification: { class: "trace", nav: "free" },

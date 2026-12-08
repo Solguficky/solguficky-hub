@@ -50,7 +50,7 @@ const record = {
   meetupId: "0192f3a4-b5c6-7d8e-9f0a-1b2c3d4e5f60",
   signature: "Анна",
   keyboard: {
-    text: "Открыть сходку ↗",
+    text: "Открыть сходку",
     url: "https://t.me/test_bot?start=m_x",
   },
 };

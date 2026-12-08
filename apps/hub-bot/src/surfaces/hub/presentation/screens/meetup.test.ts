@@ -899,14 +899,14 @@ describe("materialsScreen", () => {
 
     expect(rows(screen)[0]).toEqual(["Материал 1", "↑", "↓", "🗑"]);
     expect(rows(screen)[1]).toEqual([
-      "Материал 2 ↗",
+      "Материал 2",
       "✏️ Изменить текст",
       "↑",
       "↓",
       "🗑",
     ]);
     expect(rows(screen)[7]).toEqual([
-      "Материал 8 ↗",
+      "Материал 8",
       "✏️ Изменить текст",
       "↑",
       "↓",
@@ -921,13 +921,13 @@ describe("materialsScreen", () => {
       rows(
         materialsScreen(meetup({ materials }), true, 1, "card", communityId),
       )[0],
-    ).toEqual(["Материал 9 ↗", "✏️ Изменить текст", "↑", "↓", "🗑"]);
+    ).toEqual(["Материал 9", "✏️ Изменить текст", "↑", "↓", "🗑"]);
   });
 
   it("shows a participant the materials without management", () => {
     const screen = materialsScreen(meetup({ materials }), false, 1, "card");
 
-    expect(rows(screen)).toEqual([["Материал 9 ↗"], ["←"], ["‹ Сходка"]]);
+    expect(rows(screen)).toEqual([["Материал 9"], ["←"], ["‹ Сходка"]]);
     expect(screen.text).toContain("<b>Материалы · 2 из 2</b>\n<i>Настолки</i>");
   });
 
@@ -941,7 +941,7 @@ describe("materialsScreen", () => {
     );
 
     expect(rows(screen)[0]).toEqual(["Материал 1", "🗑"]);
-    expect(rows(screen)[1]).toEqual(["Материал 2 ↗", "✏️ Изменить текст", "🗑"]);
+    expect(rows(screen)[1]).toEqual(["Материал 2", "✏️ Изменить текст", "🗑"]);
   });
 
   it("hides the edit button when the community chat is not configured", () => {

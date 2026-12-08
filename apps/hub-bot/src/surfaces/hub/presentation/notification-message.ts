@@ -720,7 +720,7 @@ function renderAccessRequest(content: AccessRequestView): NotificationMessage {
         .row();
       if (application.telegramUsername !== undefined) {
         keyboard
-          .url("Профиль ↗", `https://t.me/${application.telegramUsername}`)
+          .url("Профиль", `https://t.me/${application.telegramUsername}`)
           .row();
       }
       return {

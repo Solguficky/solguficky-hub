@@ -816,7 +816,7 @@ describe("access request with the application", () => {
       expect.objectContaining({ callback_data: `v1:t:cm:qa:${data}` }),
       expect.objectContaining({ callback_data: `v1:t:cm:qd:${data}` }),
       expect.objectContaining({
-        text: "Профиль ↗",
+        text: "Профиль",
         url: "https://t.me/alice_b",
       }),
       stop("community"),

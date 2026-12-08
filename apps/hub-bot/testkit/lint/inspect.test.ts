@@ -302,11 +302,11 @@ describe("inspectCall configuration", () => {
     expect(confirm("hide", "Скрыть", key("✔️ Да, скрыть"))).toEqual([]);
   });
 
-  // Шёпот с действиями (PER-686): ссылки «↗» и действия на самом шёпоте по
-  // одной в ряд, без возврата; пара в одном ряду — только у `pairedContent`
-  // (PER-914).
+  // Шёпот с действиями (PER-686, PER-938): URL-кнопки без ручной «↗» —
+  // системный индикатор рисует клиент — и действия на самом шёпоте по одной в
+  // ряд, без возврата; пара в одном ряду — только у `pairedContent` (PER-914).
   it("lets a whisper carry links and actions, one per row, without a return", () => {
-    const link = { text: "Сходка ↗", url: "https://t.me/bot" };
+    const link = { text: "1", url: "https://t.me/bot" };
     const action = key("🔔", {
       callback_data: "v1:w:sub:x:1",
     });
@@ -319,7 +319,7 @@ describe("inspectCall configuration", () => {
     expect(whisper([[link, action]])).toContain("nav");
     expect(whisper([[action]])).toContain("nav");
     expect(whisper([[link], [key("‹ Сходки")]])).toContain("nav");
-    expect(whisper([[{ text: "Сходка", url: "https://t.me/bot" }]])).toContain(
+    expect(whisper([[{ text: "1 ↗", url: "https://t.me/bot" }]])).toContain(
       "nav",
     );
   });
@@ -328,7 +328,7 @@ describe("inspectCall configuration", () => {
   // колокольчик без текста одним рядом; без пометки пара — нарушение, и
   // первым в паре идёт именно ссылка.
   it("lets a paired whisper keep a link and its bell in one row", () => {
-    const link = { text: "Сходка ↗", url: "https://t.me/bot" };
+    const link = { text: "1", url: "https://t.me/bot" };
     const bell = key("🔔", { callback_data: "v1:w:sub:x:1" });
     const paired = (rows: Key[][]) =>
       rulesOf(

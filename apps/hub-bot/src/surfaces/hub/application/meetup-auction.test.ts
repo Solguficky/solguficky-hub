@@ -216,9 +216,10 @@ describe("meetup auction", () => {
     expect(port.getMeetupAuction).not.toHaveBeenCalled();
   });
 
-  // Карточка после публикации несёт строку аукциона (PER-594), а подписка
-  // отвечает экраном исхода и Auction не спрашивает.
-  it("reads the auction for the published card but not for a subscription", async () => {
+  // Карточка после публикации несёт строку аукциона (PER-594), и карточка
+  // после подписки — тоже (PER-938): она правится на месте, а не заменяется
+  // экраном исхода.
+  it("reads the auction for the published card and for the subscription card", async () => {
     const port = auctions();
     const notifications = {
       setSubscription: async () => ({
@@ -252,9 +253,18 @@ describe("meetup auction", () => {
         intent: "set-meetup-subscription",
         meetupId,
         subscribed: true,
+        withCard: true,
       }),
     ).resolves.toMatchObject({ kind: "meetup-card", subscribed: true });
-    expect(port.getMeetupAuction).toHaveBeenCalledTimes(1);
+    expect(port.getMeetupAuction).toHaveBeenCalledTimes(2);
+    // Шёпот карточку не показывает и флага не ставит: Auction не читается.
+    await dispatcher.execute({
+      identity: person(MEMBER),
+      intent: "set-meetup-subscription",
+      meetupId,
+      subscribed: false,
+    });
+    expect(port.getMeetupAuction).toHaveBeenCalledTimes(2);
   });
 });
 

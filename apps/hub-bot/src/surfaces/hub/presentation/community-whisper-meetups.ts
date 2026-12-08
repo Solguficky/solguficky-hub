@@ -20,19 +20,35 @@ import {
   tokenToUuid,
   uuidToToken,
 } from "./meetup-deep-link.js";
-import { dayLabel, screenText } from "./screens/kit.js";
+import { dayLabel, escapeHtml, screenText } from "./screens/kit.js";
 import { meetupTitleLabel } from "./screens/meetup.js";
 
 // `/meetups` в чате сообщества (PER-683; развилка D-2 плана эпика PER-679):
 // ближайшие сходки шёпотом, по ссылке в бот на каждую — карточка открывается
-// в личке, экраны в чате не живут (решение владельца Q-5, 2026-11-14). Рядом
-// со ссылкой в том же ряду — колокольчик подписки без текста (PER-686,
-// PER-914; ADR-078, п. 5): подписка меняется тем же `SetSubscription`, что в
-// карточке лички, и шёпот правится на месте тем же кадром, что даёт повтор
-// команды.
+// в личке, экраны в чате не живут (решение владельца Q-5, 2026-11-14). Дата и
+// полное название стоят в теле нумерованными строками, а кнопка-ссылка несёт
+// только номер (PER-938): на телефоне длинная подпись обрезалась, и две сходки
+// с одинаковым началом названия становились неразличимы. Рядом со ссылкой в
+// том же ряду — колокольчик подписки без текста (PER-686, PER-914; ADR-078,
+// п. 5): подписка меняется тем же `SetSubscription`, что в карточке лички, и
+// шёпот правится на месте тем же кадром, что даёт повтор команды.
 
 /** Столько сходок шёпот называет; остальные — за рядом «Все сходки в боте». */
 export const whisperMeetupLimit = 5;
+
+// Предел названия в строке тела: пять таких строк с датами и заголовком
+// укладываются в предел сообщения Telegram 4096 знаков. Форма бота и так
+// ограничивает название 200 знаками; предел здесь — защита от данных,
+// пришедших мимо формы, чтобы длинное имя не отняло у человека весь шёпот.
+const whisperTitleLimit = 300;
+
+function whisperTitle(title: string): string {
+  const normalized = title.replace(/\s+/g, " ").trim();
+  const symbols = Array.from(normalized);
+  return symbols.length <= whisperTitleLimit
+    ? normalized
+    : `${symbols.slice(0, whisperTitleLimit - 1).join("")}…`;
+}
 
 /** Имя действия подписки в данных кнопки шёпота. */
 export const subscriptionAction = "sub";
@@ -87,9 +103,13 @@ export function undatedVisibleCount(meetups: readonly MeetupSummary[]): number {
  * Notifications не ответил, — и переключателя у неё нет, как у карточки.
  * `undated` — сколько видимых сходок без даты осталось за кадром.
  *
- * Ссылка на сходку и её колокольчик стоят одним рядом (PER-914), а сам
- * колокольчик несёт только значок, без текста: так видно, к какой сходке
- * относится действие, и подпись ничего не обрезает.
+ * Дата и полное название стоят в теле нумерованными строками (PER-938), а
+ * кнопка-ссылка несёт только номер: на телефоне длинная подпись обрезалась,
+ * и две сходки с одинаковым началом длинного названия становились
+ * неразличимы. Номер в теле и номер на кнопке — одна и та же строка списка.
+ * Ссылка и её колокольчик стоят одним рядом (PER-914), а сам колокольчик
+ * несёт только значок, без текста: так видно, к какой сходке относится
+ * действие, и подпись ничего не обрезает.
  */
 export function meetupsWhisperFrame(
   meetups: readonly Whisperable[],
@@ -106,26 +126,33 @@ export function meetupsWhisperFrame(
       buttons: [meetupsInBotButton(botUsername)],
     };
   }
-  const buttons: (WhisperButton | WhisperRow)[] = meetups
-    .slice(0, whisperMeetupLimit)
-    .map((meetup) => {
-      const link: WhisperButton = {
-        label: `${dayLabel(meetup.schedule, today)} · ${meetupTitleLabel(meetup.title)}`,
-        url: meetupStartLink(botUsername, meetup.id),
-      };
-      const state = subscribed[meetup.id];
-      if (state === undefined) return link;
-      // Кнопка несёт целевое состояние, а не переворот: повтор нажатия ставит
-      // то же значение (как `v1:notify:sub` карточки).
-      const toggle: WhisperButton = {
-        label: state ? pictogram.off : pictogram.on,
-        data: whisperActionData(
-          subscriptionAction,
-          `${uuidToToken(meetup.id)}:${state ? "0" : "1"}`,
-        ),
-      };
-      return [link, toggle];
-    });
+  const shown = meetups.slice(0, whisperMeetupLimit);
+  // Название приходит от человека и уходит в HTML: экранируется, как в
+  // любом теле экрана. Дата форматируется кодом и безопасна.
+  const lines = shown.map(
+    (meetup, index) =>
+      `${index + 1}. ${dayLabel(meetup.schedule, today)} · ${escapeHtml(
+        whisperTitle(meetupTitleLabel(meetup.title)),
+      )}`,
+  );
+  const buttons: (WhisperButton | WhisperRow)[] = shown.map((meetup, index) => {
+    const link: WhisperButton = {
+      label: String(index + 1),
+      url: meetupStartLink(botUsername, meetup.id),
+    };
+    const state = subscribed[meetup.id];
+    if (state === undefined) return link;
+    // Кнопка несёт целевое состояние, а не переворот: повтор нажатия ставит
+    // то же значение (как `v1:notify:sub` карточки).
+    const toggle: WhisperButton = {
+      label: state ? pictogram.off : pictogram.on,
+      data: whisperActionData(
+        subscriptionAction,
+        `${uuidToToken(meetup.id)}:${state ? "0" : "1"}`,
+      ),
+    };
+    return [link, toggle];
+  });
   if (meetups.length > whisperMeetupLimit) {
     // Ссылка без payload открыла бы чат без нового сообщения у того, кто
     // уже писал боту: `/start meetups` присылает сам раздел «Сходки».
@@ -134,7 +161,11 @@ export function meetupsWhisperFrame(
       url: meetupsSectionStartLink(botUsername),
     });
   }
-  return { id: "whisper-meetups", text: screenText(title, rest), buttons };
+  return {
+    id: "whisper-meetups",
+    text: screenText(title, lines.join("\n"), rest),
+    buttons,
+  };
 }
 
 export function meetupsWhisper(dispatcher: Dispatcher): WhisperCommand {

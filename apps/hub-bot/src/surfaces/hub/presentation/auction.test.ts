@@ -1104,7 +1104,7 @@ describe("auction root and the way back", () => {
     await bot.init();
     await bot.handleUpdate(press(rootData));
     expect(labels(lastScreen(calls)).slice(-2)).toEqual([
-      ["Стрим финала ↗", "Экран финала ↗"],
+      ["Стрим финала", "Экран финала"],
       ["‹ Сходки"],
     ]);
     await bot.handleUpdate(press(lotData));
@@ -1113,7 +1113,7 @@ describe("auction root and the way back", () => {
     const menu = lastScreen(calls);
     expect(labels(menu)).toEqual([
       ["🏷️ Аукцион"],
-      ["Стрим финала ↗", "Экран финала ↗"],
+      ["Стрим финала", "Экран финала"],
       ["‹ Сходка"],
     ]);
   });
