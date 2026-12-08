@@ -187,6 +187,7 @@ import type {
 } from "../meetups/port.js";
 import type { NotificationCategory } from "../notifications/port.js";
 import {
+  parseAnnouncementHtmlPreview,
   parseAnnouncementMedia,
   parsePreviewText,
   parseStepText,
@@ -2266,12 +2267,15 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      const checked = announcementBodyCheck(ctx.message?.text ?? "");
-      // Предел Telegram считается по самому посту: подпись и экранирование
-      // занимают место сверх тела, поэтому проверяем собранный текст.
+      const checked = announcementBodyCheck(
+        ctx.message?.text ?? "",
+        ctx.message?.entities ?? [],
+      );
+      // Предел Telegram считается по самому посту: подпись и разметка занимают
+      // место сверх тела, поэтому проверяем собранный видимый текст.
       const fits =
         checked.kind === "ok" &&
-        announcementFits(ctx.from?.first_name ?? "Организатор", checked.body);
+        announcementFits(ctx.from?.first_name ?? "Организатор", checked.html);
       if (checked.kind !== "ok" || !fits) {
         const reason = checked.kind === "ok" ? "too-long" : checked.kind;
         await refuseAnswer(
@@ -2324,7 +2328,7 @@ async function handleMessage(
         ctx,
         pending.meetupId,
         current.meetup.version,
-        checked.body,
+        checked.html,
         current.meetup.title,
       );
       await answered();
@@ -2409,12 +2413,15 @@ async function handleMessage(
         };
         return;
       }
-      const checked = announcementBodyCheck(ctx.message?.text ?? "");
+      const checked = announcementBodyCheck(
+        ctx.message?.text ?? "",
+        ctx.message?.entities ?? [],
+      );
       // Предел считается по исходной подписи из реестра, а не по имени того,
       // кто сейчас правит текст (PER-926, ревью координатора).
       const fits =
         checked.kind === "ok" &&
-        announcementFits(target.record.signature, checked.body);
+        announcementFits(target.record.signature, checked.html);
       if (checked.kind !== "ok" || !fits) {
         const reason = checked.kind === "ok" ? "too-long" : checked.kind;
         await refuseAnswer(
@@ -2438,10 +2445,10 @@ async function handleMessage(
         };
         return;
       }
-      const preview = await ctx.reply(checked.body);
+      const preview = await ctx.reply(checked.html, { parse_mode: "HTML" });
       const token = uuidToToken(pending.meetupId);
       const materialToken = uuidToToken(pending.materialId);
-      const print = announcementPrint(checked.body);
+      const print = announcementPrint(checked.html);
       const confirmation = await ctx.reply(
         [
           heading("Изменить текст анонса?"),
@@ -6568,7 +6575,7 @@ async function handleCallback(
           ? `${preflight.chatId}.${preflight.messageId}`
           : "unknown-post";
       await inAnnouncementEditQueue(queueKey, async () => {
-        const preview = parsePreviewText(
+        const preview = parseAnnouncementHtmlPreview(
           ctx.callbackQuery?.message,
           ctx.me.id,
           action.print,
@@ -6662,7 +6669,7 @@ async function handleCallback(
           await ctx.api.editMessageText(
             target.ref.chatId,
             target.ref.messageId,
-            announcementPostText(signature, preview.text),
+            announcementPostText(signature, preview.html),
             {
               ...screenMark("meetup-announcement-post"),
               parse_mode: "HTML",
@@ -6683,7 +6690,7 @@ async function handleCallback(
               chatId: target.ref.chatId,
               messageId: target.ref.messageId,
               signature: target.record.signature,
-              body: preview.text,
+              body: preview.html,
               keyboard: target.record.keyboard,
               print: action.print,
               version: target.meetup.version,
@@ -8607,10 +8614,10 @@ async function sendAnnouncementConfirmation(
   ctx: UpdateContext,
   meetupId: string,
   version: number,
-  body: string,
+  html: string,
   meetupTitle: string,
 ): Promise<void> {
-  const preview = await ctx.reply(body);
+  const preview = await ctx.reply(html, { parse_mode: "HTML" });
   const token = uuidToToken(meetupId);
   await ctx.reply(
     `${heading("Опубликовать анонс?")}\n\n${subjectLine(meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы».")}`,
@@ -8624,7 +8631,7 @@ async function sendAnnouncementConfirmation(
           token,
           version,
           announcementKey(),
-          announcementPrint(body),
+          announcementPrint(html),
         ),
         noData: cancelAnnouncementData(token),
         irreversible: true,
@@ -8843,7 +8850,7 @@ async function publishMeetupAnnouncement(
         identity_id: person.identityId,
       };
     }
-    const preview = parsePreviewText(
+    const preview = parseAnnouncementHtmlPreview(
       ctx.callbackQuery?.message,
       ctx.me.id,
       action.print,
@@ -8861,7 +8868,7 @@ async function publishMeetupAnnouncement(
         use_case: useCase,
       };
     }
-    body = preview.text;
+    body = preview.html;
   }
   const current = await runtime.dispatcher.execute({
     identity: person,

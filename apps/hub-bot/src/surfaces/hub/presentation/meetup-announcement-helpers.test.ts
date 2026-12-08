@@ -42,17 +42,21 @@ describe("анонс сходки в чат сообщества", () => {
     expect(announcementMaterialId("other", "key000000001")).not.toBe(first);
   });
 
-  it("пост несёт подпись организатора и экранированный текст", () => {
-    expect(announcementPostText("Иван <Иванов>", "Сходка & <друзья>")).toBe(
-      "<b>Иван &lt;Иванов&gt;:</b>\n\nСходка &amp; &lt;друзья&gt;",
-    );
+  it("пост несёт подпись организатора, а тело уже HTML", () => {
+    expect(
+      announcementPostText("Иван <Иванов>", "Сходка &amp; &lt;друзья&gt;"),
+    ).toBe("<b>Иван &lt;Иванов&gt;:</b>\n\nСходка &amp; &lt;друзья&gt;");
   });
 
-  it("предел считается по собранному посту, а не по телу", () => {
+  it("предел считается по видимому тексту, а не по длине HTML", () => {
     expect(announcementFits("Иван", "анонс")).toBe(true);
     expect(announcementFits("Иван", "x".repeat(4096))).toBe(false);
+    expect(announcementFits("Иван", `<b>${"x".repeat(4000)}</b>`)).toBe(true);
     // Telegram считает длину после разбора entities: `&amp;` в счёт не идёт.
-    expect(announcementFits("Иван", "&".repeat(2040))).toBe(true);
+    expect(announcementFits("Иван", "&amp;".repeat(2040))).toBe(true);
+    // 🎲 — суррогатная пара: две единицы UTF-16, как считает Telegram.
+    expect(announcementFits("Иван", "🎲".repeat(2044))).toBe(true);
+    expect(announcementFits("Иван", "🎲".repeat(2045))).toBe(false);
   });
 
   it("отпечаток текста короток и следует за текстом", () => {
@@ -128,11 +132,65 @@ describe("анонс сходки в чат сообщества", () => {
   it("текст анонса проверяется теми же пределами, что и рассылка", () => {
     expect(announcementBodyCheck("  анонс  ")).toEqual({
       kind: "ok",
-      body: "анонс",
+      html: "анонс",
     });
     expect(announcementBodyCheck("   ")).toEqual({ kind: "empty" });
     expect(announcementBodyCheck("x".repeat(4097))).toEqual({
       kind: "too-long",
     });
+  });
+
+  it("переводит поддерживаемые сущности в HTML и сохраняет перенос", () => {
+    expect(
+      announcementBodyCheck("жирный\nцитата", [
+        { type: "bold", offset: 0, length: 6 },
+        { type: "blockquote", offset: 7, length: 6 },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: "<b>жирный</b>\n<blockquote>цитата</blockquote>",
+    });
+    expect(
+      announcementBodyCheck("ссылка", [
+        {
+          type: "text_link",
+          offset: 0,
+          length: 6,
+          url: "https://e.org/?a=1&b",
+        },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: '<a href="https://e.org/?a=1&amp;b">ссылка</a>',
+    });
+  });
+
+  it("экранирует набранные символы разметки", () => {
+    expect(announcementBodyCheck("5 < 7 & 8 > 3")).toEqual({
+      kind: "ok",
+      html: "5 &lt; 7 &amp; 8 &gt; 3",
+    });
+  });
+
+  it("считает смещения в UTF-16 и обрезает пробелы вместе с сущностями", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({ kind: "ok", html: "🎲 <b>Игры</b>" });
+    expect(
+      announcementBodyCheck("  жирно  ", [
+        { type: "bold", offset: 2, length: 5 },
+      ]),
+    ).toEqual({ kind: "ok", html: "<b>жирно</b>" });
+  });
+
+  it("custom emoji остаётся обычным символом: согласованный фолбэк", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        { type: "custom_emoji", offset: 0, length: 2 },
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({ kind: "ok", html: "🎲 <b>Игры</b>" });
   });
 });

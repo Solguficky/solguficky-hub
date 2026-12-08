@@ -201,7 +201,18 @@ function callbackUpdateAs(
   return update as Update;
 }
 
-function replyUpdate(text: string, replyMessageId: number): Update {
+type TestEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+};
+
+function replyUpdate(
+  text: string,
+  replyMessageId: number,
+  entities?: readonly TestEntity[],
+): Update {
   return {
     update_id: 3,
     message: {
@@ -210,6 +221,7 @@ function replyUpdate(text: string, replyMessageId: number): Update {
       chat: { id: 42, type: "private", first_name: "tester" },
       from: { id: 42, is_bot: false, first_name: "Организатор" },
       text,
+      ...(entities === undefined ? {} : { entities }),
       reply_to_message: {
         message_id: replyMessageId,
         date: 0,
@@ -291,14 +303,18 @@ async function openConfirmation(harness: ReturnType<typeof setup>) {
   return findData(harness.calls, "v1:ma:cf:");
 }
 
-function previewMessage(): Record<string, unknown> {
+function previewMessage(
+  text = body,
+  entities?: readonly TestEntity[],
+): Record<string, unknown> {
   return {
     text: "Подтверждение",
     reply_to_message: {
       message_id: 5,
       date: 100,
       from: { id: botInfo.id, is_bot: true, first_name: "stub" },
-      text: body,
+      text,
+      ...(entities === undefined ? {} : { entities }),
     },
   };
 }
@@ -362,6 +378,45 @@ describe("анонс сходки в чате сообщества", () => {
       ),
     ).toBe(true);
     expect(h.provenance).toHaveLength(1);
+  });
+
+  it("оформление автора проходит предпросмотр и публикацию", async () => {
+    const h = setup();
+    const text = "жирно\nцитата и ссылка 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 5 },
+      { type: "blockquote", offset: 6, length: 6 },
+      { type: "text_link", offset: 15, length: 6, url: "https://e.org" },
+      { type: "custom_emoji", offset: 22, length: 2 },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+
+    const html =
+      '<b>жирно</b>\n<blockquote>цитата</blockquote> и <a href="https://e.org">ссылка</a> 🎲';
+    const preview = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { text?: string }).text === html,
+    );
+    expect(preview).toBeDefined();
+    const previewPayload = preview?.payload as { parse_mode?: string };
+    expect(previewPayload.parse_mode).toBe("HTML");
+
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(confirm, previewMessage(text, entities)),
+    );
+    const post = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(post).toBeDefined();
+    const postPayload = post?.payload as { text?: string };
+    expect(postPayload.text).toBe(`<b>tester:</b>\n\n${html}`);
+    expect(h.attachRequests).toHaveLength(1);
   });
 
   it("двойное нажатие, повтор после таймаута и повторная доставка update не дают второго поста и материала", async () => {

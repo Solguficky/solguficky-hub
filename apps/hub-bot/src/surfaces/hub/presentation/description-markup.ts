@@ -1,4 +1,3 @@
-import type { MessageEntity } from "grammy/types";
 import { escapeHtml } from "./screens/kit.js";
 
 // Разметка описания сходки (PER-902, вариант A владельца 19.11.2026). Описание
@@ -20,18 +19,30 @@ type Token =
   | { kind: "open"; tag: Tag; html: string }
   | { kind: "close"; tag: Tag };
 
-const entityTags: Partial<Record<MessageEntity["type"], InlineTag | BlockTag>> =
-  {
-    bold: "b",
-    italic: "i",
-    underline: "u",
-    strikethrough: "s",
-    spoiler: "tg-spoiler",
-    code: "code",
-    pre: "pre",
-    blockquote: "blockquote",
-    expandable_blockquote: "blockquote",
-  };
+// Структурный вид entity, которого достаточно переводу в HTML: так разбор
+// предпросмотра может отдать сюда проверенные Zod поля, не притворяясь
+// полным `MessageEntity` из Telegram.
+export type TelegramMarkupEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string | undefined;
+};
+
+// `custom_emoji` здесь нет намеренно: Telegram разрешает свои эмодзи только
+// ботам с купленным username или Premium у владельца, поэтому остаётся его
+// обычный символ из текста — тот же фолбэк, что у описания сходки.
+const entityTags: Partial<Record<string, InlineTag | BlockTag>> = {
+  bold: "b",
+  italic: "i",
+  underline: "u",
+  strikethrough: "s",
+  spoiler: "tg-spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote",
+  expandable_blockquote: "blockquote",
+};
 
 // Ссылка под текстом — только те схемы, которые Telegram показывает ссылкой:
 // иная схема в `href` — отказ Bot API на всю карточку.
@@ -39,10 +50,10 @@ const linkSchemes = /^(https?|tg|mailto):/i;
 
 type Opening = { tag: Tag; html: string; end: number };
 
-function opening(entity: MessageEntity): Opening | undefined {
+function opening(entity: TelegramMarkupEntity): Opening | undefined {
   const end = entity.offset + entity.length;
   if (entity.type === "text_link") {
-    return linkSchemes.test(entity.url)
+    return entity.url !== undefined && linkSchemes.test(entity.url)
       ? { tag: "a", html: `<a href="${escapeHtml(entity.url)}">`, end }
       : undefined;
   }
@@ -57,7 +68,7 @@ function opening(entity: MessageEntity): Opening | undefined {
  */
 export function descriptionHtml(
   text: string,
-  entities: readonly MessageEntity[] = [],
+  entities: readonly TelegramMarkupEntity[] = [],
 ): string {
   const openings = entities
     .filter(

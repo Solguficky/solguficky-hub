@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { checkAnnouncementText } from "../../../core/notifications/organizer-announcement.js";
 import { fingerprint } from "../application/fingerprint.js";
+import { announcementHtml } from "./meetup-announcement.js";
 import { announcementTextLead } from "./screens/auction-announcement.js";
 
 // Объявление аукциона (PER-765): текст живёт в сообщениях самого бота, а не в
@@ -30,6 +31,13 @@ export function parseStepText(
 // Предпросмотр — сообщение, каким его получат: текст простым сообщением,
 // подписью фото или, если текст длиннее подписи, отдельным сообщением после
 // медиа.
+const EntitySchema = z.object({
+  type: z.string(),
+  offset: z.number().int().nonnegative(),
+  length: z.number().int().nonnegative(),
+  url: z.string().optional(),
+});
+
 const PreviewSchema = z.object({
   reply_to_message: z.object({
     message_id: z.number().int(),
@@ -37,6 +45,9 @@ const PreviewSchema = z.object({
     from: z.object({ id: z.number().int() }),
     text: z.string().optional(),
     caption: z.string().optional(),
+    // Разметка у анонса сходки живёт сущностями Telegram: текст в
+    // `reply_to_message` простой, а оформление — здесь.
+    entities: z.array(EntitySchema).optional(),
   }),
 });
 
@@ -48,7 +59,11 @@ export type AnnouncementPreview = {
   sentAt: number;
 };
 
-/** Текст из предпросмотра, на который отвечает кадр «Отправить». */
+/**
+ * Текст из предпросмотра, на который отвечает кадр «Отправить». Только для
+ * объявления аукциона: там текст простой, а анонс сходки разбирает
+ * `parseAnnouncementHtmlPreview`.
+ */
 export function parsePreviewText(
   raw: unknown,
   botId: number,
@@ -66,6 +81,35 @@ export function parsePreviewText(
         messageId: preview.message_id,
         sentAt: preview.date * 1000,
       };
+}
+
+export type AnnouncementHtmlPreview = {
+  html: string;
+  messageId: number;
+  sentAt: number;
+};
+
+/**
+ * Предпросмотр анонса сходки: тело живёт в сообщении, поэтому бот
+ * восстанавливает HTML из простого текста и его сущностей и сверяет отпечаток.
+ * Общая `parsePreviewText` остаётся для объявлений аукциона — там текст простой.
+ */
+export function parseAnnouncementHtmlPreview(
+  raw: unknown,
+  botId: number,
+  print: string,
+): AnnouncementHtmlPreview | undefined {
+  const parsed = PreviewSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const preview = parsed.data.reply_to_message;
+  if (preview.from.id !== botId) return undefined;
+  const text = preview.text ?? preview.caption ?? "";
+  const checked = checkAnnouncementText(text);
+  if (checked.kind !== "ok") return undefined;
+  const html = announcementHtml(text, preview.entities ?? []);
+  return fingerprint(html) === print
+    ? { html, messageId: preview.message_id, sentAt: preview.date * 1000 }
+    : undefined;
 }
 
 function accepted(raw: string, print: string): string | undefined {

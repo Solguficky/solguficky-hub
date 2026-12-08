@@ -199,6 +199,13 @@ function callbackUpdate(
   } as Update;
 }
 
+type TestEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+};
+
 function replyUpdate(
   text: string,
   replyMessageId: number,
@@ -206,6 +213,7 @@ function replyUpdate(
   replyMarkup?: {
     inline_keyboard: { text: string; callback_data: string }[][];
   },
+  entities?: readonly TestEntity[],
 ): Update {
   return {
     update_id: 3,
@@ -215,6 +223,7 @@ function replyUpdate(
       chat: { id: fromId, type: "private", first_name: "tester" },
       from: { id: fromId, is_bot: false, first_name: editorName },
       text,
+      ...(entities === undefined ? {} : { entities }),
       reply_to_message: {
         message_id: replyMessageId,
         date: 0,
@@ -248,7 +257,10 @@ function lastQuestionId(calls: readonly RecordedCall[]): number {
   return 100 + index + 1;
 }
 
-function previewMessage(text = body): Record<string, unknown> {
+function previewMessage(
+  text = body,
+  entities?: readonly TestEntity[],
+): Record<string, unknown> {
   return {
     text: "Подтверждение",
     reply_to_message: {
@@ -256,6 +268,7 @@ function previewMessage(text = body): Record<string, unknown> {
       date: 100,
       from: { id: botInfo.id, is_bot: true, first_name: "stub" },
       text,
+      ...(entities === undefined ? {} : { entities }),
     },
   };
 }
@@ -300,16 +313,19 @@ async function openConfirmationFor(
   h: ReturnType<typeof setup>,
   materialToken: string,
   answer = body,
+  entities?: readonly TestEntity[],
 ): Promise<(text?: string) => Update> {
   await h.bot.handleUpdate(
     callbackUpdate(`v1:mm:et:${h.token}:${materialToken}`),
   );
   const questionId = lastQuestionId(h.calls);
-  await h.bot.handleUpdate(replyUpdate(answer, questionId));
+  await h.bot.handleUpdate(
+    replyUpdate(answer, questionId, 42, undefined, entities),
+  );
   const frame = lastEditConfirm(h.calls);
   return (text = answer) =>
     callbackUpdate(frame.data, {
-      ...previewMessage(text),
+      ...previewMessage(text, entities),
       message_id: frame.messageId,
     });
 }
@@ -353,6 +369,57 @@ describe("meetup announcement text edit (PER-926)", () => {
           request.intent !== "remove-material",
       ),
     ).toBe(true);
+  });
+
+  it("keeps the author's formatting through preview and edit", async () => {
+    const h = setup();
+    const text = "жирно\nцитата и ссылка";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 5 },
+      { type: "blockquote", offset: 6, length: 6 },
+      { type: "text_link", offset: 15, length: 6, url: "https://e.org" },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    const html =
+      '<b>жирно</b>\n<blockquote>цитата</blockquote> и <a href="https://e.org">ссылка</a>';
+    const preview = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { text?: string }).text === html,
+    );
+    expect(preview).toBeDefined();
+    const previewPayload = preview?.payload as { parse_mode?: string };
+    expect(previewPayload.parse_mode).toBe("HTML");
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(1);
+    const editPayload = edits[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(`<b>${recordedSignature}:</b>\n\n${html}`);
+  });
+
+  it("custom emoji falls back to its usual symbol on edit", async () => {
+    const h = setup();
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      { type: "custom_emoji", offset: 5, length: 2 },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    await h.bot.handleUpdate(confirm());
+    const editPayload = editCalls(h.calls)[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
+    );
   });
 
   it("rechecks rights on confirmation so a former organizer cannot edit", async () => {
