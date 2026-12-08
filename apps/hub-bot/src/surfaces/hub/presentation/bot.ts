@@ -939,10 +939,10 @@ type PendingQuestion = {
   // День вопроса «Ввести время» (PER-907): ответ — только `ЧЧ:ММ`, момент
   // собирается из этого дня и ответа.
   day?: string;
-  // Показанный в вопросе исходник значения (PER-911): скопированный без правок
-  // ответ принимается как есть. Живёт только в карте вопросов: в `callback_data`
-  // он не помещается, а после рестарта процесса его нет.
-  source?: string;
+  // Блок исходника был показан в вопросе (PER-911, PER-935). Признак едет в
+  // кнопке вопроса и переживает рестарт процесса: по нему ответ описания
+  // читается как разметка. Сам текст исходника в памяти процесса не нужен.
+  sourceShown?: true;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -3719,29 +3719,22 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      // Описание хранится HTML Telegram с разметкой ответа (PER-902). Исходник,
-      // показанный в вопросе правки и вставленный без правок, принимается как
-      // есть (PER-911, M1); изменённый исходник правится в вопросе и тоже
-      // приходит разметкой (PER-935), а обычная строка остаётся текстом.
+      // Описание хранится HTML Telegram с разметкой ответа (PER-902). Когда
+      // вопрос показал блок исходника (PER-911), ответ — и копия без правок, и
+      // изменённый текст — читается как разметка (PER-935). Признак вопроса
+      // переживает рестарт, поэтому непустое поле черновика сохраняет
+      // оформление и после него. Без показанного исходника ответ переводится
+      // из текста и сущностей, как при создании.
       const description = pending.field === "description";
-      const copied =
-        description &&
-        pending.mode === "edit" &&
-        pending.source !== undefined &&
-        ctx.message.text === pending.source;
       // «Ввести время»: ответ — только время выбранного дня (PER-907), момент
       // собирается здесь и уходит форме в том же виде, что и написанный текст.
-      let value = copied ? (pending.source as string) : ctx.message.text;
-      if (description && !copied) {
-        // Исходник был показан в вопросе (PER-911): изменённый ответ — тоже
-        // разметка (PER-935). Правка переживает рестарт по режиму вопроса, а
-        // непустое поле черновика узнаётся по исходнику в памяти. Без них
-        // ответ переводится из текста и сущностей, как при создании.
+      let value = ctx.message.text;
+      if (description) {
         value =
-          pending.mode === "edit" || pending.source !== undefined
+          pending.sourceShown === true
             ? descriptionEditText(ctx.message.text, ctx.message.entities)
             : descriptionHtml(ctx.message.text, ctx.message.entities);
-      } else if (!description && pending.day !== undefined) {
+      } else if (pending.day !== undefined) {
         const time = parseTimeOfDay(ctx.message.text);
         if (time === undefined) {
           await refuseAnswer(ctx, questions, pending, timeFormatHint, replyId);
@@ -6121,31 +6114,30 @@ async function handleCallback(
     }
     if (action.kind === "manage-pick-day") {
       // Экран выбора даты правится на месте: день сменяется временем. Текущее
-      // значение правки читается заново: callback_data его не несёт, а память
-      // процесса после рестарта пуста (PER-935). Созданию читать нечего.
+      // значение читается заново: callback_data его не несёт, а память процесса
+      // после рестарта пуста (PER-935). Черновик с уже заданной датой открывает
+      // выбор в режиме `c`, поэтому расписание читается и для него.
       let current: MeetupSchedule | undefined;
       let lead: string | undefined;
-      if (action.mode !== "c") {
-        const read = await runtime.dispatcher.execute({
-          identity: person,
-          intent: "view-meetup",
-          meetupId: tokenToUuid(action.token),
-          ...rpcCall(ctx, useCase),
-        });
-        if (read.kind === "meetup-card") {
-          if (action.mode === "e") {
-            current = read.meetup.schedule;
-            lead =
-              current === undefined
-                ? undefined
-                : `Сейчас: ${formatLocalMoment(current)}`;
-          } else {
-            current = read.meetup.publishAt;
-            lead =
-              current === undefined
-                ? undefined
-                : `Сейчас назначено: ${formatLocalMoment(current)}`;
-          }
+      const read = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId: tokenToUuid(action.token),
+        ...rpcCall(ctx, useCase),
+      });
+      if (read.kind === "meetup-card") {
+        if (action.mode === "e" || action.mode === "c") {
+          current = read.meetup.schedule;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас: ${formatLocalMoment(current)}`;
+        } else {
+          current = read.meetup.publishAt;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас назначено: ${formatLocalMoment(current)}`;
         }
       }
       await showScreen(
@@ -16872,9 +16864,9 @@ async function renderFormResult(
       await askQuestion(
         ctx,
         questions,
-        question.source === undefined
-          ? pending
-          : { ...pending, source: question.source },
+        question.sourceShown === true
+          ? { ...pending, sourceShown: true }
+          : pending,
         question.text,
         undefined,
         undefined,
@@ -17244,6 +17236,7 @@ function stepOf(pending: PendingBody): QuestionStep {
         field: pending.field,
         ...(pending.fresh === undefined ? {} : { fresh: pending.fresh }),
         ...(pending.day === undefined ? {} : { day: pending.day }),
+        ...(pending.sourceShown === true ? { source: "shown" as const } : {}),
       };
     case "publish-moment":
       return {
@@ -17528,6 +17521,7 @@ function pendingOf(
         meetupId: tokenToUuid(step.token),
         ...(step.fresh === undefined ? {} : { fresh: step.fresh }),
         ...(step.day === undefined ? {} : { day: step.day }),
+        ...(step.source === undefined ? {} : { sourceShown: true as const }),
         telegramUserId,
         expiresAt,
       };

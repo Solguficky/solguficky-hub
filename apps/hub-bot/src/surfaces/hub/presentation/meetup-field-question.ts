@@ -1,5 +1,4 @@
 import { truncate } from "../../../core/format.js";
-import { unescapeHtml } from "./description-markup.js";
 import { escapeHtml } from "./screens/kit.js";
 
 // Вопросы точечной правки полей сходки (PER-911). Мастер создания не меняется:
@@ -32,12 +31,16 @@ const questionMessageLimit = 4096;
 
 export type MeetupFieldQuestion = {
   text: string;
-  // Только непустое поле: подсказка держит показанный исходник, чтобы ответ
-  // «как есть» прошёл без экранирования. Для описания это исходник
-  // `descriptionSourceText`: разметка из набора или старое описание как набрано.
-  source?: string;
+  // Блок исходника показан целиком: ответ на описание читается как разметка
+  // (PER-935), в том числе после рестарта процесса.
+  sourceShown?: true;
   format?: "HTML";
 };
+
+// Слишком длинный исходник не показывается усечённым: вернуть такой блок без
+// правок значило бы заменить полное описание его началом (ревью CodeRabbit).
+const descriptionTooLong =
+  "Описание слишком длинное, чтобы показать его здесь целиком. Пришли новое описание — или сократи текущее.";
 
 /**
  * Текст вопроса правки поля. Пустое поле получает только «Добавь …», без блока
@@ -54,12 +57,18 @@ export function meetupFieldEditQuestion(
   const prefix = `${escapeHtml(filledPrompts[field])}\n${escapeHtml(copyHint)}\n<${tag}>`;
   const suffix = `</${tag}>`;
   const budget = questionMessageLimit - prefix.length - suffix.length;
-  const shown = truncate(escapeHtml(source), budget);
+  const escaped = escapeHtml(source);
+  if (field === "description" && escaped.length > budget) {
+    return {
+      text: `${escapeHtml(filledPrompts[field])}\n${escapeHtml(descriptionTooLong)}`,
+      format: "HTML",
+    };
+  }
+  const shown = truncate(escaped, budget);
   return {
     text: `${prefix}${shown}${suffix}`,
-    // Исходник совпадает с тем, что человек увидит и скопирует, включая
-    // обрезку: иначе вставка усечённого блока не примется как «без правок».
-    source: unescapeHtml(shown),
+    // Признак нужен только описанию: остальные поля хранятся простой строкой.
+    ...(field === "description" ? { sourceShown: true as const } : {}),
     format: "HTML",
   };
 }
