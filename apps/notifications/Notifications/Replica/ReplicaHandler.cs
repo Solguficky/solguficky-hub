@@ -84,19 +84,19 @@ public sealed class ReplicaHandler(
             {
                 ReplicaTelemetry.Fail("dependency_unavailable");
                 await message.Retry(stoppingToken);
-                Log(LogLevel.Error, message, startedAt, fact, outcomeName, "dependency_unavailable", "reminder schedule failed; message returned to the stream", ex, application.Facts);
+                Log(LogLevel.Error, message, startedAt, fact, outcomeName, "dependency_unavailable", "reminder schedule failed; message returned to the stream", ex, application.Facts, application.Entry);
                 return;
             }
         }
 
         await message.Accept(stoppingToken);
-        Log(LogLevel.Information, message, startedAt, fact, outcomeName, null, null, null, application.Facts);
+        Log(LogLevel.Information, message, startedAt, fact, outcomeName, null, null, null, application.Facts, application.Entry);
     }
 
     private void Log(
         LogLevel level, EventDelivery message, long startedAt, ReplicaEvent? fact,
         string outcome, string? errorCategory, string? error, Exception? exception,
-        ProducedFacts? produced = null)
+        ProducedFacts? produced = null, OrganizerEntry? entry = null)
     {
         var fields = new Dictionary<string, object>
         {
@@ -138,6 +138,17 @@ public sealed class ReplicaHandler(
             {
                 fields["facts_withdrawn"] = withdrawn.Sum(facts => facts.Count);
             }
+        }
+        if (entry is not null)
+        {
+            fields["identity_id"] = entry.IdentityId;
+            fields["organizer_subscription"] = entry.Subscription switch
+            {
+                OrganizerSubscription.Subscribed => "subscribed",
+                OrganizerSubscription.AlreadySubscribed => "already_subscribed",
+                OrganizerSubscription.KeptUnsubscribed => "kept_unsubscribed",
+                _ => throw new ArgumentOutOfRangeException(nameof(entry), entry.Subscription, "unknown organizer subscription outcome"),
+            };
         }
         if (telemetry.AgeSeconds(feed.Source) is { } age)
         {

@@ -75,9 +75,16 @@ public sealed class SiloUnderTest : IAsyncDisposable
     /// <see cref="BindPatience" />, выходят отсюда исключением, внутри которого
     /// лежит отказ привязки.
     /// </remarks>
-    public static async Task<SiloUnderTest> StartOnBus(string connectionString, string natsUrl, params string[] settings)
+    public static Task<SiloUnderTest> StartOnBus(string connectionString, string natsUrl, params string[] settings) =>
+        StartOnBus(connectionString, natsUrl, configure: null, settings);
+
+    public static async Task<SiloUnderTest> StartOnBus(
+        string connectionString,
+        string natsUrl,
+        Action<IServiceCollection>? configure,
+        params string[] settings)
     {
-        var silo = await LaunchOnBus(connectionString, natsUrl, settings);
+        var silo = await LaunchOnBus(connectionString, natsUrl, configure, settings);
 
         try
         {
@@ -97,7 +104,14 @@ public sealed class SiloUnderTest : IAsyncDisposable
     /// хоста на старте или повтор, пока шина молчит.
     /// </summary>
     public static Task<SiloUnderTest> LaunchOnBus(string connectionString, string natsUrl, params string[] settings) =>
-        Retry(SiloEndpoint.Allocate, endpoint => Launch(connectionString, natsUrl, endpoint, configure: null, settings));
+        LaunchOnBus(connectionString, natsUrl, configure: null, settings);
+
+    public static Task<SiloUnderTest> LaunchOnBus(
+        string connectionString,
+        string natsUrl,
+        Action<IServiceCollection>? configure,
+        params string[] settings) =>
+        Retry(SiloEndpoint.Allocate, endpoint => Launch(connectionString, natsUrl, endpoint, configure, settings));
 
     /// <summary>
     /// Сколько <see cref="StartOnBus" /> ждёт привязки. Столько же, сколько
