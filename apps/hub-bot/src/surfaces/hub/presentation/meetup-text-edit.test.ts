@@ -192,28 +192,36 @@ function callbackUpdate(
       message: {
         message_id: 9,
         date: 0,
-        chat: { id: 42, type: "private", first_name: "tester" },
+        chat: { id: fromId, type: "private", first_name: "tester" },
         ...message,
       },
     },
   } as Update;
 }
 
-function replyUpdate(text: string, replyMessageId: number): Update {
+function replyUpdate(
+  text: string,
+  replyMessageId: number,
+  fromId = 42,
+  replyMarkup?: {
+    inline_keyboard: { text: string; callback_data: string }[][];
+  },
+): Update {
   return {
     update_id: 3,
     message: {
       message_id: 10,
       date: 0,
-      chat: { id: 42, type: "private", first_name: "tester" },
-      from: { id: 42, is_bot: false, first_name: editorName },
+      chat: { id: fromId, type: "private", first_name: "tester" },
+      from: { id: fromId, is_bot: false, first_name: editorName },
       text,
       reply_to_message: {
         message_id: replyMessageId,
         date: 0,
-        chat: { id: 42, type: "private", first_name: "tester" },
+        chat: { id: fromId, type: "private", first_name: "tester" },
         from: { id: botInfo.id, is_bot: true, first_name: "stub" },
         text: "Вопрос",
+        ...(replyMarkup === undefined ? {} : { reply_markup: replyMarkup }),
       },
     },
   } as Update;
@@ -978,6 +986,393 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(
       h.records.some(
         (r) => r.message === "material text edit preview conflict",
+      ),
+    ).toBe(true);
+  });
+
+  function lastCallForChat(
+    calls: readonly RecordedCall[],
+    chatId: number,
+  ): RecordedCall {
+    const found = calls.findLast(
+      (call) =>
+        (call.method === "sendMessage" || call.method === "editMessageText") &&
+        (call.payload as { chat_id?: number }).chat_id === chatId,
+    );
+    if (found === undefined) {
+      throw new Error(`no message call for chat ${chatId}`);
+    }
+    return found;
+  }
+
+  function buttonsOf(call: RecordedCall): {
+    text: string;
+    url?: string;
+    callback_data?: string;
+  }[] {
+    const rows = (
+      call.payload as {
+        reply_markup?: {
+          inline_keyboard?: {
+            text: string;
+            url?: string;
+            callback_data?: string;
+          }[][];
+        };
+      }
+    ).reply_markup?.inline_keyboard;
+    return rows?.flat() ?? [];
+  }
+
+  it("rejects a text answer when another organizer edited the post after entry", async () => {
+    const orgA = 42;
+    const orgB = 99;
+    const registry = createRegistry();
+    const h = setup({ registry });
+
+    // А и Б оба открывают редактор на V1 (seq = 1).
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+    );
+    const questionA = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+    );
+    const questionB = lastQuestionId(h.calls);
+
+    // А вводит V2 и подтверждает — пост обновляется до V2 (seq = 2).
+    await h.bot.handleUpdate(replyUpdate("Версия V2", questionA, orgA));
+    const confirmA = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmA.data,
+        { ...previewMessage("Версия V2"), message_id: confirmA.messageId },
+        orgA,
+      ),
+    );
+    expect(editCalls(h.calls)).toHaveLength(1);
+    expect(registry.seq).toBe(2);
+
+    // Б вводит V3 позже — отказ до предпросмотра, пост остаётся V2.
+    const callsBeforeB = h.calls.length;
+    await h.bot.handleUpdate(replyUpdate("Версия V3", questionB, orgB));
+
+    const callsForB = h.calls.slice(callsBeforeB);
+    expect(editCalls(h.calls)).toHaveLength(1);
+    expect(
+      String(
+        (editCalls(h.calls)[0]?.payload as { text?: string } | undefined)
+          ?.text ?? "",
+      ),
+    ).toContain("Версия V2");
+    expect(
+      callsForB.some((call) =>
+        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+      ),
+    ).toBe(false);
+    expect(
+      h.records.some(
+        (r) => r.message === "material text edit session conflict",
+      ),
+    ).toBe(true);
+    const refusal = lastCallForChat(callsForB, orgB);
+    expect(String((refusal.payload as { text?: string }).text ?? "")).toContain(
+      "Пост или сходка изменились",
+    );
+    const buttons = buttonsOf(refusal);
+    expect(buttons).toContainEqual({ text: "Открыть пост", url: postLink });
+    expect(buttons).toContainEqual({
+      text: "Изменить текст заново",
+      callback_data: `v1:mm:et:${h.token}:${h.materialToken}`,
+    });
+    expect(
+      buttons.some((b) => b.callback_data === `v1:mm:list:${h.token}`),
+    ).toBe(true);
+  });
+
+  it("rejects an already prepared preview when another organizer edited the post first", async () => {
+    const orgA = 42;
+    const orgB = 99;
+    const registry = createRegistry();
+    const h = setup({ registry });
+
+    // А и Б оба открывают V1 и оба успевают получить предпросмотр.
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+    );
+    const questionA = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+    );
+    const questionB = lastQuestionId(h.calls);
+
+    await h.bot.handleUpdate(replyUpdate("Версия V2", questionA, orgA));
+    const confirmA = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(replyUpdate("Версия V3", questionB, orgB));
+    const confirmB = lastEditConfirm(h.calls);
+
+    // А подтверждает V2 первым.
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmA.data,
+        { ...previewMessage("Версия V2"), message_id: confirmA.messageId },
+        orgA,
+      ),
+    );
+    expect(editCalls(h.calls)).toHaveLength(1);
+
+    // Старый готовый предпросмотр Б отклоняется, пост остаётся V2.
+    const callsBeforeB = h.calls.length;
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmB.data,
+        { ...previewMessage("Версия V3"), message_id: confirmB.messageId },
+        orgB,
+      ),
+    );
+
+    expect(editCalls(h.calls)).toHaveLength(1);
+    expect(
+      h.records.some(
+        (r) => r.message === "material text edit preview conflict",
+      ),
+    ).toBe(true);
+    const refusal = lastCallForChat(h.calls.slice(callsBeforeB), orgB);
+    const buttons = buttonsOf(refusal);
+    expect(buttons).toContainEqual({ text: "Открыть пост", url: postLink });
+    expect(buttons).toContainEqual({
+      text: "Изменить текст заново",
+      callback_data: `v1:mm:et:${h.token}:${h.materialToken}`,
+    });
+  });
+
+  it("allows editing V2 after re-entering the editor on a fresh revision", async () => {
+    const orgA = 42;
+    const orgB = 99;
+    const registry = createRegistry();
+    const h = setup({ registry });
+
+    // А переводит пост из V1 в V2.
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+    );
+    const questionA = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate("Версия V2", questionA, orgA));
+    const confirmA = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmA.data,
+        { ...previewMessage("Версия V2"), message_id: confirmA.messageId },
+        orgA,
+      ),
+    );
+    expect(registry.seq).toBe(2);
+
+    // Новый вход Б открывает V2 (seq = 2) и успешно сохраняет V4.
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+    );
+    const questionB = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate("Версия V4", questionB, orgB));
+    const confirmB = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmB.data,
+        { ...previewMessage("Версия V4"), message_id: confirmB.messageId },
+        orgB,
+      ),
+    );
+
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(2);
+    expect(
+      String((edits[1]?.payload as { text?: string } | undefined)?.text ?? ""),
+    ).toContain("Версия V4");
+    expect(registry.seq).toBe(3);
+  });
+
+  it("allows editing another post concurrently while one post changes", async () => {
+    const orgA = 42;
+    const orgB = 99;
+    const orgC = 105;
+    const registry = createRegistry({ messageIds: [postId, otherPostId] });
+    const h = setup({
+      registry,
+      initial: meetupOf({
+        materials: [
+          {
+            id: materialId,
+            title: "Анонс 1",
+            source: { kind: "message-link", url: postLink },
+          },
+          {
+            id: otherMaterialId,
+            title: "Анонс 2",
+            source: {
+              kind: "message-link",
+              url: `https://t.me/c/1234567890/${otherPostId}`,
+            },
+          },
+        ],
+      }),
+    });
+    const otherToken = uuidToToken(otherMaterialId);
+
+    // А и Б открывают пост 1, В открывает пост 2.
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+    );
+    const questionA = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+    );
+    const questionB = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${otherToken}`, {}, orgC),
+    );
+    const questionC = lastQuestionId(h.calls);
+
+    // А меняет пост 1 на V2.
+    await h.bot.handleUpdate(replyUpdate("Пост 1 V2", questionA, orgA));
+    const confirmA = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmA.data,
+        { ...previewMessage("Пост 1 V2"), message_id: confirmA.messageId },
+        orgA,
+      ),
+    );
+
+    // В спокойно правит пост 2.
+    await h.bot.handleUpdate(replyUpdate("Пост 2 V2", questionC, orgC));
+    const confirmC = lastEditConfirm(h.calls);
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirmC.data,
+        { ...previewMessage("Пост 2 V2"), message_id: confirmC.messageId },
+        orgC,
+      ),
+    );
+
+    // Б по посту 1 всё равно получает отказ.
+    await h.bot.handleUpdate(replyUpdate("Пост 1 V3", questionB, orgB));
+
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(2);
+    expect(
+      edits.some(
+        (call) =>
+          (call.payload as { message_id?: number }).message_id ===
+            otherPostId &&
+          String((call.payload as { text?: string }).text ?? "").includes(
+            "Пост 2 V2",
+          ),
+      ),
+    ).toBe(true);
+    expect(
+      edits.some((call) =>
+        String((call.payload as { text?: string }).text ?? "").includes(
+          "Пост 1 V3",
+        ),
+      ),
+    ).toBe(false);
+    expect(
+      h.records.some(
+        (r) => r.message === "material text edit session conflict",
+      ),
+    ).toBe(true);
+  });
+
+  it("refuses a text answer after process restart instead of bypassing the revision check", async () => {
+    const registry = createRegistry();
+    const first = setup({ registry });
+    await first.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${first.token}:${first.materialToken}`),
+    );
+    const questionId = lastQuestionId(first.calls);
+    const questionCall = first.calls.findLast(
+      (call) => call.method === "sendMessage",
+    );
+    const cancelRow = (
+      questionCall?.payload as
+        | {
+            reply_markup?: {
+              inline_keyboard?: { text: string; callback_data: string }[][];
+            };
+          }
+        | undefined
+    )?.reply_markup?.inline_keyboard;
+    expect(cancelRow).toBeDefined();
+
+    // Пост изменился, а процесс перезапустился.
+    registry.bump();
+    const calls: RecordedCall[] = [];
+    const second = createHarness(
+      {
+        resolve: async () => ({
+          kind: "resolved" as const,
+          identityId: resolvedId,
+          rights: memberRights,
+          blocked: false,
+        }),
+      },
+      { execute: first.execute },
+      calls,
+      noopTracing(),
+      undefined,
+      undefined,
+      {
+        communityChat: {
+          chatId: communityChatId,
+          registerCommands: async () => {},
+          gate: async (_ctx, next) => next(),
+        },
+        announcementPostsRegistry: registry,
+      },
+    );
+
+    await second.bot.handleUpdate(
+      replyUpdate("Текст после рестарта", questionId, 42, {
+        inline_keyboard: cancelRow ?? [],
+      }),
+    );
+
+    expect(editCalls(calls)).toHaveLength(0);
+    expect(
+      calls.some((call) => JSON.stringify(call.payload).includes("v1:mm:ee:")),
+    ).toBe(false);
+    expect(
+      second.records.some((r) => r.message === "stale form answer handled"),
+    ).toBe(true);
+    const refusal = lastCallForChat(calls, 42);
+    expect(buttonsOf(refusal)).toContainEqual({
+      text: "Изменить текст заново",
+      callback_data: `v1:mm:et:${first.token}:${first.materialToken}`,
+    });
+  });
+
+  it("rejects a text answer when the meetup version changed after entry", async () => {
+    const h = setup();
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+    );
+    const questionId = lastQuestionId(h.calls);
+    h.execute.mockImplementation(async () => ({
+      kind: "meetup-card",
+      meetup: meetupOf({ version: 2 }),
+    }));
+
+    await h.bot.handleUpdate(replyUpdate("Новый текст", questionId));
+
+    expect(editCalls(h.calls)).toHaveLength(0);
+    expect(
+      h.calls.some((call) =>
+        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+      ),
+    ).toBe(false);
+    expect(
+      h.records.some(
+        (r) => r.message === "material text edit session conflict",
       ),
     ).toBe(true);
   });

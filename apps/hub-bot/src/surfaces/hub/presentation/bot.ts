@@ -1014,13 +1014,17 @@ type PendingAnnouncementLink = {
   telegramUserId: number;
   expiresAt: number;
 };
-// Правка текста поста чата сообщества (PER-926): материал и сходку несёт кнопка
-// предпросмотра, а текст живёт в самом сообщении предпросмотра.
+// Правка текста поста чата сообщества (PER-926, PER-934): материал и сходку
+// несёт кнопка предпросмотра, а текст живёт в самом сообщении предпросмотра.
+// Ревизия записи реестра и версия сходки фиксируются при входе в редактор и
+// сверяются перед предпросмотром, подтверждением и повтором.
 type PendingMeetupTextEdit = {
   kind: "edit-material-text-body";
   meetupId: string;
   materialId: string;
   origin: MaterialsOrigin;
+  seq: number;
+  version: number;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -2374,6 +2378,35 @@ async function handleMessage(
       );
       if (target.kind === "denied") {
         outcome = target.outcome;
+        return;
+      }
+      if (
+        target.seq !== pending.seq ||
+        target.meetup.version !== pending.version
+      ) {
+        await showRefusal(
+          ctx,
+          "Пост или сходка изменились, пока ты готовил правку. Открой свежий пост и начни правку заново.",
+          exitToFreshAnnouncementPost({
+            token: uuidToToken(pending.meetupId),
+            materialToken: uuidToToken(pending.materialId),
+            origin: pending.origin,
+            postUrl: communityMessageLink(
+              target.ref.chatId,
+              target.ref.messageId,
+            ),
+          }),
+          "new",
+        );
+        await answered();
+        outcome = {
+          level: "info",
+          message: "material text edit session conflict",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
         return;
       }
       const checked = announcementBodyCheck(ctx.message?.text ?? "");
@@ -3855,26 +3888,37 @@ async function handleMessage(
       useCase =
         askedStep?.kind === "channel-label"
           ? "manage_community"
-          : "create_meetup";
+          : askedStep?.kind === "material-text"
+            ? "announce_meetup"
+            : "create_meetup";
       // Название материала по кнопке вопроса не восстановить — источник файла
       // жил в памяти процесса. Выход ведёт к материалам той же сходки.
       // Подпись канала — тоже: код, к которому она относится, жил в памяти.
+      // Сеанс правки анонса — тоже: ревизия поста жила в памяти (PER-934).
       await showRefusal(
         ctx,
         askedStep?.kind === "material-title"
           ? "Этот вопрос уже устарел. Прикрепи материал заново."
           : askedStep?.kind === "channel-label"
             ? "Этот вопрос уже устарел. Заведи канал заново."
-            : "Этот вопрос уже устарел. Открой раздел заново и повтори действие.",
+            : askedStep?.kind === "material-text"
+              ? "Этот сеанс правки устарел. Открой пост и начни правку заново."
+              : "Этот вопрос уже устарел. Открой раздел заново и повтори действие.",
         askedStep?.kind === "material-source" ||
           askedStep?.kind === "material-title"
           ? withNav(
               new InlineKeyboard(),
               toMaterials(askedStep.token, askedStep.origin),
             )
-          : askedStep?.kind === "channel-label"
-            ? withNav(new InlineKeyboard(), toSourceChannels)
-            : exitToMeetups(),
+          : askedStep?.kind === "material-text"
+            ? exitToFreshAnnouncementPost({
+                token: askedStep.token,
+                materialToken: askedStep.materialToken,
+                origin: askedStep.origin,
+              })
+            : askedStep?.kind === "channel-label"
+              ? withNav(new InlineKeyboard(), toSourceChannels)
+              : exitToMeetups(),
       );
       outcome = {
         level: "info",
@@ -6248,6 +6292,8 @@ async function handleCallback(
           meetupId: target.meetupId,
           materialId: target.materialId,
           origin: action.origin,
+          seq: target.seq,
+          version: target.meetup.version,
           telegramUserId: ctx.from?.id ?? 0,
         },
         screenText(
@@ -6349,10 +6395,19 @@ async function handleCallback(
           target.seq !== pending.seq ||
           target.meetup.version !== pending.version
         ) {
+          announcementEditFrames.delete(retryKey);
           await showRefusal(
             ctx,
-            "Пост или сходка изменились позже этого повтора. Открой «Материалы» заново.",
-            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            "Пост или сходка изменились позже этого повтора. Открой свежий пост и начни правку заново.",
+            exitToFreshAnnouncementPost({
+              token: uuidToToken(pending.meetupId),
+              materialToken: uuidToToken(pending.materialId),
+              origin: pending.origin,
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
           );
           outcome = {
             level: "info",
@@ -6396,8 +6451,16 @@ async function handleCallback(
           if (!committed) {
             await showRefusal(
               ctx,
-              "Не удалось подтвердить результат в реестре. Пост мог измениться позже этого повтора — открой «Материалы» заново.",
-              exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+              "Не удалось подтвердить результат в реестре. Пост мог измениться позже этого повтора — открой свежий пост и проверь текст.",
+              exitToFreshAnnouncementPost({
+                token: uuidToToken(pending.meetupId),
+                materialToken: uuidToToken(pending.materialId),
+                origin: pending.origin,
+                postUrl: communityMessageLink(
+                  target.ref.chatId,
+                  target.ref.messageId,
+                ),
+              }),
             );
             outcome = {
               level: "info",
@@ -6554,6 +6617,7 @@ async function handleCallback(
         if (
           confirmed === undefined ||
           confirmed.kind !== "edit-material-text-confirm" ||
+          confirmed.telegramUserId !== (ctx.from?.id ?? 0) ||
           confirmed.print !== action.print ||
           confirmed.meetupId !== target.meetupId ||
           confirmed.materialId !== target.materialId ||
@@ -6561,10 +6625,24 @@ async function handleCallback(
           confirmed.version !== target.meetup.version ||
           (action.version !== undefined && action.version !== confirmed.version)
         ) {
+          if (
+            confirmed?.kind === "edit-material-text-confirm" &&
+            confirmed.telegramUserId === (ctx.from?.id ?? 0)
+          ) {
+            announcementEditFrames.delete(confirmKey);
+          }
           await showRefusal(
             ctx,
-            "Пост или сходка изменились с того момента, как ты смотрел предпросмотр. Открой «Материалы» и повтори правку.",
-            exitToMaterials(action.token, action.origin),
+            "Пост или сходка изменились с того момента, как ты смотрел предпросмотр. Открой свежий пост и начни правку заново.",
+            exitToFreshAnnouncementPost({
+              token: action.token,
+              materialToken: action.materialToken,
+              origin: action.origin,
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
           );
           outcome = {
             level: "info",
@@ -6634,11 +6712,20 @@ async function handleCallback(
                 target.record,
                 target.seq,
               )) ?? false;
+            announcementEditFrames.delete(confirmKey);
             if (!committed) {
               await showRefusal(
                 ctx,
-                "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой «Материалы» заново.",
-                exitToMaterials(action.token, action.origin),
+                "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой свежий пост и проверь текст.",
+                exitToFreshAnnouncementPost({
+                  token: action.token,
+                  materialToken: action.materialToken,
+                  origin: action.origin,
+                  postUrl: communityMessageLink(
+                    target.ref.chatId,
+                    target.ref.messageId,
+                  ),
+                }),
               );
               outcome = {
                 level: "info",
@@ -6783,11 +6870,20 @@ async function handleCallback(
             target.record,
             target.seq,
           )) ?? false;
+        announcementEditFrames.delete(confirmKey);
         if (!committed) {
           await showRefusal(
             ctx,
-            "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой «Материалы» заново.",
-            exitToMaterials(action.token, action.origin),
+            "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой свежий пост и проверь текст.",
+            exitToFreshAnnouncementPost({
+              token: action.token,
+              materialToken: action.materialToken,
+              origin: action.origin,
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
           );
           outcome = {
             level: "info",
@@ -10049,6 +10145,27 @@ function exitToMaterials(
   return origin === "draft"
     ? withNav(new InlineKeyboard(), toMaterials(token, origin))
     : exitToCard(token);
+}
+
+/**
+ * Выход при конфликте ревизии правки анонса (PER-934): ссылка на свежий пост
+ * (когда он прочитан), новый вход в редактор и возврат в «Материалы».
+ */
+function exitToFreshAnnouncementPost(options: {
+  token: string;
+  materialToken: string;
+  origin: MaterialsOrigin;
+  postUrl?: string;
+}): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  if (options.postUrl !== undefined) {
+    keyboard.url("Открыть пост", options.postUrl).row();
+  }
+  keyboard.text(
+    "Изменить текст заново",
+    materialsEditTextData(options.origin, options.token, options.materialToken),
+  );
+  return withNav(keyboard, toMaterials(options.token, options.origin));
 }
 
 /** Возврат исхода в «Управление» сходкой (PER-910). */
@@ -17379,14 +17496,11 @@ function pendingOf(
     case "material-title":
       return undefined;
     case "material-text":
-      return {
-        kind: "edit-material-text-body",
-        meetupId: tokenToUuid(step.token),
-        materialId: tokenToUuid(step.materialToken),
-        origin: step.origin,
-        telegramUserId,
-        expiresAt,
-      };
+      // Ревизия поста при входе в редактор не помещается в 64 байта кнопки
+      // вопроса (packMaterialTextQuestion занимает 63 байта). Без неё ответ
+      // после рестарта не может сверить ревизию и мог бы затереть свежую
+      // правку (PER-934).
+      return undefined;
     case "meetup-announcement":
       return {
         kind: "meetup-announcement-body",
