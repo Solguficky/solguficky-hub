@@ -21,7 +21,6 @@ describe("meetup field edit question", () => {
         "Новое место встречи?\n" +
         "нажми, чтобы скопировать:\n" +
         "<code>Зал «A&amp;B»</code>",
-      source: "Зал «A&B»",
       format: "HTML",
     });
   });
@@ -38,7 +37,21 @@ describe("meetup field edit question", () => {
         "нажми, чтобы скопировать:\n" +
         "<pre>&lt;b&gt;Свои&lt;/b&gt; игры &amp;amp; чай</pre>",
     );
-    expect(question.source).toBe(source);
+    expect(question.sourceShown).toBe(true);
+  });
+
+  // Усечённый блок описания нельзя вернуть без потери конца: вопрос его не
+  // показывает и просит прислать новое описание (ревью CodeRabbit).
+  it("does not offer a truncated description source", () => {
+    const question = meetupFieldEditQuestion(
+      "description",
+      "&".repeat(3000),
+      "&amp;".repeat(3000),
+    );
+    expect(question.text.length).toBeLessThanOrEqual(4096);
+    expect(question.text).not.toContain("<pre>");
+    expect(question.text).toContain("слишком длинное");
+    expect(question.sourceShown).toBeUndefined();
   });
 
   it("keeps an oversized value inside the Telegram message limit", () => {
@@ -49,8 +62,5 @@ describe("meetup field edit question", () => {
     );
     expect(question.text.length).toBeLessThanOrEqual(4096);
     expect(question.text).toContain("…</code>");
-    // Вставка показанного (обрезанного) текста совпадает с исходником вопроса.
-    expect(question.source?.length).toBeLessThan(5000);
-    expect(question.source?.endsWith("…")).toBe(true);
   });
 });

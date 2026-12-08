@@ -221,9 +221,10 @@ import {
 } from "./community-whisper-meetups.js";
 import { type CurrentEvents, readCurrentEvents } from "./current-events.js";
 import {
+  descriptionEditText,
   descriptionHtml,
   descriptionLimit,
-  plainDescription,
+  descriptionSourceText,
   visibleDescription,
 } from "./description-markup.js";
 import {
@@ -938,10 +939,10 @@ type PendingQuestion = {
   // День вопроса «Ввести время» (PER-907): ответ — только `ЧЧ:ММ`, момент
   // собирается из этого дня и ответа.
   day?: string;
-  // Показанный в вопросе исходник значения (PER-911): скопированный без правок
-  // ответ принимается как есть. Живёт только в карте вопросов: в `callback_data`
-  // он не помещается, а после рестарта процесса его нет.
-  source?: string;
+  // Блок исходника был показан в вопросе (PER-911, PER-935). Признак едет в
+  // кнопке вопроса и переживает рестарт процесса: по нему ответ описания
+  // читается как разметка. Сам текст исходника в памяти процесса не нужен.
+  sourceShown?: true;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -3718,21 +3719,22 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      // Описание хранится HTML Telegram с разметкой ответа (PER-902). Исходник,
-      // показанный в вопросе правки и вставленный без правок, принимается как
-      // есть (PER-911, M1); всё остальное идёт обычным переводом entity в HTML.
+      // Описание хранится HTML Telegram с разметкой ответа (PER-902). Когда
+      // вопрос показал блок исходника (PER-911), ответ — и копия без правок, и
+      // изменённый текст — читается как разметка (PER-935). Признак вопроса
+      // переживает рестарт, поэтому непустое поле черновика сохраняет
+      // оформление и после него. Без показанного исходника ответ переводится
+      // из текста и сущностей, как при создании.
       const description = pending.field === "description";
-      const copied =
-        description &&
-        pending.mode === "edit" &&
-        pending.source !== undefined &&
-        ctx.message.text === pending.source;
       // «Ввести время»: ответ — только время выбранного дня (PER-907), момент
       // собирается здесь и уходит форме в том же виде, что и написанный текст.
-      let value = copied ? (pending.source as string) : ctx.message.text;
-      if (description && !copied) {
-        value = descriptionHtml(ctx.message.text, ctx.message.entities);
-      } else if (!description && pending.day !== undefined) {
+      let value = ctx.message.text;
+      if (description) {
+        value =
+          pending.sourceShown === true
+            ? descriptionEditText(ctx.message.text, ctx.message.entities)
+            : descriptionHtml(ctx.message.text, ctx.message.entities);
+      } else if (pending.day !== undefined) {
         const time = parseTimeOfDay(ctx.message.text);
         if (time === undefined) {
           await refuseAnswer(ctx, questions, pending, timeFormatHint, replyId);
@@ -6111,14 +6113,41 @@ async function handleCallback(
       return;
     }
     if (action.kind === "manage-pick-day") {
-      // Экран выбора даты правится на месте: день сменяется временем. Сервис
-      // здесь не нужен.
+      // Экран выбора даты правится на месте: день сменяется временем. Текущее
+      // значение читается заново: callback_data его не несёт, а память процесса
+      // после рестарта пуста (PER-935). Черновик с уже заданной датой открывает
+      // выбор в режиме `c`, поэтому расписание читается и для него.
+      let current: MeetupSchedule | undefined;
+      let lead: string | undefined;
+      const read = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId: tokenToUuid(action.token),
+        ...rpcCall(ctx, useCase),
+      });
+      if (read.kind === "meetup-card") {
+        if (action.mode === "e" || action.mode === "c") {
+          current = read.meetup.schedule;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас: ${formatLocalMoment(current)}`;
+        } else {
+          current = read.meetup.publishAt;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас назначено: ${formatLocalMoment(current)}`;
+        }
+      }
       await showScreen(
         ctx,
         datePresetsScreen({
           picker: { token: action.token, mode: action.mode },
           today: communityToday(ctx),
           picked: action.picked,
+          ...(lead === undefined ? {} : { lead }),
+          current,
         }),
       );
       outcome = {
@@ -16783,9 +16812,15 @@ async function renderFormResult(
           },
           today: communityToday(ctx),
           lead: [
-            ...(result.kind === "edit-ask" ? [`Сейчас: ${currentValue}`] : []),
+            // «Сейчас» показывает и черновик с уже заданной датой (PER-935):
+            // у создания поле пустое, и строки нет.
+            ...(result.kind === "edit-ask" ||
+            result.meetup.schedule !== undefined
+              ? [`Сейчас: ${currentValue}`]
+              : []),
             ...(result.error === undefined ? [] : [result.error]),
           ].join("\n"),
+          current: result.meetup.schedule,
         }),
       );
       return;
@@ -16808,19 +16843,30 @@ async function renderFormResult(
       await refuseAnswer(ctx, questions, pending, result.error);
       return;
     }
-    // Правка названия, места и описания показывает текущее значение копируемым
-    // блоком (PER-911). Создание и правка даты остаются как были.
-    if (result.kind === "edit-ask" && result.field !== "schedule") {
-      const value = result.meetup[result.field];
+    // Название, место и описание показывают текущее значение копируемым
+    // блоком (PER-911) и на правке, и в непустом поле черновика (PER-935);
+    // пустое поле создания и дата спрашиваются как прежде.
+    const fieldValue =
+      result.field === "schedule" ? "" : result.meetup[result.field];
+    if (
+      result.field !== "schedule" &&
+      (result.kind === "edit-ask" || fieldValue !== "")
+    ) {
       const source =
-        result.field === "description" ? plainDescription(value) : value;
-      const question = meetupFieldEditQuestion(result.field, value, source);
+        result.field === "description"
+          ? descriptionSourceText(fieldValue)
+          : fieldValue;
+      const question = meetupFieldEditQuestion(
+        result.field,
+        fieldValue,
+        source,
+      );
       await askQuestion(
         ctx,
         questions,
-        question.source === undefined
-          ? pending
-          : { ...pending, source: question.source },
+        question.sourceShown === true
+          ? { ...pending, sourceShown: true }
+          : pending,
         question.text,
         undefined,
         undefined,
@@ -16882,6 +16928,7 @@ async function renderFormResult(
           },
           today: communityToday(ctx),
           lead: lines.join("\n"),
+          current: stored.schedule,
         }),
       );
       return;
@@ -17006,6 +17053,7 @@ async function renderFormResult(
           },
           today: communityToday(ctx),
           lead: `${current}${result.retry === undefined ? "" : publishMomentRetryLead[result.retry]}`.trim(),
+          current: result.meetup.publishAt,
         }),
       );
       return;
@@ -17188,6 +17236,7 @@ function stepOf(pending: PendingBody): QuestionStep {
         field: pending.field,
         ...(pending.fresh === undefined ? {} : { fresh: pending.fresh }),
         ...(pending.day === undefined ? {} : { day: pending.day }),
+        ...(pending.sourceShown === true ? { source: "shown" as const } : {}),
       };
     case "publish-moment":
       return {
@@ -17472,6 +17521,7 @@ function pendingOf(
         meetupId: tokenToUuid(step.token),
         ...(step.fresh === undefined ? {} : { fresh: step.fresh }),
         ...(step.day === undefined ? {} : { day: step.day }),
+        ...(step.source === undefined ? {} : { sourceShown: true as const }),
         telegramUserId,
         expiresAt,
       };

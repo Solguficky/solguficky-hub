@@ -1,5 +1,6 @@
 import { InlineKeyboard } from "grammy";
 import type { CommunityDay } from "../../community-time.js";
+import type { MeetupSchedule } from "../../meetups/port.js";
 import type { WhenMode } from "../parse-callback.js";
 import {
   cancelLabel,
@@ -86,6 +87,22 @@ function dayButtonLabel(date: Date): string {
   return `${weekdayFormat.format(date)} ${date.getUTCDate()}`;
 }
 
+// Отметка текущего выбора (PER-935): «•» без пробела, потому что подпись дня с
+// числом и так занимает пять знаков, а четыре кнопки в ряд держат до шести.
+const currentMark = "•";
+
+function marked(label: string, current: boolean): string {
+  return current ? `${currentMark}${label}` : label;
+}
+
+function sameDay(left: CommunityDay, right: CommunityDay): boolean {
+  return (
+    left.year === right.year &&
+    left.month === right.month &&
+    left.day === right.day
+  );
+}
+
 /** Чью дату выбирают: из этого собираются данные кнопок. */
 export type DatePicker = {
   token: string;
@@ -123,13 +140,25 @@ function withExit(
 export function dayPresetKeyboard(
   picker: DatePicker,
   today: CommunityDay,
+  current?: CommunityDay,
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   const near = Array.from({ length: nearDays }, (_, offset) =>
     addDays(today, offset),
   );
   for (const date of near) {
-    keyboard.text(dayButtonLabel(date), whenData(picker, dayDigits(date)));
+    const day = {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    };
+    keyboard.text(
+      marked(
+        dayButtonLabel(date),
+        current !== undefined && sameDay(current, day),
+      ),
+      whenData(picker, dayDigits(date)),
+    );
   }
   const weekends = Array.from(
     { length: weekendHorizon - nearDays },
@@ -139,7 +168,18 @@ export function dayPresetKeyboard(
     .slice(0, weekendLimit);
   nextRow(keyboard);
   for (const date of weekends) {
-    keyboard.text(dayButtonLabel(date), whenData(picker, dayDigits(date)));
+    const day = {
+      year: date.getUTCFullYear(),
+      month: date.getUTCMonth() + 1,
+      day: date.getUTCDate(),
+    };
+    keyboard.text(
+      marked(
+        dayButtonLabel(date),
+        current !== undefined && sameDay(current, day),
+      ),
+      whenData(picker, dayDigits(date)),
+    );
   }
   return withExit(keyboard, picker);
 }
@@ -148,13 +188,14 @@ export function dayPresetKeyboard(
 export function timePresetKeyboard(
   picker: DatePicker,
   digits: string,
+  currentTime?: string,
 ): InlineKeyboard {
   const keyboard = new InlineKeyboard();
   for (const row of timePresets) {
     nextRow(keyboard);
     for (const time of row) {
       keyboard.text(
-        time,
+        marked(time, time === currentTime),
         whenData(picker, `${digits}${time.replace(":", "")}`),
       );
     }
@@ -166,15 +207,17 @@ export function timePresetKeyboard(
 /**
  * Экран выбора даты. `picked` — выбранный день: с ним экран спрашивает время.
  * `lead` — что стоит над вопросом: текущее значение или причина, по которой
- * прошлый выбор не принят; это текст, а не разметка.
+ * прошлый выбор не принят; это текст, а не разметка. `current` — текущее
+ * значение сходки: совпавший день или время отмечается «•» (PER-935).
  */
 export function datePresetsScreen(view: {
   picker: DatePicker;
   today: CommunityDay;
   picked?: { digits: string; day: CommunityDay } | undefined;
   lead?: string | undefined;
+  current?: MeetupSchedule | undefined;
 }): ShownScreen {
-  const { picker, today, picked, lead } = view;
+  const { picker, today, picked, lead, current } = view;
   const publication = picker.mode === "p" || picker.mode === "d";
   const ask =
     picked !== undefined
@@ -182,6 +225,14 @@ export function datePresetsScreen(view: {
       : publication
         ? "Когда опубликовать сходку? Выбери день. Время — по времени сообщества."
         : "Когда встречаемся? Выбери день.";
+  // Текущее время отмечается только на своём дне: заготовки времени — это
+  // время выбранного дня, и чужой день текущего времени не показывает.
+  const currentTime =
+    picked !== undefined &&
+    current !== undefined &&
+    sameDay(picked.day, current)
+      ? `${pad(current.hours)}:${pad(current.minutes)}`
+      : undefined;
   return {
     id: "date-presets",
     text: [
@@ -191,8 +242,8 @@ export function datePresetsScreen(view: {
     ].join("\n\n"),
     keyboard:
       picked === undefined
-        ? dayPresetKeyboard(picker, today)
-        : timePresetKeyboard(picker, picked.digits),
+        ? dayPresetKeyboard(picker, today, current)
+        : timePresetKeyboard(picker, picked.digits, currentTime),
     format: "HTML",
   };
 }

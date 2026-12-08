@@ -1000,6 +1000,9 @@ export type QuestionStep =
       // День, к которому относится вопрос «Ввести время» (PER-907):
       // `ДДММГГГГ`, как в заготовках. Вопрос спрашивает только `ЧЧ:ММ`.
       day?: string;
+      // Вопрос показал копируемый исходник значения (PER-935): ответ описания
+      // читается как разметка и после рестарта процесса.
+      source?: "shown";
     }
   | {
       kind: "publish-moment";
@@ -2388,11 +2391,11 @@ function stepData(step: QuestionStep): string {
     case "field":
       // День вопроса «Ввести время» занимает место имени поля: поле у него
       // одно — `schedule`, — и `callback_data` выходит на девять байт короче
-      // (PER-907).
+      // (PER-907). `:s` — вопрос показал исходник значения (PER-935).
       if (step.day !== undefined) {
         return `v1:q:${step.mode === "edit" ? "fe" : "fc"}:${step.token}:${step.day}`;
       }
-      return `v1:q:${step.mode === "edit" ? "fe" : step.fresh === "meetups" ? "fn" : step.fresh === "manage" ? "fg" : "fc"}:${step.token}:${step.field}`;
+      return `v1:q:${step.mode === "edit" ? "fe" : step.fresh === "meetups" ? "fn" : step.fresh === "manage" ? "fg" : "fc"}:${step.token}:${step.field}${step.source === undefined ? "" : ":s"}`;
     case "publish-moment":
       // `pd` — вопрос задан с черновика: «Отмена» возвращает на него.
       return `v1:q:${step.origin === "draft" ? "pd" : "pm"}:${step.token}${step.day === undefined ? "" : `:${step.day}`}`;
@@ -4024,7 +4027,17 @@ function parseQuestionStep(parts: readonly string[]): QuestionStep | undefined {
         }
       : undefined;
   }
-  if (parts.length !== 5) return undefined;
+  const fieldQuestion =
+    parts[2] === "fe" ||
+    parts[2] === "fc" ||
+    parts[2] === "fn" ||
+    parts[2] === "fg";
+  if (
+    parts.length !== 5 &&
+    !(parts.length === 6 && parts[5] === "s" && fieldQuestion)
+  ) {
+    return undefined;
+  }
   if (parts[2] === "ln") {
     const key = LotKeySchema.safeParse(parts[4]);
     return key.success
@@ -4064,11 +4077,19 @@ function parseQuestionStep(parts: readonly string[]): QuestionStep | undefined {
     parts[2] === "fn" ||
     parts[2] === "fg"
   ) {
+    // `:s` — вопрос показал копируемый исходник значения (PER-935).
+    if (parts.length !== 5 && (parts.length !== 6 || parts[5] !== "s")) {
+      return undefined;
+    }
     // У вопроса «Ввести время» поле одно — `schedule`, и на его месте стоит
     // день вопроса (PER-907): `callback_data` от этого короче на девять байт,
     // а поле читается из самого шага.
     const day = dayFromDigits(parts[4] ?? "");
-    if (day !== undefined && (parts[2] === "fe" || parts[2] === "fc")) {
+    if (
+      parts.length === 5 &&
+      day !== undefined &&
+      (parts[2] === "fe" || parts[2] === "fc")
+    ) {
       return {
         kind: "field",
         mode: parts[2] === "fe" ? "edit" : "create",
@@ -4089,6 +4110,7 @@ function parseQuestionStep(parts: readonly string[]): QuestionStep | undefined {
             : parts[2] === "fg"
               ? { fresh: "manage" as const }
               : {}),
+          ...(parts[5] === "s" ? { source: "shown" as const } : {}),
         }
       : undefined;
   }
