@@ -1077,7 +1077,11 @@ export const screenCatalog = {
   // Выбор публикации: оповестить или нет (PER-844). Тот же кадр — у кнопки
   // без версии после конфликта.
   "publish-confirm": { class: "screen", nav: "choice" },
-  "material-confirm": { class: "screen", nav: "confirm" },
+  "material-confirm": {
+    class: "screen",
+    nav: "confirm",
+    confirmSecondary: ["Изменить название", "Изменить названия"],
+  },
   "material-remove-confirm": {
     class: "screen",
     nav: "confirm",

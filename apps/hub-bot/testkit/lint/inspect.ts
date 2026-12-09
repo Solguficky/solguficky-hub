@@ -206,6 +206,15 @@ function checkRules(
     if (body !== undefined) found.push(["body", body]);
   }
 
+  const hasConfirmSecondary =
+    entry.nav === "confirm" &&
+    entry.confirmSecondary !== undefined &&
+    rows.length >= 2 &&
+    last !== undefined &&
+    last.length === 1 &&
+    last[0]?.url === undefined &&
+    entry.confirmSecondary.includes(last[0]?.text ?? "");
+
   switch (entry.nav) {
     case "root":
       if (buttons.some((button) => button.text.startsWith(backSign))) {
@@ -231,14 +240,20 @@ function checkRules(
     case "confirm": {
       // Ответы подтверждения — один ряд `[✔️ Да, …] [✖️ Нет]` (решение
       // владельца 10 октября 2026 года); над ним — только ссылки источника.
-      const [yes, no, ...rest] = labels(last);
+      // При `confirmSecondary` под парой допускается одна кнопка-действие
+      // из каталога (например, правка названий до прикрепления, PER-939).
+      const pairRow = hasConfirmSecondary ? rows.at(-2) : last;
+      const leadRows = hasConfirmSecondary
+        ? rows.slice(0, -2)
+        : rows.slice(0, -1);
+      const [yes, no, ...rest] = labels(pairRow);
       const pairOk =
         yes?.startsWith(confirmYesPrefix) === true &&
         no === confirmNoLabel &&
         rest.length === 0;
-      const leadOk = rows
-        .slice(0, -1)
-        .every((row) => row.every((button) => button.url !== undefined));
+      const leadOk = leadRows.every((row) =>
+        row.every((button) => button.url !== undefined),
+      );
       if (!pairOk || !leadOk) {
         found.push([
           "nav",
@@ -394,6 +409,7 @@ function checkRules(
       short ||
       named ||
       index === rows.length - 1 ||
+      (hasConfirmSecondary && index === rows.length - 2) ||
       entry.nav === "root" ||
       // Содержимое парами — люди «Ставок зала»; «Обновить» и возврат парой
       // с ними не встают.

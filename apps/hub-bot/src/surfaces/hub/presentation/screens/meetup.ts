@@ -1320,6 +1320,11 @@ export function stateConfirmScreen(confirm: {
   };
 }
 
+function materialKindLabel(material: MeetupMaterial): string {
+  if (material.source.kind === "message-link") return "ссылка";
+  return material.source.fileKind === "photo" ? "фото" : "файл";
+}
+
 export function materialsScreen(
   meetup: MeetupSnapshot,
   canManage: boolean,
@@ -1330,22 +1335,21 @@ export function materialsScreen(
   const page = paginate(meetup.materials, requestedPage);
   const first = page.page * pageSize;
   const keyboard = new InlineKeyboard();
+  // На отменённой сходке менять материалы нельзя: скрываем неработающие
+  // стрелки, удаление и прикрепление (PER-939).
+  const canEdit = canManage && meetup.lifecycle !== "cancelled";
+  const canReorder = canEdit && /^[1-9]\d{0,8}$/.test(String(meetup.version));
   for (const [index, material] of page.items.entries()) {
     const number = first + index + 1;
     const materialToken = uuidToToken(material.id);
-    const title = displayMaterialTitle(material, number);
-    const canReorder =
-      canManage &&
-      meetup.lifecycle !== "cancelled" &&
-      /^[1-9]\d{0,8}$/.test(String(meetup.version));
+    const openLabel = canEdit
+      ? `${number} · Открыть`
+      : buttonText(displayMaterialTitle(material, number));
     if (material.source.kind === "message-link") {
       // С PER-940 правки текста поста здесь нет: она переехала в «Анонсы».
-      keyboard.url(buttonText(title), material.source.url);
+      keyboard.url(openLabel, material.source.url);
     } else {
-      keyboard.text(
-        buttonText(title),
-        materialsFileData(origin, token, materialToken),
-      );
+      keyboard.text(openLabel, materialsFileData(origin, token, materialToken));
     }
     if (canReorder) {
       keyboard.text(
@@ -1373,7 +1377,7 @@ export function materialsScreen(
           : materialsEdgeData(origin, token),
       );
     }
-    if (canManage) {
+    if (canEdit) {
       keyboard.text(
         pictogram.remove,
         materialsRemoveData(origin, token, materialToken),
@@ -1382,7 +1386,7 @@ export function materialsScreen(
     keyboard.row();
   }
   withPager(keyboard, page, (to) => materialsListData(origin, token, to));
-  if (canManage) {
+  if (canEdit) {
     nextRow(keyboard).text(
       "Прикрепить материал",
       materialsAddData(origin, token),
@@ -1398,7 +1402,7 @@ export function materialsScreen(
         : page.items
             .map(
               (material, index) =>
-                `${first + index + 1}. ${escapeHtml(displayMaterialTitle(material, first + index + 1))}`,
+                `${first + index + 1}. ${escapeHtml(materialTitle(material, first + index + 1))} (${materialKindLabel(material)})`,
             )
             .join("\n"),
     ),

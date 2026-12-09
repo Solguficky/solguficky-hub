@@ -1357,6 +1357,9 @@ describe("presentation adapter", () => {
       /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
     )?.[0];
     if (callback === undefined) throw new Error("album callback missing");
+    expect(String(confirmation.payload.text)).toContain(
+      "1. Афиша (1)\n2. Афиша (2)\n3. Афиша (3)",
+    );
     expect(meetup.materials).toHaveLength(0);
     await bot.handleUpdate(
       callbackMessageUpdate(callback, {
@@ -1365,10 +1368,297 @@ describe("presentation adapter", () => {
       }),
     );
     expect(meetup.materials.map((material) => material.title)).toEqual([
-      "Афиша",
-      "Фото 1",
-      "Фото 2",
+      "Афиша (1)",
+      "Афиша (2)",
+      "Афиша (3)",
     ]);
+  });
+
+  it("renames a single photo before confirmation and supports retry on empty input", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      }
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: questionId,
+        replyFromId: 1,
+        photoId: "single-1",
+        messageId: 20,
+      }),
+    );
+    const confirmCall = calls.findLast((call) => call.method === "sendPhoto");
+    expect(confirmCall?.payload).toMatchObject({
+      caption: expect.stringContaining("Название: Фото 1"),
+    });
+    const confirmMarkup = (
+      confirmCall?.payload as { reply_markup?: unknown; caption?: string }
+    )?.reply_markup;
+    const renameData = JSON.stringify(confirmMarkup).match(
+      /v1:mm:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(renameData).toBeDefined();
+    expect(JSON.stringify(confirmMarkup)).toContain("Изменить название");
+
+    await bot.handleUpdate(
+      callbackMessageUpdate(renameData ?? "", {
+        caption: visible(
+          String((confirmCall?.payload as { caption?: string })?.caption ?? ""),
+        ),
+        photo: [{ file_id: "single-1" }],
+        reply_markup: confirmMarkup,
+      }),
+    );
+    const renameQ1 = lastQuestionId(calls);
+    // Пустой ввод даёт отказ с «Ввести заново» и «‹ Материалы».
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "   ",
+        fromId: 42,
+        replyMessageId: renameQ1,
+        replyFromId: 1,
+      }),
+    );
+    const refusalCall = sentMessages(calls).at(-1);
+    expect(JSON.stringify(refusalCall?.payload)).toContain("Ввести заново");
+    expect(JSON.stringify(refusalCall?.payload)).toContain("‹ Материалы");
+    const retryData = JSON.stringify(refusalCall?.payload).match(
+      /v1:mm:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(retryData).toBe(renameData);
+
+    await bot.handleUpdate(callbackUpdate(retryData ?? ""));
+    const renameQ2 = lastQuestionId(calls);
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Схема проезда",
+        fromId: 42,
+        replyMessageId: renameQ2,
+        replyFromId: 1,
+      }),
+    );
+    const updatedCall = calls.findLast((call) => call.method === "sendPhoto");
+    expect(updatedCall?.payload).toMatchObject({
+      caption: expect.stringContaining("Название: Схема проезда"),
+    });
+    const updatedMarkup = (
+      updatedCall?.payload as { reply_markup?: unknown; caption?: string }
+    )?.reply_markup;
+    const yesData = JSON.stringify(updatedMarkup).match(
+      /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    await bot.handleUpdate(
+      callbackMessageUpdate(yesData ?? "", {
+        caption: visible(
+          String((updatedCall?.payload as { caption?: string })?.caption ?? ""),
+        ),
+        photo: [{ file_id: "single-1" }],
+        reply_markup: updatedMarkup,
+      }),
+    );
+    expect(meetup.materials.map((m) => m.title)).toEqual(["Схема проезда"]);
+  });
+
+  it("renames an album before confirmation with 1-line base, N lines, and rejects wrong line count", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      }
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    for (const [index, photoId] of ["a1", "a2", "a3"].entries()) {
+      await bot.handleUpdate(
+        photoReplyUpdate({
+          fromId: 42,
+          replyMessageId: questionId,
+          replyFromId: 1,
+          group: "rename-album",
+          photoId,
+          messageId: 30 + index,
+        }),
+      );
+    }
+    await vi.waitFor(
+      () =>
+        expect(
+          sentMessages(calls).some((call) =>
+            sendMessageText(call)?.includes("Прикрепить альбом?"),
+          ),
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+    const firstConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(firstConfirm)).toContain(
+      "1. Фото 1\n2. Фото 2\n3. Фото 3",
+    );
+    const renameData = JSON.stringify(firstConfirm?.payload).match(
+      /v1:md:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(renameData).toBeDefined();
+
+    // 1. Неверное число строк -> отказ с «Ввести заново» и возврат в «‹ Материалы» черновика (`md`).
+    await bot.handleUpdate(callbackUpdate(renameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Только раз\nТолько два",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const badCount = sentMessages(calls).at(-1);
+    expect(sendMessageText(badCount)).toContain("ровно 3");
+    expect(JSON.stringify(badCount?.payload)).toContain("Ввести заново");
+    expect(JSON.stringify(badCount?.payload)).toContain(
+      "v1:md:list:AZLzpLXGfY6fChssPU5fYA",
+    );
+
+    // 2. Одна строка -> общая основа `S (1)`, `S (2)`, `S (3)`.
+    await bot.handleUpdate(callbackUpdate(renameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Зал",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const baseConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(baseConfirm)).toContain(
+      "1. Зал (1)\n2. Зал (2)\n3. Зал (3)",
+    );
+
+    // 3. Ровно N строк -> индивидуальные имена по порядку и сохранение 1-в-1.
+    // Кнопка правки берётся уже с обновлённого подтверждения (старый токен отозван).
+    const baseRenameData = JSON.stringify(baseConfirm?.payload).match(
+      /v1:md:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(baseRenameData).toBeDefined();
+    expect(baseRenameData).not.toBe(renameData);
+    await bot.handleUpdate(callbackUpdate(baseRenameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Вход\nСцена\nБар",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const finalConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(finalConfirm)).toContain(
+      "1. Вход\n2. Сцена\n3. Бар",
+    );
+    const finalPayload = finalConfirm?.payload as {
+      text: string;
+      reply_markup: unknown;
+    };
+    const yesData = JSON.stringify(finalPayload.reply_markup).match(
+      /v1:md:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    await bot.handleUpdate(
+      callbackMessageUpdate(yesData ?? "", {
+        text: visible(finalPayload.text),
+        reply_markup: finalPayload.reply_markup,
+      }),
+    );
+    expect(meetup.materials.map((m) => m.title)).toEqual([
+      "Вход",
+      "Сцена",
+      "Бар",
+    ]);
+  }, 15000);
+
+  it("returns strictly to Materials of the same origin on card and draft refusals", async () => {
+    const cancelledMeetup = {
+      ...publishedMeetup(),
+      lifecycle: "cancelled" as const,
+    };
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup: cancelledMeetup,
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    // Отсутствующий файл с карточки -> `[‹ Материалы]` домена `mm`.
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:file:AZLzpLXGfY6fChssPU5fYA:AZLzpLXGfY6fChssPU5fYA",
+      ),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:mm:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    // Отменённая сходка с черновика -> `[‹ Материалы]` домена `md`.
+    await bot.handleUpdate(callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"));
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:md:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    // Старая кнопка правки текста с карточки -> `[‹ Материалы]` домена `mm`.
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:et:AZLzpLXGfY6fChssPU5fYA:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:mm:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
   });
 
   it("rejects an entire album when Identity fails on one item", async () => {
