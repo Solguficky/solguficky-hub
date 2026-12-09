@@ -832,9 +832,15 @@ type PlainAction =
   // Токен — сходка, с карточки которой рассылку начали: по нему «Нет»
   // возвращает к ней; у объявления сообществу токена нет.
   | { kind: "cancel-broadcast"; token?: string }
-  // Анонс сходки (PER-925): вход с карточки, подтверждение поста с ключом
+  // «Анонсы» сходки (PER-940): экран списка из «Управления», подэкран поста и
+  // вход в новый анонс. Анонс сходки (PER-925): подтверждение поста с ключом
   // действия и отпечатком текста, и отказ от предпросмотра.
-  | { kind: "announce-meetup"; token: string }
+  | { kind: "announcements"; token: string; page?: number }
+  | { kind: "announcement-item"; token: string; materialToken: string }
+  | { kind: "new-announcement"; token: string }
+  // Правка текста поста из «Анонсов» (PER-940): источник — только «Анонсы»,
+  // поэтому `origin` больше не нужен.
+  | { kind: "edit-announcement-text"; token: string; materialToken: string }
   | {
       kind: "confirm-meetup-announcement";
       token: string;
@@ -1028,16 +1034,16 @@ export type QuestionStep =
   // принимается только по карте вопросов в памяти процесса; кнопка возвращает
   // к материалам.
   | { kind: "material-title"; token: string; origin: MaterialsOrigin }
-  // Правка текста поста (PER-926): текст живёт в сообщении предпросмотра, а
-  // кнопка вопроса несёт сходку и материал, чтобы «Отмена» вернула к материалам.
+  // Правка текста поста (PER-926, PER-940): текст живёт в сообщении
+  // предпросмотра, а кнопка вопроса несёт сходку и материал, чтобы «Отмена»
+  // вернула в «Анонсы».
   | {
       kind: "material-text";
       token: string;
       materialToken: string;
-      origin: MaterialsOrigin;
     }
-  // Анонс сходки в чат сообщества (PER-925): текст вопроса живёт в сообщении,
-  // токен сходки едет в кнопке, чтобы «Отмена» вернула к той же карточке.
+  // Анонс сходки в чат сообщества (PER-925, PER-940): текст вопроса живёт в сообщении,
+  // токен сходки едет в кнопке, чтобы «Отмена» вернула в «Анонсы».
   | { kind: "meetup-announcement"; token: string }
   // После неопределённого результата отправки человек присылает ссылку на
   // уже опубликованный пост; ключ операции отличает её от других анонсов.
@@ -2289,28 +2295,31 @@ function packMaterialTextQuestion(
   const bytes = Buffer.alloc(41);
   Buffer.from(step.token, "base64url").copy(bytes, 0, 0, 16);
   Buffer.from(step.materialToken, "base64url").copy(bytes, 16, 0, 16);
-  bytes[32] = step.origin === "draft" ? 1 : 0;
+  // Код вопроса правки один — `mh` (PER-940): источник один, «Анонсы».
+  bytes[32] = 0;
   bytes.writeBigUInt64BE(BigInt(askedBy), 33);
-  return `v1:q:${step.origin === "draft" ? "mg" : "mf"}:${bytes.toString("base64url")}`;
+  return `v1:q:mh:${bytes.toString("base64url")}`;
 }
 
 function unpackMaterialTextQuestion(
   parts: readonly string[],
 ): { step: QuestionStep; askedBy: number } | undefined {
   if (parts[1] !== "q" || parts.length !== 4) return undefined;
-  if (parts[2] !== "mf" && parts[2] !== "mg") return undefined;
+  // `mf` и `mg` — вопросы прежней версии: источник правки теперь один, и код
+  // читается ради кнопок «Отмена», оставшихся в старых сообщениях.
+  if (parts[2] !== "mf" && parts[2] !== "mg" && parts[2] !== "mh") {
+    return undefined;
+  }
   const bytes = Buffer.from(parts[3] ?? "", "base64url");
   if (bytes.length !== 41) return undefined;
   const token = uuidToToken(bytes.subarray(0, 16).toString("hex"));
   const materialToken = uuidToToken(bytes.subarray(16, 32).toString("hex"));
   if (TokenSchema.safeParse(token).success !== true) return undefined;
   if (TokenSchema.safeParse(materialToken).success !== true) return undefined;
-  const origin = bytes[32] === 1 ? "draft" : "card";
-  if (parts[2] === "mg" && origin !== "draft") return undefined;
   const askedBy = Number(bytes.readBigUInt64BE(33));
   if (!Number.isSafeInteger(askedBy)) return undefined;
   return {
-    step: { kind: "material-text", token, materialToken, origin },
+    step: { kind: "material-text", token, materialToken },
     askedBy,
   };
 }
@@ -2407,9 +2416,8 @@ function stepData(step: QuestionStep): string {
     case "material-title":
       return `v1:q:mt:${step.token}${step.origin === "draft" ? ":d" : ""}`;
     case "material-text":
-      // `mf` — вход с карточки, `mg` — с черновика: код вопроса несёт вход,
-      // чтобы «Отмена» вернула туда же, не раздувая 64 байта данных.
-      return `v1:q:${step.origin === "draft" ? "mg" : "mf"}:${step.token}:${step.materialToken}`;
+      // Этот шаг упакован в `questionData`: сюда не доходит.
+      return `v1:q:mh:${step.token}:${step.materialToken}`;
     case "meetup-announcement":
       return `v1:q:ma:${step.token}`;
     case "meetup-announcement-link":
@@ -3843,7 +3851,6 @@ function parseQuestionStep(parts: readonly string[]): QuestionStep | undefined {
           kind: "material-text",
           token: token.data,
           materialToken: materialToken.data,
-          origin: parts[2] === "mg" ? "draft" : "card",
         }
       : undefined;
   }
@@ -4427,14 +4434,72 @@ export function queueDomain(queue: ApplicationQueue): "v1:cm" | "v1:aq" {
 }
 
 /**
- * Домен кнопок анонса сходки (PER-925): `v1:ma`. Ключ действия — 12 знаков,
- * отпечаток текста — пять, токен сходки — 22; с версией это укладывается в
- * 64 байта. Текст поста в кнопку не едет: бот читает его из сообщения
- * предпросмотра, на которое кадр подтверждения отвечает.
+ * Домен кнопок анонса сходки (PER-925, PER-940): `v1:ma`. Вход «Анонсы» из
+ * «Управления» открывает список, `[Новый анонс]` — прежний ввод текста. Ключ
+ * действия — 12 знаков, отпечаток текста — пять, токен сходки — 22; с версией
+ * это укладывается в 64 байта. Текст поста в кнопку не едет: бот читает его из
+ * сообщения предпросмотра, на которое кадр подтверждения отвечает.
  */
 export function announceMeetupData(token: string): string {
   return `v1:ma:an:${token}`;
 }
+
+/** Экран «Анонсы» с листанием: страница едет третьей частью. */
+export function announcementsData(token: string, page?: number): string {
+  return page === undefined
+    ? announceMeetupData(token)
+    : `v1:ma:an:${token}:${page}`;
+}
+
+/** Подэкран выбранного анонса: сходка и материал-ссылка. */
+export function announcementItemData(
+  token: string,
+  materialToken: string,
+): string {
+  return `v1:ma:it:${token}:${materialToken}`;
+}
+
+/** «Новый анонс»: только у опубликованной неотменённой сходки. */
+export function newAnnouncementData(token: string): string {
+  return `v1:ma:nw:${token}`;
+}
+
+/** «Изменить текст» под экрана выбранного анонса. */
+export function announcementEditTextData(
+  token: string,
+  materialToken: string,
+): string {
+  return `v1:ma:et:${token}:${materialToken}`;
+}
+
+/**
+ * Подтверждение правки: два токена и отпечаток текста с версией сходки в
+ * упакованном блоке — 41 байт → 55 знаков, с префиксом ровно 64.
+ */
+export function announcementsConfirmEditTextData(
+  token: string,
+  materialToken: string,
+  print: string,
+  version: number,
+): string {
+  const bytes = Buffer.alloc(41);
+  Buffer.from(token, "base64url").copy(bytes, 0, 0, 16);
+  Buffer.from(materialToken, "base64url").copy(bytes, 16, 0, 16);
+  bytes.writeUInt32BE(Number.parseInt(print, 36) >>> 0, 32);
+  bytes.writeUInt32BE(version >>> 0, 36);
+  return `v1:ma:ee:${bytes.toString("base64url")}`;
+}
+
+/** «Нет» на предпросмотре правки: исход с «Ввести заново» и `[‹ Анонсы]`. */
+export function announcementDeclineEditTextData(
+  token: string,
+  materialToken: string,
+): string {
+  return `v1:ma:nc:${token}:${materialToken}`;
+}
+
+/** Явный повтор неопределённой правки; запись операции ищется по кадру. */
+export const announcementRetryEditTextData = "v1:ma:rt";
 
 export function cancelAnnouncementData(token: string, key?: string): string {
   return key === undefined ? `v1:ma:no:${token}` : `v1:ma:no:${token}:${key}`;
@@ -4472,10 +4537,79 @@ const AnnouncementVersionSchema = z
   .transform(Number);
 
 function parseMeetupAnnouncement(parts: readonly string[]): CallbackAction {
+  // Повтор правки не несёт ни сходки, ни материала: запись операции ищется по
+  // кадру сообщения (PER-926, PER-940).
+  if (parts.length === 3 && parts[2] === "rt") {
+    return { kind: "retry-edit-material-text" };
+  }
+  // Упакованное подтверждение правки несёт оба токена внутри блока и
+  // разбирается до обычной проверки токена.
+  if (parts.length === 4 && parts[2] === "ee") {
+    const bytes = Buffer.from(parts[3] ?? "", "base64url");
+    if (bytes.length !== 41) return { kind: "malformed" };
+    const editToken = uuidToToken(bytes.subarray(0, 16).toString("hex"));
+    const materialToken = uuidToToken(bytes.subarray(16, 32).toString("hex"));
+    if (
+      TokenSchema.safeParse(editToken).success !== true ||
+      TokenSchema.safeParse(materialToken).success !== true
+    ) {
+      return { kind: "malformed" };
+    }
+    const print = (bytes.readUInt32BE(32) >>> 0).toString(36).padStart(5, "0");
+    const version = bytes.readUInt32BE(36);
+    return {
+      kind: "confirm-edit-material-text",
+      token: editToken,
+      origin: "card",
+      materialToken,
+      print,
+      version,
+    };
+  }
   const token = TokenSchema.safeParse(parts[3]);
   if (!token.success) return { kind: "malformed" };
   if (parts.length === 4 && parts[2] === "an") {
-    return { kind: "announce-meetup", token: token.data };
+    return { kind: "announcements", token: token.data };
+  }
+  if (parts.length === 5 && parts[2] === "an") {
+    const page = PageSchema.safeParse(parts[4]);
+    return page.success
+      ? { kind: "announcements", token: token.data, page: page.data }
+      : { kind: "malformed" };
+  }
+  if (parts.length === 4 && parts[2] === "nw") {
+    return { kind: "new-announcement", token: token.data };
+  }
+  if (parts.length === 5 && parts[2] === "it") {
+    const materialToken = TokenSchema.safeParse(parts[4]);
+    return materialToken.success
+      ? {
+          kind: "announcement-item",
+          token: token.data,
+          materialToken: materialToken.data,
+        }
+      : { kind: "malformed" };
+  }
+  if (parts.length === 5 && parts[2] === "et") {
+    const materialToken = TokenSchema.safeParse(parts[4]);
+    return materialToken.success
+      ? {
+          kind: "edit-announcement-text",
+          token: token.data,
+          materialToken: materialToken.data,
+        }
+      : { kind: "malformed" };
+  }
+  if (parts.length === 5 && parts[2] === "nc") {
+    const materialToken = TokenSchema.safeParse(parts[4]);
+    return materialToken.success
+      ? {
+          kind: "cancel-edit-material-text",
+          token: token.data,
+          origin: "card",
+          materialToken: materialToken.data,
+        }
+      : { kind: "malformed" };
   }
   if (parts.length === 4 && parts[2] === "no") {
     return { kind: "cancel-meetup-announcement", token: token.data };

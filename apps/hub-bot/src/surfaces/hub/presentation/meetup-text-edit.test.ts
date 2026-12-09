@@ -10,7 +10,10 @@ import type { AccessRight } from "../../../auction-ui/index.js";
 import { noopTracing } from "../../../core/tracing.js";
 import type { ExecuteRequest, ExecuteResult } from "../application/types.js";
 import type { MeetupSnapshot } from "../meetups/port.js";
-import type { AnnouncementPostRegistry } from "./announcement-posts-kv.js";
+import type {
+  AnnouncementPostRecord,
+  AnnouncementPostRegistry,
+} from "./announcement-posts-kv.js";
 import type { CommunityChat } from "./community-chat.js";
 import { uuidToToken } from "./meetup-deep-link.js";
 
@@ -67,6 +70,7 @@ type RegistryMode = "ok" | "unavailable" | "missing";
 type FakeRegistry = AnnouncementPostRegistry & {
   reads: number;
   writes: number;
+  commits: AnnouncementPostRecord[];
   seq: number;
   bump(): void;
 };
@@ -92,6 +96,7 @@ function createRegistry(
   return {
     reads: 0,
     writes: 0,
+    commits: [],
     get seq() {
       return seqOf(postId);
     },
@@ -120,6 +125,7 @@ function createRegistry(
     },
     async commitEdit(committed, expectedSeq) {
       if (expectedSeq !== seqOf(committed.messageId)) return false;
+      this.commits.push(committed);
       seqs.set(committed.messageId, expectedSeq + 1);
       return true;
     },
@@ -302,7 +308,7 @@ function lastEditConfirm(calls: readonly RecordedCall[]): {
       }
     ).reply_markup?.inline_keyboard;
     for (const button of rows?.flat() ?? []) {
-      if (button.callback_data?.startsWith("v1:mm:ee:") === true) {
+      if (button.callback_data?.startsWith("v1:ma:ee:") === true) {
         return { data: button.callback_data, messageId: 101 + index };
       }
     }
@@ -318,7 +324,7 @@ async function openConfirmationFor(
   previewEntities = entities,
 ): Promise<(text?: string) => Update> {
   await h.bot.handleUpdate(
-    callbackUpdate(`v1:mm:et:${h.token}:${materialToken}`),
+    callbackUpdate(`v1:ma:et:${h.token}:${materialToken}`),
   );
   const questionId = lastQuestionId(h.calls);
   await h.bot.handleUpdate(
@@ -342,6 +348,44 @@ function telegramError(description: string): GrammyError {
 }
 
 describe("meetup announcement text edit (PER-926)", () => {
+  // PER-940: кнопка из «Материалов» больше не правит пост, а отвечает
+  // подсказкой о переезде с возвратом «‹ Материалы».
+  it("an old materials edit button points to «Управление → Анонсы»", async () => {
+    const h = setup();
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+    );
+    expect(editCalls(h.calls)).toHaveLength(0);
+    const refusal = h.calls.findLast((call) =>
+      String((call.payload as { text?: string }).text ?? "").includes(
+        "переехала",
+      ),
+    );
+    expect(refusal).toBeDefined();
+    const buttons = (
+      (refusal as RecordedCall).payload as {
+        reply_markup?: {
+          inline_keyboard: { text: string; callback_data?: string }[][];
+        };
+      }
+    ).reply_markup?.inline_keyboard.flat();
+    expect(buttons).toContainEqual({
+      text: "‹ Материалы",
+      callback_data: `v1:mm:list:${h.token}`,
+    });
+  });
+
+  // PER-940: правка обновляет превью в записи реестра, не трогая момент
+  // публикации, — список «Анонсы» показывает свежее начало.
+  it("updates the stored preview on a confirmed edit", async () => {
+    const registry = createRegistry();
+    const h = setup({ registry });
+    const confirm = await openConfirmation(h, "Свежий текст анонса");
+    await h.bot.handleUpdate(confirm("Свежий текст анонса"));
+    expect(registry.commits.at(-1)?.preview).toBe("Свежий текст анонса");
+    expect(registry.commits.at(-1)?.publishedAt).toBeUndefined();
+  });
+
   it("uses the recorded signature and keyboard, not the editor's name or current meetup", async () => {
     const h = setup();
     const confirm = await openConfirmation(h);
@@ -542,7 +586,7 @@ describe("meetup announcement text edit (PER-926)", () => {
   it("forged button without rights neither asks a question nor edits the post", async () => {
     const h = setup({ rights: ["access-hub"] });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -629,7 +673,7 @@ describe("meetup announcement text edit (PER-926)", () => {
       }),
     });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -668,7 +712,7 @@ describe("meetup announcement text edit (PER-926)", () => {
   it("refuses an old material with no registry record", async () => {
     const h = setup({ registry: createRegistry({ mode: "missing" }) });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -686,7 +730,7 @@ describe("meetup announcement text edit (PER-926)", () => {
   it("refuses when the registry is unavailable", async () => {
     const h = setup({ registry: createRegistry({ mode: "unavailable" }) });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -703,7 +747,7 @@ describe("meetup announcement text edit (PER-926)", () => {
       }),
     });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -752,7 +796,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const longSignature = "А".repeat(5000);
     const h = setup({ registry: createRegistry({ signature: longSignature }) });
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate("ok", questionId));
@@ -763,7 +807,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     ).toBe(true);
     expect(
       h.calls.some((call) =>
-        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+        JSON.stringify(call.payload).includes("v1:ma:ee:"),
       ),
     ).toBe(false);
   });
@@ -801,7 +845,7 @@ describe("meetup announcement text edit (PER-926)", () => {
   it("No shows an outcome with retry for the same material", async () => {
     const h = setup();
     await openConfirmation(h);
-    const decline = `v1:mm:nc:${h.token}:${h.materialToken}`;
+    const decline = `v1:ma:nc:${h.token}:${h.materialToken}`;
     await h.bot.handleUpdate(callbackUpdate(decline));
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
@@ -812,7 +856,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(
       h.calls.some((call) =>
         JSON.stringify(call.payload).includes(
-          `v1:mm:et:${h.token}:${h.materialToken}`,
+          `v1:ma:et:${h.token}:${h.materialToken}`,
         ),
       ),
     ).toBe(true);
@@ -829,7 +873,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const frame = h.calls.findLast(
       (call) =>
         call.method === "sendMessage" &&
-        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+        JSON.stringify(call.payload).includes("v1:ma:ee:"),
     );
     const framePayload = frame?.payload;
     expect(framePayload).toBeDefined();
@@ -876,14 +920,14 @@ describe("meetup announcement text edit (PER-926)", () => {
     // Первая личность применяет правку; запись происхождения уже в реестре.
     await h.bot.handleUpdate(
       callbackUpdate(
-        `v1:mm:et:${uuidToToken(current.id)}:${uuidToToken(materialId)}`,
+        `v1:ma:et:${uuidToToken(current.id)}:${uuidToToken(materialId)}`,
       ),
     );
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate(body, questionId));
-    const data = findData(h.calls, "v1:mm:ee:");
+    const data = findData(h.calls, "v1:ma:ee:");
     const index = h.calls.findLastIndex((call) =>
-      JSON.stringify(call.payload).includes("v1:mm:ee:"),
+      JSON.stringify(call.payload).includes("v1:ma:ee:"),
     );
     const messageId = 101 + index;
     await h.bot.handleUpdate(
@@ -911,7 +955,7 @@ describe("meetup announcement text edit (PER-926)", () => {
 
   function retryFrameId(calls: readonly RecordedCall[]): number {
     const index = calls.findLastIndex((call) =>
-      JSON.stringify(call.payload).includes("v1:mm:rt"),
+      JSON.stringify(call.payload).includes("v1:ma:rt"),
     );
     return 101 + index;
   }
@@ -920,7 +964,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const id = retryFrameId(h.calls);
     return h.bot.handleUpdate(
       callbackUpdate(
-        "v1:mm:rt",
+        "v1:ma:rt",
         { ...previewMessage(), message_id: id },
         fromId,
       ),
@@ -1015,7 +1059,7 @@ describe("meetup announcement text edit (PER-926)", () => {
       ),
     ).toBe(true);
     expect(
-      h.calls.some((call) => JSON.stringify(call.payload).includes("v1:mm:rt")),
+      h.calls.some((call) => JSON.stringify(call.payload).includes("v1:ma:rt")),
     ).toBe(true);
   });
 
@@ -1202,11 +1246,11 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     // А и Б оба открывают редактор на V1 (seq = 1).
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgA),
     );
     const questionA = lastQuestionId(h.calls);
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgB),
     );
     const questionB = lastQuestionId(h.calls);
 
@@ -1237,7 +1281,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     ).toContain("Версия V2");
     expect(
       callsForB.some((call) =>
-        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+        JSON.stringify(call.payload).includes("v1:ma:ee:"),
       ),
     ).toBe(false);
     expect(
@@ -1253,11 +1297,11 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(buttons).toContainEqual({ text: "Открыть пост", url: postLink });
     expect(buttons).toContainEqual({
       text: "Изменить текст заново",
-      callback_data: `v1:mm:et:${h.token}:${h.materialToken}`,
+      callback_data: `v1:ma:et:${h.token}:${h.materialToken}`,
     });
-    expect(
-      buttons.some((b) => b.callback_data === `v1:mm:list:${h.token}`),
-    ).toBe(true);
+    expect(buttons.some((b) => b.callback_data === `v1:ma:an:${h.token}`)).toBe(
+      true,
+    );
   });
 
   it("rejects an already prepared preview when another organizer edited the post first", async () => {
@@ -1268,11 +1312,11 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     // А и Б оба открывают V1 и оба успевают получить предпросмотр.
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgA),
     );
     const questionA = lastQuestionId(h.calls);
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgB),
     );
     const questionB = lastQuestionId(h.calls);
 
@@ -1312,7 +1356,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(buttons).toContainEqual({ text: "Открыть пост", url: postLink });
     expect(buttons).toContainEqual({
       text: "Изменить текст заново",
-      callback_data: `v1:mm:et:${h.token}:${h.materialToken}`,
+      callback_data: `v1:ma:et:${h.token}:${h.materialToken}`,
     });
   });
 
@@ -1324,7 +1368,7 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     // А переводит пост из V1 в V2.
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgA),
     );
     const questionA = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate("Версия V2", questionA, orgA));
@@ -1340,7 +1384,7 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     // Новый вход Б открывает V2 (seq = 2) и успешно сохраняет V4.
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgB),
     );
     const questionB = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate("Версия V4", questionB, orgB));
@@ -1390,15 +1434,15 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     // А и Б открывают пост 1, В открывает пост 2.
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgA),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgA),
     );
     const questionA = lastQuestionId(h.calls);
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`, {}, orgB),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`, {}, orgB),
     );
     const questionB = lastQuestionId(h.calls);
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${otherToken}`, {}, orgC),
+      callbackUpdate(`v1:ma:et:${h.token}:${otherToken}`, {}, orgC),
     );
     const questionC = lastQuestionId(h.calls);
 
@@ -1457,7 +1501,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const registry = createRegistry();
     const first = setup({ registry });
     await first.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${first.token}:${first.materialToken}`),
+      callbackUpdate(`v1:ma:et:${first.token}:${first.materialToken}`),
     );
     const questionId = lastQuestionId(first.calls);
     const questionCall = first.calls.findLast(
@@ -1509,7 +1553,7 @@ describe("meetup announcement text edit (PER-926)", () => {
 
     expect(editCalls(calls)).toHaveLength(0);
     expect(
-      calls.some((call) => JSON.stringify(call.payload).includes("v1:mm:ee:")),
+      calls.some((call) => JSON.stringify(call.payload).includes("v1:ma:ee:")),
     ).toBe(false);
     expect(
       second.records.some((r) => r.message === "stale form answer handled"),
@@ -1517,14 +1561,14 @@ describe("meetup announcement text edit (PER-926)", () => {
     const refusal = lastCallForChat(calls, 42);
     expect(buttonsOf(refusal)).toContainEqual({
       text: "Изменить текст заново",
-      callback_data: `v1:mm:et:${first.token}:${first.materialToken}`,
+      callback_data: `v1:ma:et:${first.token}:${first.materialToken}`,
     });
   });
 
   it("rejects a text answer when the meetup version changed after entry", async () => {
     const h = setup();
     await h.bot.handleUpdate(
-      callbackUpdate(`v1:mm:et:${h.token}:${h.materialToken}`),
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
     );
     const questionId = lastQuestionId(h.calls);
     h.execute.mockImplementation(async () => ({
@@ -1537,7 +1581,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(editCalls(h.calls)).toHaveLength(0);
     expect(
       h.calls.some((call) =>
-        JSON.stringify(call.payload).includes("v1:mm:ee:"),
+        JSON.stringify(call.payload).includes("v1:ma:ee:"),
       ),
     ).toBe(false);
     expect(

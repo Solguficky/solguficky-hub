@@ -19,6 +19,7 @@ import {
   announcementLinkData,
   announcementResendConfirmData,
   announcementResendData,
+  newAnnouncementData,
 } from "./parse-callback.js";
 
 // Анонс сходки (PER-925): сценарии на харнесс без Telegram. Проверяют вход по
@@ -62,11 +63,15 @@ type SetupOptions = {
   registryReadUnavailable?: boolean;
   registryForceExists?: boolean;
   identityRef?: { id: string };
+  /** Готовые записи реестра: список «Анонсы» читает их как опубликованные. */
+  records?: readonly AnnouncementPostRecord[];
+  now?: () => number;
+  today?: () => { year: number; month: number; day: number };
 };
 
 function setup(options: SetupOptions = {}) {
   const rights = options.rights ?? memberRights;
-  const provenance: AnnouncementPostRecord[] = [];
+  const provenance: AnnouncementPostRecord[] = [...(options.records ?? [])];
   let meetup = options.initial ?? meetupOf();
   let viewFails = false;
   const attached: string[] = [];
@@ -114,9 +119,10 @@ function setup(options: SetupOptions = {}) {
     [],
     noopTracing(),
     undefined,
-    undefined,
+    options.today,
     {
       ...(options.withChat === false ? {} : { communityChat: chat }),
+      ...(options.now === undefined ? {} : { now: options.now }),
       announcementPostsRegistry: {
         async remember(record) {
           if (options.registryUnavailable === true) {
@@ -295,10 +301,17 @@ function lastQuestionId(calls: readonly RecordedCall[]): number {
   return 100 + index + 1;
 }
 
-async function openConfirmation(harness: ReturnType<typeof setup>) {
+async function startNewAnnouncement(harness: ReturnType<typeof setup>) {
   await harness.bot.handleUpdate(
     callbackUpdate(announceMeetupData(harness.token)),
   );
+  await harness.bot.handleUpdate(
+    callbackUpdate(newAnnouncementData(harness.token)),
+  );
+}
+
+async function openConfirmation(harness: ReturnType<typeof setup>) {
+  await startNewAnnouncement(harness);
   const questionId = lastQuestionId(harness.calls);
   await harness.bot.handleUpdate(replyUpdate(body, questionId));
   return findData(harness.calls, "v1:ma:cf:");
@@ -366,6 +379,195 @@ describe("анонс сходки в чате сообщества", () => {
     expect(hasEntry(card.calls)).toBe(false);
   });
 
+  const firstMaterialId = "0199c0de-0000-7000-8000-0000000000a1";
+  const secondMaterialId = "0199c0de-0000-7000-8000-0000000000a2";
+  const firstPostId = 41;
+  const secondPostId = 42;
+  const firstPostUrl = `https://t.me/c/1234567890/${firstPostId}`;
+  const secondPostUrl = `https://t.me/c/1234567890/${secondPostId}`;
+
+  const twoPosts = (overrides: Partial<MeetupSnapshot> = {}): MeetupSnapshot =>
+    meetupOf({
+      materials: [
+        {
+          id: firstMaterialId,
+          title: "Анонс 1",
+          source: { kind: "message-link", url: firstPostUrl },
+        },
+        {
+          id: secondMaterialId,
+          title: "Анонс 2",
+          source: { kind: "message-link", url: secondPostUrl },
+        },
+      ],
+      ...overrides,
+    });
+
+  const recordOf = (
+    messageId: number,
+    extra: Partial<AnnouncementPostRecord> = {},
+  ): AnnouncementPostRecord => ({
+    chatId: communityChatId,
+    messageId,
+    meetupId: meetupOf().id,
+    signature: "Анна",
+    keyboard: {
+      text: "Открыть сходку",
+      url: "https://t.me/test_bot?start=m_1",
+    },
+    ...extra,
+  });
+
+  const today = () => ({ year: 2026, month: 12, day: 9 });
+
+  function screenButtons(call: RecordedCall): {
+    text: string;
+    callback_data?: string;
+    url?: string;
+  }[] {
+    return (
+      (
+        call.payload as {
+          reply_markup?: {
+            inline_keyboard: {
+              text: string;
+              callback_data?: string;
+              url?: string;
+            }[][];
+          };
+        }
+      ).reply_markup?.inline_keyboard.flat() ?? []
+    );
+  }
+
+  function lastScreenWith(calls: readonly RecordedCall[], needle: string) {
+    const call = calls.findLast((candidate) =>
+      String((candidate.payload as { text?: string }).text ?? "").includes(
+        needle,
+      ),
+    );
+    expect(call).toBeDefined();
+    return call as RecordedCall;
+  }
+
+  it("перечисляет два анонса по дате и превью и открывает выбранный пост", async () => {
+    const h = setup({
+      initial: twoPosts(),
+      today,
+      now: () => Date.UTC(2026, 11, 9, 15),
+      records: [
+        recordOf(firstPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 12),
+          preview: "Первый анонс",
+        }),
+        recordOf(secondPostId, {
+          publishedAt: Date.UTC(2026, 11, 9, 12),
+          preview: "Второй анонс",
+        }),
+      ],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const listButtons = screenButtons(list);
+    expect(listButtons.map((button) => button.text)).toContain(
+      "1. 8 декабря · «Первый анонс»",
+    );
+    expect(listButtons.map((button) => button.text)).toContain(
+      "2. 9 декабря · «Второй анонс»",
+    );
+    expect(listButtons.some((button) => button.text === "Новый анонс")).toBe(
+      true,
+    );
+
+    const first = listButtons.find((button) => button.text.startsWith("1. "));
+    expect(first?.callback_data).toBe(
+      `v1:ma:it:${h.token}:${uuidToToken(firstMaterialId)}`,
+    );
+    await h.bot.handleUpdate(callbackUpdate(first?.callback_data ?? ""));
+
+    const item = lastScreenWith(h.calls, "Пост в чате сообщества от 8 декабря");
+    const itemButtons = screenButtons(item);
+    expect(itemButtons).toContainEqual({
+      text: "Открыть в чате",
+      url: firstPostUrl,
+    });
+    expect(itemButtons).toContainEqual({
+      text: "Изменить текст",
+      callback_data: `v1:ma:et:${h.token}:${uuidToToken(firstMaterialId)}`,
+    });
+    expect(itemButtons).toContainEqual({
+      text: "‹ Анонсы",
+      callback_data: `v1:ma:an:${h.token}`,
+    });
+  });
+
+  it("старая запись без даты и превью показывается фолбэком «Анонс #N»", async () => {
+    const h = setup({
+      initial: twoPosts(),
+      today,
+      records: [recordOf(firstPostId)],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const labels = screenButtons(list).map((button) => button.text);
+    expect(labels).toContain("Анонс #1");
+    // Второй материал без записи реестра в список не попадает.
+    expect(labels.filter((label) => label.startsWith("Анонс"))).toHaveLength(1);
+  });
+
+  it("не дублирует один пост в списке, если его ссылка прикреплена дважды", async () => {
+    const h = setup({
+      initial: meetupOf({
+        materials: [
+          {
+            id: firstMaterialId,
+            title: "Анонс 1",
+            source: { kind: "message-link", url: firstPostUrl },
+          },
+          {
+            id: secondMaterialId,
+            title: "Дубль ссылки",
+            source: { kind: "message-link", url: firstPostUrl },
+          },
+        ],
+      }),
+      today,
+      records: [
+        recordOf(firstPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 12),
+          preview: "Первый анонс",
+        }),
+      ],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const items = screenButtons(list).filter((button) =>
+      button.callback_data?.startsWith("v1:ma:it:"),
+    );
+    expect(items).toHaveLength(1);
+    expect(items[0]?.text).toBe("1. 8 декабря · «Первый анонс»");
+  });
+
+  it("у отменённой сходки «Нового анонса» нет, а существующий пост открывается", async () => {
+    const h = setup({
+      initial: twoPosts({ lifecycle: "cancelled" }),
+      today,
+      records: [recordOf(firstPostId, { preview: "Первый анонс" })],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const buttons = screenButtons(list);
+    expect(buttons.some((button) => button.text === "Новый анонс")).toBe(false);
+    expect(buttons.some((button) => button.text.startsWith("1. "))).toBe(true);
+    expect(String((list.payload as { text?: string }).text ?? "")).toContain(
+      "Новый анонс отменённой сходки опубликовать нельзя",
+    );
+  });
+
   it("пост уходит от бота с подписью и кнопкой в бот, материал ведёт на него", async () => {
     const h = setup();
     const confirm = await openConfirmation(h);
@@ -421,7 +623,7 @@ describe("анонс сходки в чате сообщества", () => {
         custom_emoji_id: "5368324170671202286",
       },
     ];
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
 
@@ -473,7 +675,7 @@ describe("анонс сходки в чате сообщества", () => {
         custom_emoji_id: "1",
       },
     ];
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
 
@@ -546,7 +748,7 @@ describe("анонс сходки в чате сообщества", () => {
         custom_emoji_id: "1",
       },
     ];
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
     const confirm = findData(h.calls, "v1:ma:cf:");
@@ -591,7 +793,7 @@ describe("анонс сходки в чате сообщества", () => {
         custom_emoji_id: "1",
       },
     ];
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
     const confirm = findData(h.calls, "v1:ma:cf:");
@@ -631,7 +833,7 @@ describe("анонс сходки в чате сообщества", () => {
 
   it("подделанная кнопка без чата сообщества ничего не публикует", async () => {
     const h = setup({ withChat: false });
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     expect(h.attached).toHaveLength(0);
     expect(
       h.calls.some(
@@ -736,7 +938,7 @@ describe("анонс сходки в чате сообщества", () => {
     const h = setup({
       initial: meetupOf({ title: "Настолки <b> & друзья" }),
     });
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const question = h.calls
       .filter((call) => call.method === "sendMessage")
       .map((call) => String((call.payload as { text?: string }).text ?? ""))
@@ -752,6 +954,7 @@ describe("анонс сходки в чате сообщества", () => {
         JSON.stringify(call.payload).includes("v1:ma:an:"),
       ),
     ).toBe(false);
+    // Подделанный вход «Анонсы» отказывает до экрана: права нет.
     await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
     expect(h.attachRequests).toHaveLength(0);
     expect(
@@ -771,6 +974,7 @@ describe("анонс сходки в чате сообщества", () => {
       ),
     ).toBe(false);
     await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await h.bot.handleUpdate(callbackUpdate(newAnnouncementData(h.token)));
     expect(h.attachRequests).toHaveLength(0);
   });
 
@@ -799,10 +1003,10 @@ describe("анонс сходки в чате сообщества", () => {
 
   it("слишком длинный анонс отвергается до поста", async () => {
     const h = setup();
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     const questionId = lastQuestionId(h.calls);
     await h.bot.handleUpdate(replyUpdate("x".repeat(4096), questionId));
-    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    await startNewAnnouncement(h);
     expect(() => findData(h.calls, "v1:ma:cf:")).toThrow();
     expect(
       h.calls.some((call) =>
