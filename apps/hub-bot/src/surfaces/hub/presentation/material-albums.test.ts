@@ -26,10 +26,24 @@ describe("material album drafts", () => {
         origin: "card",
         telegramUserId: 1,
         photos: [first, second],
+        titles: ["Фото 1", "Фото 2"],
       }),
     ).toBe(true);
+    expect(albums.peek("token", "m", 1)?.titles).toEqual(["Фото 1", "Фото 2"]);
+    expect(
+      albums.updateTitles("token", "token-2", "m", 1, [
+        "Сходка (1)",
+        "Сходка (2)",
+      ])?.titles,
+    ).toEqual(["Сходка (1)", "Сходка (2)"]);
+    // Прежний токен подтверждения больше недействителен после правки названий.
+    expect(albums.peek("token", "m", 1)).toBeUndefined();
+    expect(albums.peek("token-2", "m", 1)?.titles).toEqual([
+      "Сходка (1)",
+      "Сходка (2)",
+    ]);
     expect(albums.begin("group")).toBe("late");
-    expect(albums.take("token", "m", 1)).toBeUndefined();
+    expect(albums.take("token-2", "m", 1)).toBeUndefined();
   });
 
   it("does not confirm any part of a failed album", async () => {
@@ -59,6 +73,7 @@ describe("material album drafts", () => {
       origin: "card" as const,
       telegramUserId: 1,
       photos: [photo],
+      titles: ["Фото 1"],
     };
     for (const key of ["a", "b"]) {
       albums.begin(key);

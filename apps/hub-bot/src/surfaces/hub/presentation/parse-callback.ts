@@ -772,6 +772,14 @@ type PlainAction =
       materialToken: string;
       version?: number;
     }
+  // Необязательная правка названия одиночного фото или альбома до подтверждения (PER-939).
+  | {
+      kind: "rename-pending-material";
+      token: string;
+      origin: MaterialsOrigin;
+      materialToken: string;
+      version: number;
+    }
   | {
       kind: "remove-material";
       token: string;
@@ -1034,6 +1042,15 @@ export type QuestionStep =
   // принимается только по карте вопросов в памяти процесса; кнопка возвращает
   // к материалам.
   | { kind: "material-title"; token: string; origin: MaterialsOrigin }
+  // Правка названия фото или альбома до подтверждения (PER-939): «Отмена»
+  // кодируется как `mt` (возврат в материалы), а «Ввести заново» — в `rn`.
+  | {
+      kind: "material-rename";
+      token: string;
+      origin: MaterialsOrigin;
+      materialToken: string;
+      version: number;
+    }
   // Правка текста поста (PER-926, PER-940): текст живёт в сообщении
   // предпросмотра, а кнопка вопроса несёт сходку и материал, чтобы «Отмена»
   // вернула в «Анонсы».
@@ -2414,6 +2431,7 @@ function stepData(step: QuestionStep): string {
     case "material-source":
       return `v1:q:ms:${step.token}:${step.version}${step.origin === "draft" ? ":d" : ""}`;
     case "material-title":
+    case "material-rename":
       return `v1:q:mt:${step.token}${step.origin === "draft" ? ":d" : ""}`;
     case "material-text":
       // Этот шаг упакован в `questionData`: сюда не доходит.
@@ -2683,14 +2701,19 @@ export function parseCallback(raw: unknown): CallbackAction {
     // Подтверждения несут версию шестым сегментом. Прежние `confirm-add` и
     // `confirm-rm` версии не несли, и Meetups отвергал их с 22.09: такая кнопка
     // разбирается без версии, и экран перечитывает карточку вместо команды.
-    if (parts.length === 6 && (parts[2] === "ca" || parts[2] === "cr")) {
+    if (
+      parts.length === 6 &&
+      (parts[2] === "ca" || parts[2] === "cr" || parts[2] === "rn")
+    ) {
       const version = VersionSchema.safeParse(parts[5]);
       if (!version.success) return { kind: "malformed" };
       return {
         kind:
           parts[2] === "ca"
             ? "confirm-attach-material"
-            : "confirm-remove-material",
+            : parts[2] === "cr"
+              ? "confirm-remove-material"
+              : "rename-pending-material",
         token: meetupToken.data,
         origin: materialsOrigin,
         materialToken: materialToken.data,

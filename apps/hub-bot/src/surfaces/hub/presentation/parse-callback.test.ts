@@ -2542,4 +2542,24 @@ describe("announcement text edit callbacks", () => {
       materialToken,
     });
   });
+
+  it("parses pre-confirmation material rename callbacks within 64 bytes", () => {
+    for (const [domain, origin] of [
+      ["mm", "card"],
+      ["md", "draft"],
+    ] as const) {
+      const data = `v1:${domain}:rn:${token}:${materialToken}:999999999`;
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual({
+        kind: "rename-pending-material",
+        token,
+        origin,
+        materialToken,
+        version: 999999999,
+      });
+    }
+    expect(parseCallback(`v1:mm:rn:${token}:${materialToken}`)).toEqual({
+      kind: "malformed",
+    });
+  });
 });

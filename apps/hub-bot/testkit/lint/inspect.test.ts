@@ -352,6 +352,45 @@ describe("inspectCall configuration", () => {
     expect(rows([[key("✔️ Да, скрыть"), key("✖️ Нет")]])).toEqual([]);
     expect(rows([[key("✔️ Да, скрыть")], [key("✖️ Нет")]])).toEqual(["nav"]);
     expect(rows([[key("Да, скрыть"), key("Нет")]])).toEqual(["nav"]);
+    // Второй ряд под парой допускается только с `confirmSecondary` в каталоге.
+    expect(
+      rows([[key("✔️ Да, скрыть"), key("✖️ Нет")], [key("Изменить название")]]),
+    ).toEqual(["nav", "rows"]);
+  });
+
+  it("allows an explicit secondary action row under confirm when catalog declares confirmSecondary", () => {
+    const customConfig = {
+      ...config,
+      catalog: {
+        ...config.catalog,
+        matConfirm: {
+          class: "screen" as const,
+          nav: "confirm" as const,
+          confirmSecondary: ["Изменить название", "Изменить названия"],
+        },
+      },
+    };
+    const check = (keyboard: Key[][]) =>
+      inspectCall(
+        customConfig,
+        "sendMessage",
+        call("matConfirm", "<b>Прикрепить материал?</b>", keyboard),
+      ).map((v) => v.rule);
+    expect(
+      check([
+        [key("✔️ Да, прикрепить"), key("✖️ Нет")],
+        [key("Изменить название")],
+      ]),
+    ).toEqual([]);
+    expect(
+      check([
+        [key("✔️ Да, прикрепить"), key("✖️ Нет")],
+        [key("Изменить названия")],
+      ]),
+    ).toEqual([]);
+    expect(
+      check([[key("✔️ Да, прикрепить"), key("✖️ Нет")], [key("Другая кнопка")]]),
+    ).toEqual(["nav", "rows"]);
   });
 
   it("keeps the admit choice in one row with its pair", () => {

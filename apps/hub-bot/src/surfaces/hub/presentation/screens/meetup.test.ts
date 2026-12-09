@@ -1076,12 +1076,36 @@ describe("materialsScreen", () => {
         : { kind: "message-link" as const, url: `https://t.me/c/1/${index}` },
   }));
 
-  it("opens a file by a button and marks a link, with removal for the organizer", () => {
-    const screen = materialsScreen(meetup({ materials }), true, 0, "card");
+  it("opens a file by a button and marks a link, with uniform organizer grid and typed full titles in body", () => {
+    const withPhoto = [
+      ...materials.slice(0, 1),
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title:
+          "Очень длинное название фотографии со сходки которое не должно резаться в теле экрана",
+        source: {
+          kind: "file" as const,
+          fileId: "photo-file-id",
+          fileKind: "photo" as const,
+        },
+      },
+      ...materials.slice(2),
+    ];
+    const screen = materialsScreen(
+      meetup({ materials: withPhoto }),
+      true,
+      0,
+      "card",
+    );
 
-    expect(rows(screen)[0]).toEqual(["Материал 1", "↑", "↓", "🗑"]);
-    expect(rows(screen)[1]).toEqual(["Материал 2", "↑", "↓", "🗑"]);
-    expect(rows(screen)[7]).toEqual(["Материал 8", "↑", "↓", "🗑"]);
+    expect(rows(screen)[0]).toEqual(["1 · Открыть", "↑", "↓", "🗑"]);
+    expect(rows(screen)[1]).toEqual(["2 · Открыть", "↑", "↓", "🗑"]);
+    expect(rows(screen)[7]).toEqual(["8 · Открыть", "↑", "↓", "🗑"]);
+    expect(screen.text).toContain("1. Материал 1 (файл)");
+    expect(screen.text).toContain(
+      "2. Очень длинное название фотографии со сходки которое не должно резаться в теле экрана (фото)",
+    );
+    expect(screen.text).toContain("3. Материал 3 (ссылка)");
     expect(rows(screen).slice(-3)).toEqual([
       ["→"],
       ["Прикрепить материал"],
@@ -1089,7 +1113,7 @@ describe("materialsScreen", () => {
     ]);
     expect(
       rows(materialsScreen(meetup({ materials }), true, 1, "card"))[0],
-    ).toEqual(["Материал 9", "↑", "↓", "🗑"]);
+    ).toEqual(["9 · Открыть", "↑", "↓", "🗑"]);
   });
 
   it("shows a participant the materials without management", () => {
@@ -1097,9 +1121,10 @@ describe("materialsScreen", () => {
 
     expect(rows(screen)).toEqual([["Материал 9"], ["←"], ["‹ Сходка"]]);
     expect(screen.text).toContain("<b>Материалы · 2 из 2</b>\n<i>Настолки</i>");
+    expect(screen.text).toContain("9. Материал 9 (ссылка)");
   });
 
-  it("keeps remove without arrows on a cancelled meetup", () => {
+  it("hides remove, arrows, and attach on a cancelled meetup", () => {
     const screen = materialsScreen(
       meetup({ materials: materials.slice(0, 2), lifecycle: "cancelled" }),
       true,
@@ -1107,8 +1132,11 @@ describe("materialsScreen", () => {
       "card",
     );
 
-    expect(rows(screen)[0]).toEqual(["Материал 1", "🗑"]);
-    expect(rows(screen)[1]).toEqual(["Материал 2", "🗑"]);
+    expect(rows(screen)).toEqual([
+      ["Материал 1"],
+      ["Материал 2"],
+      ["‹ Сходка"],
+    ]);
   });
 
   // PER-940: правка текста анонса переехала в «Анонсы», и даже у ссылки на

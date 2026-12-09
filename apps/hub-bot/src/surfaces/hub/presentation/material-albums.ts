@@ -1,3 +1,4 @@
+import type { MeetupMaterialSource } from "../meetups/port.js";
 import type { MaterialsOrigin } from "./screens/materials-data.js";
 
 export type AlbumPhoto = {
@@ -7,18 +8,25 @@ export type AlbumPhoto = {
   messageId: number;
 };
 
+export type AlbumContext = {
+  meetupId: string;
+  origin: MaterialsOrigin;
+};
+
 export type MaterialAlbum = {
   meetupId: string;
   version: number;
   origin: MaterialsOrigin;
   telegramUserId: number;
   photos: readonly AlbumPhoto[];
+  titles: readonly string[];
 };
 
 type Group = {
   phase: "collecting" | "ready" | "failed" | "confirmed" | "cancelled";
   photos: AlbumPhoto[];
   inflight: number;
+  context?: AlbumContext;
   timer?: ReturnType<typeof setTimeout>;
   expiry: ReturnType<typeof setTimeout>;
   token?: string;
@@ -49,8 +57,12 @@ export function createMaterialAlbums() {
     has(key: string): boolean {
       return groups.has(key);
     },
+    contextOf(key: string): AlbumContext | undefined {
+      return groups.get(key)?.context;
+    },
     begin(
       key: string,
+      context?: AlbumContext,
     ): "accepted" | "late" | "late-confirmed" | "ignored" | "full" {
       let group = groups.get(key);
       if (group === undefined) {
@@ -65,8 +77,16 @@ export function createMaterialAlbums() {
           groups.delete(key);
         }, lifetime);
         expiry.unref();
-        group = { phase: "collecting", photos: [], inflight: 0, expiry };
+        group = {
+          phase: "collecting",
+          photos: [],
+          inflight: 0,
+          ...(context === undefined ? {} : { context }),
+          expiry,
+        };
         groups.set(key, group);
+      } else if (group.context === undefined && context !== undefined) {
+        group.context = context;
       }
       if (group.phase === "ready") {
         fail(group);
@@ -116,6 +136,43 @@ export function createMaterialAlbums() {
       confirmations.set(token, { group: key, album });
       return true;
     },
+    peek(
+      token: string,
+      meetupId: string,
+      telegramUserId: number,
+    ): MaterialAlbum | undefined {
+      const entry = confirmations.get(token);
+      if (
+        entry === undefined ||
+        entry.album.meetupId !== meetupId ||
+        entry.album.telegramUserId !== telegramUserId
+      )
+        return undefined;
+      return entry.album;
+    },
+    updateTitles(
+      token: string,
+      nextToken: string,
+      meetupId: string,
+      telegramUserId: number,
+      titles: readonly string[],
+    ): MaterialAlbum | undefined {
+      const entry = confirmations.get(token);
+      if (
+        entry === undefined ||
+        entry.album.meetupId !== meetupId ||
+        entry.album.telegramUserId !== telegramUserId
+      )
+        return undefined;
+      const updated: MaterialAlbum = { ...entry.album, titles };
+      confirmations.delete(token);
+      confirmations.set(nextToken, { group: entry.group, album: updated });
+      const group = groups.get(entry.group);
+      if (group !== undefined) {
+        group.token = nextToken;
+      }
+      return updated;
+    },
     take(
       token: string,
       meetupId: string,
@@ -152,6 +209,68 @@ export function createMaterialAlbums() {
         group.photos = [];
         delete group.token;
       }
+    },
+  };
+}
+
+export type PendingPhotoRename = {
+  meetupId: string;
+  version: number;
+  origin: MaterialsOrigin;
+  materialId: string;
+  source: MeetupMaterialSource;
+  title: string;
+  telegramUserId: number;
+};
+
+/**
+ * Ограниченный кеш черновиков правки названия одиночного фото до подтверждения
+ * (PER-939): нужен для кнопки «Ввести заново» после неверного ввода, когда
+ * исходное сообщение с фото уже осталось выше в чате.
+ */
+export function createPendingPhotoRenames() {
+  const entries = new Map<
+    string,
+    { draft: PendingPhotoRename; expiry: ReturnType<typeof setTimeout> }
+  >();
+  const limit = 100;
+  const lifetime = 5 * 60_000;
+  return {
+    put(token: string, draft: PendingPhotoRename): void {
+      const existing = entries.get(token);
+      if (existing !== undefined) clearTimeout(existing.expiry);
+      if (!entries.has(token) && entries.size >= limit) {
+        const oldest = entries.keys().next().value;
+        if (oldest !== undefined) {
+          const entry = entries.get(oldest);
+          if (entry !== undefined) clearTimeout(entry.expiry);
+          entries.delete(oldest);
+        }
+      }
+      const expiry = setTimeout(() => {
+        entries.delete(token);
+      }, lifetime);
+      expiry.unref();
+      entries.set(token, { draft, expiry });
+    },
+    peek(
+      token: string,
+      meetupId: string,
+      telegramUserId: number,
+    ): PendingPhotoRename | undefined {
+      const entry = entries.get(token);
+      if (
+        entry === undefined ||
+        entry.draft.meetupId !== meetupId ||
+        entry.draft.telegramUserId !== telegramUserId
+      )
+        return undefined;
+      return entry.draft;
+    },
+    delete(token: string): void {
+      const existing = entries.get(token);
+      if (existing !== undefined) clearTimeout(existing.expiry);
+      entries.delete(token);
     },
   };
 }

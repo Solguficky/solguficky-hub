@@ -107,6 +107,16 @@ export function materialsConfirmAttachData(
   return materialsData(origin, "ca", token, materialToken, String(version));
 }
 
+/** Правка названия фото или альбома до подтверждения (PER-939); до 64 байт. */
+export function materialsRenameData(
+  origin: MaterialsOrigin,
+  token: string,
+  materialToken: string,
+  version: number,
+): string {
+  return materialsData(origin, "rn", token, materialToken, String(version));
+}
+
 export function materialsConfirmRemoveData(
   origin: MaterialsOrigin,
   token: string,
