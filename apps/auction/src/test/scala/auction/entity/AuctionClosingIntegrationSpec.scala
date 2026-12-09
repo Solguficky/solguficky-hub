@@ -1,6 +1,8 @@
 package auction.entity
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -55,7 +57,12 @@ final class AuctionClosingIntegrationSpec
   private val person: ParticipantId = participant(1)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -120,7 +127,7 @@ final class AuctionClosingIntegrationSpec
   ): (AuctionId, List[LotId], Instant) = {
     val terms = scheduleLot(opN = 2, input = _root_.auction.lot.LotFixtures.configInput().copy(antiSnipe = antiSnipe))
     val auction = node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lots = List.fill(size)(LotId(newId()))

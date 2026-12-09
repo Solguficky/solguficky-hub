@@ -3,6 +3,7 @@ package auction.meetup
 import auction.aggregate.Authority
 import auction.aggregate.Correlation
 import auction.aggregate.MeetupAuthority
+import auction.aggregate.MeetupAuthorityScope
 import auction.aggregate.MeetupId
 import auction.aggregate.MeetupLifecycle
 import auction.aggregate.MeetupStanding
@@ -65,14 +66,20 @@ object MeetupsSettings {
 }
 
 /**
- * Право человека на сходку у Meetups — `CheckMeetupAuthority` с отношением «ведущий аукциона», то есть держатель
- * `run_auctions` (ADR-051, ADR-070, п. 1): `manage_meetups` аукцион у сходки больше не открывает. Без кэша и без
- * повторов: устаревшее разрешение равносильно пропущенной проверке (ADR-026).
+ * Право человека на сходку у Meetups — `CheckMeetupAuthority` с отношениями по [[MeetupAuthorityScope]]: ведение уже
+ * включённого аукциона — `AUCTION_RUNNER`, а включение, удаление и отмена аукциона у сходки —
+ * `[COMMUNITY_ADMINISTRATOR, ORGANIZER]` (ADR-051, ADR-070, ADR-076, дополнения 2026-12-09). Без кэша и без повторов:
+ * устаревшее разрешение равносильно пропущенной проверке (ADR-026).
  */
 final class GrpcMeetupAuthority(client: MeetupsServiceClient, token: String)(using ExecutionContext)
     extends MeetupAuthority {
 
-  def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] = {
+  def check(
+      meetup: MeetupId,
+      person: ParticipantId,
+      scope: MeetupAuthorityScope,
+      correlation: Correlation
+  ): Future[Authority] = {
     val authorized = client.checkMeetupAuthority().addHeader("authorization", s"Bearer $token")
     val withRequest = correlation.requestId.fold(authorized)(authorized.addHeader("x-request-id", _))
     correlation.useCase
@@ -81,7 +88,7 @@ final class GrpcMeetupAuthority(client: MeetupsServiceClient, token: String)(usi
         CheckMeetupAuthorityRequest(
           id = meetup.value.toString,
           identityId = person.value.toString,
-          acceptedRelations = Seq(MeetupRelation.MEETUP_RELATION_AUCTION_RUNNER)
+          acceptedRelations = GrpcMeetupAuthority.relations(scope)
         )
       )
       .map(answer => Authority.Granted(GrpcMeetupAuthority.standing(answer)))
@@ -95,6 +102,15 @@ final class GrpcMeetupAuthority(client: MeetupsServiceClient, token: String)(usi
 }
 
 object GrpcMeetupAuthority {
+
+  /** Отношения Meetups, которые принимает проверка заданного уровня (ADR-070, ADR-076, дополнения 2026-12-09). */
+  def relations(scope: MeetupAuthorityScope): Seq[MeetupRelation] =
+    scope match {
+      case MeetupAuthorityScope.AuctionRunner =>
+        Seq(MeetupRelation.MEETUP_RELATION_AUCTION_RUNNER)
+      case MeetupAuthorityScope.MeetupHost =>
+        Seq(MeetupRelation.MEETUP_RELATION_COMMUNITY_ADMINISTRATOR, MeetupRelation.MEETUP_RELATION_ORGANIZER)
+    }
 
   /**
    * Ответ Meetups статусом. `PERMISSION_DENIED` и `NOT_FOUND` — ответы о праве; `UNAVAILABLE` и истёкший срок — право
@@ -132,7 +148,7 @@ object GrpcMeetupAuthority {
   }
 
   /** Без адреса Meetups право подтвердить нечем: каждая проверка — `Unavailable`, и события команда не порождает. */
-  val absent: MeetupAuthority = (_, _, _) => Future.successful(Authority.Unavailable)
+  val absent: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Unavailable)
 
   def apply(settings: MeetupsSettings)(using system: ActorSystem[?]): MeetupAuthority =
     (settings.url, settings.serviceToken) match {

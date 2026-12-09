@@ -1,6 +1,8 @@
 package auction.entity
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -52,7 +54,7 @@ final class HappyHourTermsIntegrationSpec
 
   private val week: OnlinePhase = OnlinePhase(Instant.now().minusSeconds(3600), Some(closesAt), closesLots = true)
 
-  private val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+  private val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
 
   /** Лоты, до которых условия периода не доходят: аукцион их отправил, а лот не получил и не ответил. */
   private final class Dropping(lots: AuctionLots) extends AuctionLots {
@@ -134,7 +136,7 @@ final class HappyHourTermsIntegrationSpec
       val until = from.plus(2, ChronoUnit.HOURS)
       val (auction, lot, period) = onDatabase(database, dropping = true) { node =>
         val auction = node.commands
-          .draft(MeetupId(newId()), newOp(), person)
+          .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
           .futureValue
           .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
         val lot = LotId(newId())

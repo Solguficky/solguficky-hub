@@ -1,6 +1,8 @@
 package auction.meetup
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -67,7 +69,12 @@ final class MeetupCancellationIntegrationSpec
   private val withdrawn = LotState.Withdrawn(WithdrawnReason.AuctionCancelled)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -126,7 +133,7 @@ final class MeetupCancellationIntegrationSpec
   /** Аукцион сходки `meetup` с одним лотом с условиями, запланированный на неделю, которая закрывается через час. */
   private def scheduled(node: Node, meetup: MeetupId): (AuctionId, LotId) = {
     val auction = node.commands
-      .draft(meetup, newOp(), person)
+      .draft(meetup, newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lot = LotId(newId())

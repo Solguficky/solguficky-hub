@@ -1,6 +1,8 @@
 package auction.publication
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -71,7 +73,12 @@ final class AuctionFinalIntegrationSpec
   private val person: ParticipantId = participant(1)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -135,7 +142,7 @@ final class AuctionFinalIntegrationSpec
       freshStream()
       onDatabase(database) { node =>
         val auction = node.commands
-          .draft(MeetupId(newId()), newOp(), person)
+          .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
           .futureValue
           .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
         val finalist = LotId(newId())
@@ -233,7 +240,7 @@ final class AuctionFinalIntegrationSpec
       onDatabase(database) { node =>
         def drafted(): AuctionId =
           node.commands
-            .draft(MeetupId(newId()), newOp(), person)
+            .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
             .futureValue
             .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
         val week =
@@ -241,7 +248,9 @@ final class AuctionFinalIntegrationSpec
 
         val discarded = drafted()
         node.commands.schedule(discarded, configInput(Some(week)), newOp(), person).futureValue shouldBe Right(())
-        node.commands.discard(discarded, newOp(), person).futureValue shouldBe Right(())
+        node.commands
+          .discard(discarded, newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
+          .futureValue shouldBe Right(())
 
         val cancelled = drafted()
         val lot = LotId(newId())
@@ -255,7 +264,9 @@ final class AuctionFinalIntegrationSpec
         node.commands.schedule(cancelled, configInput(Some(week)), newOp(), person).futureValue shouldBe Right(())
         node.commands.startPrebidding(cancelled, newOp(), person).futureValue shouldBe Right(())
         eventually(lotState(node, lot) shouldBe a[LotState.Trading])
-        node.commands.cancel(cancelled, newOp(), person).futureValue shouldBe Right(())
+        node.commands
+          .cancel(cancelled, newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
+          .futureValue shouldBe Right(())
 
         eventually {
           val names =

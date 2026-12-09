@@ -1,5 +1,7 @@
 package auction.aggregate
 
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.AuctionFixtures.config
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -31,6 +33,8 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
   private val auctionOfMeetup = Auction.idOf(meetup)
   private val lot = LotId(new UUID(5L, 1L))
   private val person = participant(1)
+  private val runner = Viewer(Set(AccessRight.RunAuctions))
+  private val organizerOnly = Viewer(Set(AccessRight.OrganizeMeetups))
   private val step = StepPolicyInput.Fixed(money(250))
 
   private final class Auctions(inspection: Inspection) extends AuctionGateway {
@@ -268,8 +272,15 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
 
   private final class Meetups(answer: Authority) extends MeetupAuthority {
     var asked = 0
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] = {
+    var scopes: List[MeetupAuthorityScope] = Nil
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] = {
       asked += 1
+      scopes :+= scope
       Future.successful(answer)
     }
   }
@@ -282,7 +293,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
       val original = AuctionEnvelope(1, op(1), AuctionEvent.AuctionDrafted(meetup))
       val auctions = Auctions(Inspection.Repeated(original))
       val meetups = Meetups(Authority.NotAdministrator)
-      AuctionCommands(auctions, noLots, meetups).draft(meetup, op(1), person).futureValue shouldBe
+      AuctionCommands(auctions, noLots, meetups).draft(meetup, op(1), person, runner).futureValue shouldBe
         Right(Drafted(auctionOfMeetup, alreadyExisted = false))
       meetups.asked shouldBe 0
       auctions.commands shouldBe empty
@@ -297,7 +308,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
         )
       ) {
         val auctions = Auctions(Inspection.Absent)
-        AuctionCommands(auctions, noLots, Meetups(answer)).draft(meetup, op(1), person).futureValue shouldBe
+        AuctionCommands(auctions, noLots, Meetups(answer)).draft(meetup, op(1), person, runner).futureValue shouldBe
           Left(denial)
         auctions.commands shouldBe empty
       }
@@ -305,11 +316,63 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
 
     "drafts the auction derived from the meetup once meetups confirms the administrator" in {
       val auctions = Auctions(Inspection.Absent)
-      AuctionCommands(auctions, noLots, Meetups(Authority.Granted(Standings.published)))
-        .draft(meetup, op(1), person)
+      val meetups = Meetups(Authority.Granted(Standings.published))
+      AuctionCommands(auctions, noLots, meetups)
+        .draft(meetup, op(1), person, runner)
         .futureValue shouldBe
         Right(Drafted(auctionOfMeetup, alreadyExisted = false))
+      meetups.scopes shouldBe List(MeetupAuthorityScope.MeetupHost)
       auctions.commands shouldBe List(DraftAuction(meetup, op(1)))
+    }
+
+    "refuses draft, discard and cancel without run_auctions before asking meetups" in {
+      val meetups = Meetups(Authority.Granted(Standings.published))
+      val absent = Auctions(Inspection.Absent)
+      AuctionCommands(absent, noLots, meetups).draft(meetup, op(1), person, organizerOnly).futureValue shouldBe
+        Left(Denial.NotAdministrator)
+      val present = Auctions(Inspection.Present(meetup, registryOpen = true))
+      val commands = AuctionCommands(present, noLots, meetups)
+      commands.discard(auctionOfMeetup, op(2), person, organizerOnly).futureValue shouldBe
+        Left(DiscardRefusal.Denied(Denial.NotAdministrator))
+      commands.cancel(auctionOfMeetup, op(3), person, organizerOnly).futureValue shouldBe
+        Left(CancellationRefusal.Denied(Denial.NotAdministrator))
+      meetups.asked shouldBe 0
+      absent.commands shouldBe empty
+      present.commands shouldBe empty
+    }
+
+    "allows drafting and discarding an auction on a hidden meetup for a runner who hosts the meetup" in {
+      val meetups = Meetups(Authority.Granted(Standings.hidden))
+      val absent = Auctions(Inspection.Absent)
+      AuctionCommands(absent, noLots, meetups).draft(meetup, op(1), person, runner).futureValue shouldBe
+        Right(Drafted(auctionOfMeetup, alreadyExisted = false))
+      val present = Auctions(Inspection.Present(meetup, registryOpen = true))
+      AuctionCommands(present, noLots, meetups).discard(auctionOfMeetup, op(2), person, runner).futureValue shouldBe
+        Right(())
+      meetups.scopes shouldBe List(MeetupAuthorityScope.MeetupHost, MeetupAuthorityScope.MeetupHost)
+      absent.commands shouldBe List(DraftAuction(meetup, op(1)))
+      present.commands shouldBe List(DiscardAuction(op(2)))
+    }
+
+    "asks meetups for meetup host on lifecycle commands and auction runner on leading commands" in {
+      val meetups = Meetups(Authority.Granted(Standings.published))
+      val present = Auctions(Inspection.Present(meetup, registryOpen = true))
+      val commands = AuctionCommands(present, noLots, meetups)
+      commands.draft(meetup, op(1), person, runner).futureValue shouldBe
+        Right(Drafted(auctionOfMeetup, alreadyExisted = false))
+      commands.discard(auctionOfMeetup, op(2), person, runner).futureValue shouldBe Right(())
+      commands.cancel(auctionOfMeetup, op(3), person, runner).futureValue shouldBe Right(())
+      commands.schedule(auctionOfMeetup, configInput(), op(4), person).futureValue shouldBe Right(())
+      commands.startPrebidding(auctionOfMeetup, op(5), person).futureValue shouldBe Right(())
+      commands.authorize(meetup, person).futureValue shouldBe Right(())
+      meetups.scopes shouldBe List(
+        MeetupAuthorityScope.MeetupHost,
+        MeetupAuthorityScope.MeetupHost,
+        MeetupAuthorityScope.MeetupHost,
+        MeetupAuthorityScope.AuctionRunner,
+        MeetupAuthorityScope.AuctionRunner,
+        MeetupAuthorityScope.AuctionRunner
+      )
     }
 
     "answers a registry command on an auction without a journal with AuctionNotFound before meetups" in {
@@ -501,7 +564,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "answers a discard of an auction without a journal with AuctionNotFound before meetups" in {
       val meetups = Meetups(Authority.Granted(Standings.published))
       AuctionCommands(Auctions(Inspection.Absent), noLots, meetups)
-        .discard(auctionOfMeetup, op(2), person)
+        .discard(auctionOfMeetup, op(2), person, runner)
         .futureValue shouldBe Left(DiscardRefusal.Denied(Denial.AuctionNotFound))
       meetups.asked shouldBe 0
     }
@@ -515,7 +578,9 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
         )
       ) {
         val auctions = Auctions(Inspection.Present(meetup, registryOpen = true))
-        AuctionCommands(auctions, noLots, Meetups(answer)).discard(auctionOfMeetup, op(2), person).futureValue shouldBe
+        AuctionCommands(auctions, noLots, Meetups(answer))
+          .discard(auctionOfMeetup, op(2), person, runner)
+          .futureValue shouldBe
           Left(DiscardRefusal.Denied(denial))
         auctions.commands shouldBe empty
       }
@@ -524,7 +589,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "refuses the commands of a cancelled meetup before the auction, except discarding and cancelling it" in {
       val cancelled = Meetups(Authority.Granted(Standings.cancelled))
       val absent = Auctions(Inspection.Absent)
-      AuctionCommands(absent, noLots, cancelled).draft(meetup, op(2), person).futureValue shouldBe
+      AuctionCommands(absent, noLots, cancelled).draft(meetup, op(2), person, runner).futureValue shouldBe
         Left(Denial.MeetupCancelled)
       absent.commands shouldBe empty
       val auctions = Auctions(Inspection.Present(meetup, registryOpen = true))
@@ -537,8 +602,8 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
       commands.closeLot(auctionOfMeetup, lot, op(6), person).futureValue shouldBe
         Left(ClosingRefusal.Denied(Denial.MeetupCancelled))
       auctions.commands shouldBe empty
-      commands.discard(auctionOfMeetup, op(7), person).futureValue shouldBe Right(())
-      commands.cancel(auctionOfMeetup, op(8), person).futureValue shouldBe Right(())
+      commands.discard(auctionOfMeetup, op(7), person, runner).futureValue shouldBe Right(())
+      commands.cancel(auctionOfMeetup, op(8), person, runner).futureValue shouldBe Right(())
       auctions.commands shouldBe List(DiscardAuction(op(7)), CancelAuction(op(8)))
     }
 
@@ -562,7 +627,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
       val commands = AuctionCommands(auctions, noLots, unknown)
       commands.startPrebidding(auctionOfMeetup, op(2), person).futureValue shouldBe
         Left(OpeningRefusal.Denied(Denial.Unavailable))
-      commands.draft(meetup, op(3), person).futureValue shouldBe Left(Denial.Unavailable)
+      commands.draft(meetup, op(3), person, runner).futureValue shouldBe Left(Denial.Unavailable)
       auctions.commands shouldBe empty
       commands.authorize(meetup, person).futureValue shouldBe Right(())
     }
@@ -578,7 +643,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
       val original = AuctionEnvelope(1, op(1), AuctionEvent.AuctionDrafted(meetup))
       val meetups = Meetups(Authority.Granted(Standings.cancelled))
       AuctionCommands(Auctions(Inspection.Repeated(original)), noLots, meetups)
-        .draft(meetup, op(1), person)
+        .draft(meetup, op(1), person, organizerOnly)
         .futureValue shouldBe Right(Drafted(auctionOfMeetup, alreadyExisted = false))
       meetups.asked shouldBe 0
     }
@@ -586,9 +651,9 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "discards the auction once meetups confirms the administrator and passes its refusal through" in {
       val auctions = Auctions(Inspection.Present(meetup, registryOpen = false))
       val commands = AuctionCommands(auctions, noLots, granted)
-      commands.discard(auctionOfMeetup, op(2), person).futureValue shouldBe Right(())
+      commands.discard(auctionOfMeetup, op(2), person, runner).futureValue shouldBe Right(())
       auctions.discardAnswer = Left(DiscardAuctionRejected.AuctionAlreadyStarted)
-      commands.discard(auctionOfMeetup, op(3), person).futureValue shouldBe
+      commands.discard(auctionOfMeetup, op(3), person, runner).futureValue shouldBe
         Left(DiscardRefusal.AuctionAlreadyStarted)
       auctions.commands shouldBe List(DiscardAuction(op(2)), DiscardAuction(op(3)))
     }
@@ -596,7 +661,10 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "answers a repeated discard from the window without asking meetups or the auction" in {
       val auctions = Auctions(Inspection.Repeated(AuctionEnvelope(3, op(3), AuctionEvent.AuctionDiscarded)))
       val meetups = Meetups(Authority.NotAdministrator)
-      AuctionCommands(auctions, noLots, meetups).discard(auctionOfMeetup, op(3), person).futureValue shouldBe Right(())
+      AuctionCommands(auctions, noLots, meetups)
+        .discard(auctionOfMeetup, op(3), person, organizerOnly)
+        .futureValue shouldBe
+        Right(())
       meetups.asked shouldBe 0
       auctions.commands shouldBe empty
     }
@@ -604,7 +672,7 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "answers a cancel of an auction without a journal with AuctionNotFound before meetups" in {
       val meetups = Meetups(Authority.Granted(Standings.published))
       AuctionCommands(Auctions(Inspection.Absent), noLots, meetups)
-        .cancel(auctionOfMeetup, op(2), person)
+        .cancel(auctionOfMeetup, op(2), person, runner)
         .futureValue shouldBe Left(CancellationRefusal.Denied(Denial.AuctionNotFound))
       meetups.asked shouldBe 0
     }
@@ -618,7 +686,9 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
         )
       ) {
         val auctions = Auctions(Inspection.Present(meetup, registryOpen = false))
-        AuctionCommands(auctions, noLots, Meetups(answer)).cancel(auctionOfMeetup, op(2), person).futureValue shouldBe
+        AuctionCommands(auctions, noLots, Meetups(answer))
+          .cancel(auctionOfMeetup, op(2), person, runner)
+          .futureValue shouldBe
           Left(CancellationRefusal.Denied(denial))
         auctions.commands shouldBe empty
       }
@@ -627,11 +697,12 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "cancels the auction once meetups confirms the administrator and passes its refusals through" in {
       val auctions = Auctions(Inspection.Present(meetup, registryOpen = false))
       val commands = AuctionCommands(auctions, noLots, granted)
-      commands.cancel(auctionOfMeetup, op(2), person).futureValue shouldBe Right(())
+      commands.cancel(auctionOfMeetup, op(2), person, runner).futureValue shouldBe Right(())
       auctions.cancelAnswer = Left(CancelAuctionRejected.AuctionNotStarted)
-      commands.cancel(auctionOfMeetup, op(3), person).futureValue shouldBe Left(CancellationRefusal.AuctionNotStarted)
+      commands.cancel(auctionOfMeetup, op(3), person, runner).futureValue shouldBe
+        Left(CancellationRefusal.AuctionNotStarted)
       auctions.cancelAnswer = Left(CancelAuctionRejected.AuctionAlreadyFinished)
-      commands.cancel(auctionOfMeetup, op(4), person).futureValue shouldBe
+      commands.cancel(auctionOfMeetup, op(4), person, runner).futureValue shouldBe
         Left(CancellationRefusal.AuctionAlreadyFinished)
       auctions.commands shouldBe List(CancelAuction(op(2)), CancelAuction(op(3)), CancelAuction(op(4)))
     }
@@ -639,7 +710,10 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "passes a repeated cancel to the auction without meetups so that it withdraws the lots that did not answer" in {
       val auctions = Auctions(Inspection.Repeated(AuctionEnvelope(6, op(6), AuctionEvent.AuctionCancelled)))
       val meetups = Meetups(Authority.NotAdministrator)
-      AuctionCommands(auctions, noLots, meetups).cancel(auctionOfMeetup, op(6), person).futureValue shouldBe Right(())
+      AuctionCommands(auctions, noLots, meetups)
+        .cancel(auctionOfMeetup, op(6), person, organizerOnly)
+        .futureValue shouldBe
+        Right(())
       meetups.asked shouldBe 0
       auctions.commands shouldBe List(CancelAuction(op(6)))
     }
@@ -647,7 +721,10 @@ final class AuctionCommandsSpec extends AnyWordSpec with Matchers with ScalaFutu
     "answers an op_id of another command on a cancel without asking meetups or the auction" in {
       val auctions = Auctions(Inspection.Repeated(AuctionEnvelope(4, op(4), AuctionEvent.PrebiddingStarted)))
       val meetups = Meetups(Authority.NotAdministrator)
-      AuctionCommands(auctions, noLots, meetups).cancel(auctionOfMeetup, op(4), person).futureValue shouldBe Right(())
+      AuctionCommands(auctions, noLots, meetups)
+        .cancel(auctionOfMeetup, op(4), person, organizerOnly)
+        .futureValue shouldBe
+        Right(())
       meetups.asked shouldBe 0
       auctions.commands shouldBe empty
     }
