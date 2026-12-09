@@ -14,13 +14,14 @@ import scala.concurrent.duration.*
 
 /**
  * Meetups для сервиса, запущенного отдельным процессом: настоящий gRPC-сервер в JVM теста, который на
- * `CheckMeetupAuthority` подтверждает одного человека, и только в отношении «ведущий аукциона» — его держит
- * `run_auctions` (ADR-070), — а остальным отвечает `PERMISSION_DENIED`, как Meetups. Так залп через процесс заодно
- * доказывает, что Auction спрашивает именно это отношение. С правом приходит состояние сходки — запланирована и видна,
- * как у сходки, у которой открывают торги (ADR-047, дополнение 2026-10-12): без него команды администратора отвечали бы
- * `UNAVAILABLE`. Токен Auction он не сверяет: провод Auction → Meetups держат L0 адаптера и контур, а здесь нужен
- * только ответ о праве. На `GetMeetupStanding` экрана зала сходка та же — запланирована и видна. Остальные методы
- * отвечают `UNIMPLEMENTED`: сервис их не зовёт.
+ * `CheckMeetupAuthority` подтверждает одного человека и в отношении «ведущий аукциона» (`AUCTION_RUNNER`, ADR-070), и в
+ * отношении ведущего сходки (`COMMUNITY_ADMINISTRATOR` или `ORGANIZER`, ADR-070/ADR-076, дополнения 2026-12-09), а
+ * остальным отвечает `PERMISSION_DENIED`, как Meetups. Так залп через процесс заодно доказывает, что Auction спрашивает
+ * именно допустимые отношения. С правом приходит состояние сходки — запланирована и видна, как у сходки, у которой
+ * открывают торги (ADR-047, дополнение 2026-10-12): без него команды администратора отвечали бы `UNAVAILABLE`. Токен
+ * Auction он не сверяет: провод Auction → Meetups держат L0 адаптера и контур, а здесь нужен только ответ о праве. На
+ * `GetMeetupStanding` экрана зала сходка та же — запланирована и видна. Остальные методы отвечают `UNIMPLEMENTED`:
+ * сервис их не зовёт.
  */
 final class MeetupsStub private (binding: Http.ServerBinding) {
 
@@ -39,15 +40,18 @@ object MeetupsStub {
   private final class Service(administrator: String) extends wire.MeetupsService {
     private def unused[T]: Future[T] = Future.failed(new GrpcServiceException(Status.UNIMPLEMENTED))
 
-    def checkMeetupAuthority(in: wire.CheckMeetupAuthorityRequest): Future[wire.MeetupAuthority] =
-      if (
-        in.identityId == administrator &&
-        in.acceptedRelations.contains(wire.MeetupRelation.MEETUP_RELATION_AUCTION_RUNNER)
-      )
+    def checkMeetupAuthority(in: wire.CheckMeetupAuthorityRequest): Future[wire.MeetupAuthority] = {
+      val accepted = in.acceptedRelations.toSet
+      val allowed =
+        accepted.contains(wire.MeetupRelation.MEETUP_RELATION_AUCTION_RUNNER) ||
+          accepted.contains(wire.MeetupRelation.MEETUP_RELATION_COMMUNITY_ADMINISTRATOR) ||
+          accepted.contains(wire.MeetupRelation.MEETUP_RELATION_ORGANIZER)
+      if (in.identityId == administrator && allowed)
         Future.successful(
           wire.MeetupAuthority(MeetupLifecycle.MEETUP_LIFECYCLE_PLANNED, MeetupVisibility.MEETUP_VISIBILITY_VISIBLE)
         )
       else Future.failed(new GrpcServiceException(Status.PERMISSION_DENIED))
+    }
 
     def getMeetupStanding(in: wire.GetMeetupStandingRequest): Future[wire.MeetupStanding] =
       Future.successful(

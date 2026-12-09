@@ -1,6 +1,8 @@
 package auction.entity
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -56,7 +58,12 @@ final class AuctionCancellingIntegrationSpec
   private val withdrawn = LotState.Withdrawn(WithdrawnReason.AuctionCancelled)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -133,7 +140,7 @@ final class AuctionCancellingIntegrationSpec
    */
   private def scheduled(node: Node, size: Int): (AuctionId, List[LotId]) = {
     val auction = node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lots = List.fill(size)(LotId(newId()))
@@ -199,7 +206,9 @@ final class AuctionCancellingIntegrationSpec
           .futureValue
           .isRight shouldBe true
 
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
 
         eventually(lots.tail.map(lotState(node, _)) shouldBe List(withdrawn, withdrawn))
         lotState(node, sold) should matchPattern { case LotState.Sold(sale) if sale.winner == participant(2) => }
@@ -213,11 +222,17 @@ final class AuctionCancellingIntegrationSpec
       JournalSchema.migrate(database)
       onDatabase(database) { node =>
         val (auction, _) = scheduled(node, size = 1)
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Left(CancellationRefusal.AuctionNotStarted)
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Left(
+          CancellationRefusal.AuctionNotStarted
+        )
         node.commands.startPrebidding(auction, newOp(), person).futureValue shouldBe Right(())
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
         val rows = journalRows(database, s"auction|${auction.value}")
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
         journalRows(database, s"auction|${auction.value}") shouldBe rows
       }
     }
@@ -227,7 +242,9 @@ final class AuctionCancellingIntegrationSpec
       JournalSchema.migrate(database)
       val (auction, lots, auctionRows) = onDatabase(database) { node =>
         val (auction, lots) = opened(node, size = 5)
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
         // Узел гаснет сразу после ответа: часть лотов может ещё не получить `WithdrawLot`.
         (auction, lots, journalRows(database, s"auction|${auction.value}"))
       }
@@ -250,7 +267,9 @@ final class AuctionCancellingIntegrationSpec
       onDatabase(database) { node =>
         val (auction, lots) = scheduled(node, size = 5)
         node.commands.startPrebidding(auction, newOp(), person).futureValue shouldBe Right(())
-        node.commands.cancel(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
         eventually(lots.map(lotState(node, _)).distinct shouldBe List(withdrawn))
         Thread.sleep(1000)
         lots.map(lotState(node, _)).distinct shouldBe List(withdrawn)

@@ -1,6 +1,8 @@
 package auction.watch
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.CardEdit
@@ -93,7 +95,12 @@ final class AuctionWatchIntegrationSpec
   private val person: ParticipantId = participant(1)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -434,7 +441,7 @@ final class AuctionWatchIntegrationSpec
    */
   private def liveFinal(node: Node): (AuctionId, LotId) = {
     val auction = node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val finalist = LotId(newId())
@@ -464,7 +471,7 @@ final class AuctionWatchIntegrationSpec
    */
   private def onlineWeek(node: Node): AuctionId = {
     val auction = node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val week = OnlinePhase(Instant.now().minusSeconds(3600), Some(Instant.now().plusSeconds(600)), closesLots = true)

@@ -64,6 +64,7 @@ import auction.aggregate.FreezeFinalLineup
 import auction.aggregate.FreezeFinalLineupRejected
 import auction.aggregate.Inspection
 import auction.aggregate.MeetupAuthority
+import auction.aggregate.MeetupAuthorityScope
 import auction.aggregate.LotEnding
 import auction.aggregate.LotSetId
 import auction.aggregate.LotSetName
@@ -486,7 +487,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     ): Future[Either[CloseAuctionLotRejected, LotEnding]] = fail("the auction was reached")
   }
 
-  private val NoMeetups: MeetupAuthority = (_, _, _) => fail("meetups was asked")
+  private val NoMeetups: MeetupAuthority = (_, _, _, _) => fail("meetups was asked")
 
   private val invoiceId = InvoiceId.of(LotFixtures.bid(9))
 
@@ -524,7 +525,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
   }
 
-  private val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+  private val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
 
   /** Человек в зале, за которого помощник заносит ставку, и его имя в аукционе. */
   private val RoomId = ParticipantId(UUID.fromString("01890a5d-ac99-7aaa-8bbb-dddddddddddd"))
@@ -1436,14 +1437,14 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         .getRefused
         .reason
         .isAuctionAlreadyStarted shouldBe true
-      val denied: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val denied: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       withAuthority(Right(AuctionAnswer.Unchanged), denied)
         .publishAuction(wire.PublishAuctionRequest(Some(viewer), id.toString, op))
         .futureValue
         .getRefused
         .reason
         .isNotMeetupAdministrator shouldBe true
-      val cancelled: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
+      val cancelled: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
       withAuthority(Right(AuctionAnswer.Unchanged), cancelled)
         .publishAuction(wire.PublishAuctionRequest(Some(viewer), id.toString, op))
         .futureValue
@@ -1514,7 +1515,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         .getRefused
         .reason
         .isAuctionAlreadyFinished shouldBe true
-      val denied: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val denied: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       withAuthority(Right(AuctionAnswer.Unchanged), denied)
         .setFinalTime(wire.SetFinalTimeRequest(Some(viewer), id.toString, op, Some(at.toString)))
         .futureValue
@@ -1602,7 +1603,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
           Future.successful(Right(AuctionAnswer.Unchanged))
         }
       }
-      val cancelledMeetup: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
+      val cancelledMeetup: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
       val auction = service(Unreachable, auctions = AuctionCommands(gateway, Unreachable, cancelledMeetup))
       auction
         .setPaymentInstructions(wire.SetPaymentInstructionsRequest(Some(viewer), id.toString, op, Some(" Карта ")))
@@ -1615,7 +1616,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         .outcome
         .isAccepted shouldBe true
       seen.map(_.text.map(_.value)).toList shouldBe List(Some("Карта"), None)
-      val denied: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val denied: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(gateway, Unreachable, denied))
         .setPaymentInstructions(wire.SetPaymentInstructionsRequest(Some(viewer), id.toString, op, Some("Карта")))
         .futureValue
@@ -1638,20 +1639,20 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
       }
       def request(video: Option[Long]) =
         wire.SetPromoVideoRequest(Some(viewer), id.toString, op, video.map(wire.AuctionPromoVideo(_)))
-      val published: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val published: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(gateway, Unreachable, published))
       auction.setPromoVideo(request(Some(4321))).futureValue.outcome.isAccepted shouldBe true
       auction.setPromoVideo(request(None)).futureValue.outcome.isAccepted shouldBe true
       seen.map(_.video.map(_.messageId)).toList shouldBe List(Some(4321L), None)
 
-      val cancelledMeetup: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
+      val cancelledMeetup: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.cancelled))
       service(Unreachable, auctions = AuctionCommands(gateway, Unreachable, cancelledMeetup))
         .setPromoVideo(request(Some(4321)))
         .futureValue
         .getRefused
         .reason
         .isMeetupCancelled shouldBe true
-      val denied: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val denied: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(gateway, Unreachable, denied))
         .setPromoVideo(request(Some(4321)))
         .futureValue
@@ -1706,7 +1707,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "answers a repeat of its op_id with the raffle before the meetup is asked and leaves the raffle untouched" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val op = OpId(UUID.fromString(raffleOp))
       val assigned = Raffle(
         RaffleState.Assigned(raffleTerms, Vector(ViewerId), 1, Instant.EPOCH),
@@ -1727,7 +1728,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "refuses the winner by hand to a viewer whom the meetup does not confirm and leaves the raffle untouched" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val raffles = Raffles(Raffle(RaffleState.AwaitingWinner(raffleTerms, Vector(ViewerId)), Map.empty))
       service(Unreachable, auctions = AuctionCommands(consoleOf(), Unreachable, stranger), raffles = raffles)
         .assignRaffleWinner(wire.AssignRaffleWinnerRequest(Some(viewer), raffleAuction, 1, raffleOp))
@@ -1778,7 +1779,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "answers a repeat of its prize op_id before the meetup is asked and refuses a stranger before the raffle" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val op = OpId(UUID.fromString(raffleOp))
       val changed = Raffle(
         RaffleState.Open(raffleTerms.copy(prize = Some("кружка")), Vector(ViewerId)),
@@ -1876,7 +1877,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "answers a repeat of its photo id before the meetup is asked and refuses a stranger before the store" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val photos = PrizePhotos()
       val first = service(
         Unreachable,
@@ -2699,7 +2700,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
             )
           )
       }
-      val meetups: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val meetups: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val console = service(
         Unreachable,
         views = registry,
@@ -2731,7 +2732,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
             )
           )
       }
-      val meetups: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val meetups: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val console = service(
         Unreachable,
         views = registry,
@@ -2752,7 +2753,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
       val registry = new Views {
         override def registryPage(auctionId: UUID, after: Option[UUID], limit: Int) = Future.successful(Nil)
       }
-      val meetups: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val meetups: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val console = service(
         Unreachable,
         views = registry,
@@ -2789,7 +2790,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
           RaffleEnvelope(4, LotFixtures.op(4), RaffleEvent.RegistrationCancelled(left))
         )
       )
-      val meetups: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val meetups: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val console = service(
         Unreachable,
         views = registry,
@@ -2807,7 +2808,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
       val registry = new Views {
         override def registryPage(auctionId: UUID, after: Option[UUID], limit: Int) = Future.successful(Nil)
       }
-      val meetups: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val meetups: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       def read(raffles: RaffleGateway, predictions: PredictionGateway) =
         service(
           Unreachable,
@@ -2829,7 +2830,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
 
     "refuses the console to a viewer whom the meetup does not confirm and reads no lot" in {
       val meetupAuction = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(
         Unreachable,
         auctions = AuctionCommands(consoleOf(new UUID(7L, 1L), new UUID(7L, 2L)), Unreachable, stranger),
@@ -2862,7 +2863,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def deselectForFinal(auctionId: AuctionId, command: DeselectForFinal, initiator: Initiator) =
           Future.successful(Left(FinalChoiceRejected.ByLot(UnmarkForFinalRejected.DeadlinePassed)))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(late, Unreachable, granted))
       auction
         .selectForFinal(wire.SelectForFinalRequest(Some(viewer), meetupAuction.toString, lot, op))
@@ -2903,7 +2904,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def removeParticipant(auctionId: AuctionId, command: RemoveLotParticipant, initiator: Initiator) =
           Future.successful(Left(ParticipantRemovalRejected.ByLot(RemoveParticipantRejected.LotChanged)))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       service(Unreachable, auctions = AuctionCommands(moved, Unreachable, granted))
         .removeParticipant(
           wire.RemoveParticipantRequest(
@@ -2937,7 +2938,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
           Future.successful(answer)
         }
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(launching, Unreachable, granted))
       val request = wire.LaunchStepWindowRequest(
         viewer = Some(viewer),
@@ -2981,7 +2982,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def deleteHappyHourPeriod(auctionId: AuctionId, command: DeleteHappyHourPeriod, initiator: Initiator) =
           Future.successful(deleted)
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(periods, Unreachable, granted))
       val create = wire.CreateHappyHourPeriodRequest(
         viewer = Some(viewer),
@@ -3044,7 +3045,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
       val lots = new Gateway {
         override def stateOf(lotId: UUID): Future[LotState] = Future.successful(trading(price = 1000).state)
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(gateway, lots, granted))
       val request = wire.SetHappyHourLotTermsRequest(
         viewer = Some(viewer),
@@ -3088,7 +3089,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
             Inspection.Repeated(AuctionEnvelope(5, opId, AuctionEvent.HappyHourPeriodCreated(period)))
           )
       }
-      val untouched: MeetupAuthority = (_, _, _) => Future.failed(new AssertionError("meetups was asked"))
+      val untouched: MeetupAuthority = (_, _, _, _) => Future.failed(new AssertionError("meetups was asked"))
       val auction = service(Unreachable, auctions = AuctionCommands(repeated, Unreachable, untouched))
       val delete = wire.DeleteHappyHourPeriodRequest(
         viewer = Some(viewer),
@@ -3235,22 +3236,90 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def draft(auctionId: AuctionId, command: DraftAuction, initiator: Initiator) =
           Future.successful(AuctionAnswer.Unchanged)
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val runner = wire.Viewer(identity, rights = Seq(AccessRightMessage.ACCESS_RIGHT_RUN_AUCTIONS))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val answer = service(Unreachable, auctions = AuctionCommands(existing, Unreachable, granted))
-        .draftAuction(wire.DraftAuctionRequest(Some(viewer), meetupId, op))
+        .draftAuction(wire.DraftAuctionRequest(Some(runner), meetupId, op))
         .futureValue
       answer.getAccepted.auctionId shouldBe Auction.idOf(MeetupId(UUID.fromString(meetupId))).value.toString
       answer.getAccepted.alreadyExisted shouldBe true
+    }
+
+    "refuses drafting, discarding and cancelling an auction without run_auctions before asking meetups" in {
+      val present = new Auctions {
+        override def inspect(auctionId: AuctionId, opId: OpId) =
+          Future.successful(Inspection.Present(MeetupId(UUID.fromString(meetupId)), registryOpen = true))
+      }
+      val organizer = wire.Viewer(identity, rights = Seq(AccessRightMessage.ACCESS_RIGHT_ORGANIZE_MEETUPS))
+      val derived = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value.toString
+      val auction = service(Unreachable, auctions = AuctionCommands(present, Unreachable, NoMeetups))
+      auction
+        .draftAuction(wire.DraftAuctionRequest(Some(organizer), meetupId, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+      auction
+        .discardAuction(wire.DiscardAuctionRequest(Some(organizer), derived, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+      auction
+        .cancelAuction(wire.CancelAuctionRequest(Some(organizer), derived, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+    }
+
+    "asks meetups for meetup host authority on draft, discard and cancel and refuses when meetups denies" in {
+      val present = new Auctions {
+        override def inspect(auctionId: AuctionId, opId: OpId) =
+          Future.successful(Inspection.Present(MeetupId(UUID.fromString(meetupId)), registryOpen = true))
+      }
+      val runner = wire.Viewer(identity, rights = Seq(AccessRightMessage.ACCESS_RIGHT_RUN_AUCTIONS))
+      val derived = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value.toString
+      var asked: List[MeetupAuthorityScope] = Nil
+      val denied: MeetupAuthority = (_, _, scope, _) => {
+        asked :+= scope
+        Future.successful(Authority.NotAdministrator)
+      }
+      val auction = service(Unreachable, auctions = AuctionCommands(present, Unreachable, denied))
+      auction
+        .draftAuction(wire.DraftAuctionRequest(Some(runner), meetupId, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+      auction
+        .discardAuction(wire.DiscardAuctionRequest(Some(runner), derived, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+      auction
+        .cancelAuction(wire.CancelAuctionRequest(Some(runner), derived, op))
+        .futureValue
+        .getRefused
+        .reason
+        .isNotMeetupAdministrator shouldBe true
+      asked shouldBe List(
+        MeetupAuthorityScope.MeetupHost,
+        MeetupAuthorityScope.MeetupHost,
+        MeetupAuthorityScope.MeetupHost
+      )
     }
 
     "answers UNAVAILABLE when meetups cannot confirm the administrator" in {
       val absent = new Auctions {
         override def inspect(auctionId: AuctionId, opId: OpId) = Future.successful(Inspection.Absent)
       }
-      val unavailable: MeetupAuthority = (_, _, _) => Future.successful(Authority.Unavailable)
+      val runner = wire.Viewer(identity, rights = Seq(AccessRightMessage.ACCESS_RIGHT_RUN_AUCTIONS))
+      val unavailable: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Unavailable)
       statusOf(
         service(Unreachable, auctions = AuctionCommands(absent, Unreachable, unavailable))
-          .draftAuction(wire.DraftAuctionRequest(Some(viewer), meetupId, op))
+          .draftAuction(wire.DraftAuctionRequest(Some(runner), meetupId, op))
       ) shouldBe Status.Code.UNAVAILABLE
     }
 
@@ -3424,7 +3493,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def removeLot(auctionId: AuctionId, command: RemoveLot, initiator: Initiator) =
           Future.successful(Left(RemoveLotRejected.LotsFrozen))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(frozen, Unreachable, granted))
       auction
         .addLot(wire.AddLotRequest(Some(viewer), auctionId, lot, op))
@@ -3453,7 +3522,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
           Future.successful(answer)
         }
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(present, Unreachable, granted))
       val request = wire.ScheduleLotRequest(
         Some(viewer),
@@ -3489,7 +3558,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def inspect(auctionId: AuctionId, opId: OpId) =
           Future.successful(Inspection.Present(meetup, registryOpen = true))
       }
-      val denied: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val denied: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(present, Unreachable, denied))
         .scheduleLot(
           wire.ScheduleLotRequest(
@@ -3688,7 +3757,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
               )
             )
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val lots = service(
         Unreachable,
         views = read,
@@ -3708,7 +3777,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
 
     "refuses the statistics to a viewer whom the meetup does not confirm and reads no lot" in {
       val meetupAuction = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(consoleOf(new UUID(7L, 1L)), Unreachable, stranger))
         .getAuctionLotStatistics(wire.GetAuctionLotStatisticsRequest(Some(viewer), meetupAuction.toString))
         .futureValue
@@ -3725,7 +3794,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def dayStatistics(auctionId: UUID, from: Instant, until: Instant) =
           Future.successful(List(DayLotStatisticsView(busy, 6, None, None, LotContest(5, 4))))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val lots = service(Unreachable, views = read, auctions = AuctionCommands(consoleOf(busy), Unreachable, granted))
         .getAuctionDaySummary(
           wire.GetAuctionDaySummaryRequest(
@@ -3745,7 +3814,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
 
     "refuses the day summary to a viewer whom the meetup does not confirm and reads no lot" in {
       val meetupAuction = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(consoleOf(new UUID(7L, 1L)), Unreachable, stranger))
         .getAuctionDaySummary(
           wire.GetAuctionDaySummaryRequest(
@@ -3763,7 +3832,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
 
     "answers UNAVAILABLE on the statistics when meetups cannot confirm the administrator" in {
       val meetupAuction = Auction.idOf(MeetupId(UUID.fromString(meetupId))).value
-      val silent: MeetupAuthority = (_, _, _) => Future.successful(Authority.Unavailable)
+      val silent: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Unavailable)
       statusOf(
         service(Unreachable, auctions = AuctionCommands(consoleOf(new UUID(7L, 1L)), Unreachable, silent))
           .getAuctionLotStatistics(wire.GetAuctionLotStatisticsRequest(Some(viewer), meetupAuction.toString))
@@ -3818,7 +3887,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "refuses a payment mark of a viewer whom the meetup does not confirm and records nothing" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val invoices = Invoices(issuedInvoice)
       service(Unreachable, auctions = AuctionCommands(consoleOf(), Unreachable, stranger), invoices = invoices)
         .markInvoicePaid(paymentMark)
@@ -3911,7 +3980,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "refuses the summary of invoices to a viewer whom the meetup does not confirm and reads no invoice" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(consoleOf(), Unreachable, stranger))
         .listAuctionInvoices(wire.ListAuctionInvoicesRequest(Some(viewer), meetupAuctionId))
         .futureValue
@@ -3953,7 +4022,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
       answers.add(Left(CloseAuctionLotRejected.OpIdTaken))
       statusOf(auction.closeLot(request)) shouldBe Status.Code.ALREADY_EXISTS
 
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       service(Unreachable, auctions = AuctionCommands(closing, Unreachable, stranger))
         .closeLot(request)
         .futureValue
@@ -3989,7 +4058,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
 
     "refuses the ask of a stranger and of a lot outside the registry without reaching the lot" in {
       val request = wire.AdvanceAskRequest(Some(viewer), meetupAuctionId, lot, op, Some(MoneyMessage(1500, "RUB")))
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
       val unreached = (_: AdvanceAsk, _: Initiator) => fail("the lot was reached")
 
       service(
@@ -4035,7 +4104,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def startNextLot(auctionId: AuctionId, command: StartNextLot, initiator: Initiator) =
           Future.successful(Right(finalLot))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       val auction = service(Unreachable, auctions = AuctionCommands(running, Unreachable, granted))
       auction
         .freezeFinalLineup(wire.FreezeFinalLineupRequest(Some(viewer), meetupAuctionId, op, List(lot)))
@@ -4068,7 +4137,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
         override def freezeFinalLineup(auctionId: AuctionId, command: FreezeFinalLineup, initiator: Initiator) =
           Future.successful(Left(FreezeFinalLineupRejected.LineupUnknown))
       }
-      val granted: MeetupAuthority = (_, _, _) => Future.successful(Authority.Granted(Standings.published))
+      val granted: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Granted(Standings.published))
       statusOf(
         service(Unreachable, auctions = AuctionCommands(asking, Unreachable, granted))
           .freezeFinalLineup(wire.FreezeFinalLineupRequest(Some(viewer), meetupAuctionId, op, List(lot)))
@@ -4159,7 +4228,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "refuses a floor bid of a stranger to the meetup without reaching the lot" in {
-      val stranger: MeetupAuthority = (_, _, _) => Future.successful(Authority.NotAdministrator)
+      val stranger: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.NotAdministrator)
 
       service(new Born, auctions = AuctionCommands(registered(), Unreachable, stranger))
         .placeBid(floorBid)
@@ -4178,7 +4247,7 @@ final class AuctionGrpcServiceSpec extends AnyWordSpec with Matchers with ScalaF
     }
 
     "answers UNAVAILABLE on a floor bid while the right of the assistant cannot be checked" in {
-      val silent: MeetupAuthority = (_, _, _) => Future.successful(Authority.Unavailable)
+      val silent: MeetupAuthority = (_, _, _, _) => Future.successful(Authority.Unavailable)
 
       statusOf(
         service(new Born, auctions = AuctionCommands(registered(), Unreachable, silent)).placeBid(floorBid)

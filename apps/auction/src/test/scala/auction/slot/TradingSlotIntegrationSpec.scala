@@ -2,6 +2,8 @@ package auction.slot
 
 import auction.AuctionNode
 import auction.SlotSettings
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -52,7 +54,12 @@ final class TradingSlotIntegrationSpec
   private val person: ParticipantId = participant(1)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -91,7 +98,7 @@ final class TradingSlotIntegrationSpec
    */
   private def scheduled(node: Node, closesIn: java.time.Duration = java.time.Duration.ofHours(1)): AuctionId = {
     val auction = node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lot = LotId(newId())
@@ -127,7 +134,9 @@ final class TradingSlotIntegrationSpec
         stateOf(node, second) shouldBe a[AuctionState.Scheduled]
         start(node, second) shouldBe Left(OpeningRefusal.AnotherAuctionActive(first))
         stateOf(node, second) shouldBe a[AuctionState.Scheduled]
-        node.commands.cancel(first, newOp(), person).futureValue shouldBe Right(())
+        node.commands.cancel(first, newOp(), person, Viewer(Set(AccessRight.RunAuctions))).futureValue shouldBe Right(
+          ()
+        )
         eventually(start(node, second) shouldBe Right(()))
         stateOf(node, second) shouldBe a[AuctionState.Prebidding]
       }

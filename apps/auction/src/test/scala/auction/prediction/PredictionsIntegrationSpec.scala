@@ -1,6 +1,8 @@
 package auction.prediction
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -64,7 +66,12 @@ final class PredictionsIntegrationSpec
   private val week: OnlinePhase = OnlinePhase(Instant.now().minusSeconds(3600), Some(closesAt), closesLots = true)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -105,7 +112,7 @@ final class PredictionsIntegrationSpec
   /** Запланированный аукцион сходки с лотом в реестре, у которого есть условия торгов. */
   private def scheduled(node: Node, phase: OnlinePhase = week): (AuctionId, LotId) = {
     val auction = node.commands
-      .draft(MeetupId(UUID.randomUUID()), newOp(), person)
+      .draft(MeetupId(UUID.randomUUID()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lot = LotId(UUID.randomUUID())
@@ -228,7 +235,9 @@ final class PredictionsIntegrationSpec
         val (auction, _) = scheduled(node)
         eventually(node.predictions.mine(auction, person).futureValue.game.catalog shouldBe RoundStatus.Open)
         node.predictions.submit(auction, SubmitForecast(person, guess, newOp())).futureValue shouldBe Right(guess)
-        node.commands.discard(auction, newOp(), person).futureValue shouldBe Right(())
+        node.commands
+          .discard(auction, newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
+          .futureValue shouldBe Right(())
         node.predictions.mine(auction, person).futureValue shouldBe MyPredictions(Predictions.initial, Map.empty)
       }
     }

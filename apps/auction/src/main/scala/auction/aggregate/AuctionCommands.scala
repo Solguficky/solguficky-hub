@@ -1,5 +1,6 @@
 package auction.aggregate
 
+import auction.access.Viewer
 import auction.catalog.LotId
 import auction.entity.AuctionAnswer
 import auction.entity.AuctionGateway
@@ -49,9 +50,25 @@ object Correlation {
   val none: Correlation = Correlation(None, None)
 }
 
-/** Проверка права человека на сходку у её владельца — Meetups, с отношением «ведущий аукциона» (ADR-070). */
+/**
+ * Какое отношение к сходке Auction спрашивает у Meetups (ADR-070, дополнение 2026-12-09; ADR-076, дополнение
+ * 2026-12-09). Ведение уже включённого аукциона — `AuctionRunner` (`run_auctions`), а включение, удаление и отмена
+ * аукциона у сходки требуют одновременно `run_auctions` у смотрящего и `MeetupHost` — право вести эту сходку
+ * (`COMMUNITY_ADMINISTRATOR` или `ORGANIZER`).
+ */
+enum MeetupAuthorityScope {
+  case AuctionRunner
+  case MeetupHost
+}
+
+/** Проверка права человека на сходку у её владельца — Meetups (ADR-051, ADR-070, ADR-076). */
 trait MeetupAuthority {
-  def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority]
+  def check(
+      meetup: MeetupId,
+      person: ParticipantId,
+      scope: MeetupAuthorityScope,
+      correlation: Correlation
+  ): Future[Authority]
 }
 
 /**
@@ -345,12 +362,12 @@ final class AuctionCommands(
   /** Те же команды для одного входящего вызова: право у Meetups спрашивается с его сквозными значениями. */
   def within(correlation: Correlation): AuctionCommands = AuctionCommands(auctions, lots, authority, correlation)
 
-  def draft(meetup: MeetupId, opId: OpId, person: ParticipantId): Future[Either[Denial, Drafted]] = {
+  def draft(meetup: MeetupId, opId: OpId, person: ParticipantId, viewer: Viewer): Future[Either[Denial, Drafted]] = {
     val auctionId = Auction.idOf(meetup)
     auctions.inspect(auctionId, opId).flatMap {
       case Inspection.Repeated(original) => Future.successful(Right(Drafted(auctionId, !drafting(original.event))))
       case Inspection.Absent | Inspection.Present(_, _) =>
-        authorized(meetup, person, MeetupGate.NotCancelled, (denial: Denial) => denial) {
+        authorizedHost(meetup, person, viewer, MeetupGate.NotCancelled, (denial: Denial) => denial) {
           auctions
             .draft(auctionId, DraftAuction(meetup, opId), Initiator.Operator(person))
             .map {
@@ -502,12 +519,17 @@ final class AuctionCommands(
    * Удаление аукциона до торгов (ADR-047, дополнение 2026-10-09). Порядок тот же, что у остальных команд: повтор, затем
    * аукцион без журнала, затем право у Meetups, затем агрегат.
    */
-  def discard(auctionId: AuctionId, opId: OpId, person: ParticipantId): Future[Either[DiscardRefusal, Unit]] =
+  def discard(
+      auctionId: AuctionId,
+      opId: OpId,
+      person: ParticipantId,
+      viewer: Viewer
+  ): Future[Either[DiscardRefusal, Unit]] =
     auctions.inspect(auctionId, opId).flatMap {
       case Inspection.Repeated(_) => Future.successful(Right(()))
       case Inspection.Absent => Future.successful(Left(DiscardRefusal.Denied(Denial.AuctionNotFound)))
       case Inspection.Present(meetup, _) =>
-        authorized(meetup, person, MeetupGate.Unconditional, DiscardRefusal.Denied(_)) {
+        authorizedHost(meetup, person, viewer, MeetupGate.Unconditional, DiscardRefusal.Denied(_)) {
           auctions.discard(auctionId, DiscardAuction(opId), Initiator.Operator(person)).map {
             case Left(DiscardAuctionRejected.AuctionNotFound) => Left(DiscardRefusal.Denied(Denial.AuctionNotFound))
             case Left(DiscardAuctionRejected.AuctionAlreadyStarted) => Left(DiscardRefusal.AuctionAlreadyStarted)
@@ -700,7 +722,12 @@ final class AuctionCommands(
    * открытия, мимо Meetups в entity идёт только повтор самой отмены: он события не пишет, но доснимает лоты, не
    * ответившие в прошлый раз; `op_id` другой команды до entity не доходит.
    */
-  def cancel(auctionId: AuctionId, opId: OpId, person: ParticipantId): Future[Either[CancellationRefusal, Unit]] =
+  def cancel(
+      auctionId: AuctionId,
+      opId: OpId,
+      person: ParticipantId,
+      viewer: Viewer
+  ): Future[Either[CancellationRefusal, Unit]] =
     auctions.inspect(auctionId, opId).flatMap {
       case Inspection.Repeated(original) =>
         original.event match {
@@ -709,7 +736,7 @@ final class AuctionCommands(
         }
       case Inspection.Absent => Future.successful(Left(CancellationRefusal.Denied(Denial.AuctionNotFound)))
       case Inspection.Present(meetup, _) =>
-        authorized(meetup, person, MeetupGate.Unconditional, CancellationRefusal.Denied(_))(
+        authorizedHost(meetup, person, viewer, MeetupGate.Unconditional, CancellationRefusal.Denied(_))(
           cancelled(auctionId, opId, person)
         )
     }
@@ -1146,13 +1173,34 @@ final class AuctionCommands(
     }
 
   /**
+   * Включение, удаление и отмена аукциона у сходки требуют одновременно права `run_auctions` у смотрящего и права вести
+   * эту сходку у Meetups (`MeetupHost`: администратор или организатор в составе; ADR-070, ADR-076, дополнения
+   * 2026-12-09). Без `run_auctions` отказ наступает до похода в Meetups.
+   */
+  private def authorizedHost[L, R](
+      meetup: MeetupId,
+      person: ParticipantId,
+      viewer: Viewer,
+      gate: MeetupGate,
+      deny: Denial => L
+  )(run: => Future[Either[L, R]]): Future[Either[L, R]] =
+    if (!viewer.runsAuctions) Future.successful(Left(deny(Denial.NotAdministrator)))
+    else authorized(meetup, person, gate, deny, MeetupAuthorityScope.MeetupHost)(run)
+
+  /**
    * Любой ответ Meetups, кроме `Granted`, — отказ, и до агрегата команда не доходит; после `Granted` то же решают
    * ворота по состоянию сходки из ответа.
    */
-  private def authorized[L, R](meetup: MeetupId, person: ParticipantId, gate: MeetupGate, deny: Denial => L)(
+  private def authorized[L, R](
+      meetup: MeetupId,
+      person: ParticipantId,
+      gate: MeetupGate,
+      deny: Denial => L,
+      scope: MeetupAuthorityScope = MeetupAuthorityScope.AuctionRunner
+  )(
       run: => Future[Either[L, R]]
   ): Future[Either[L, R]] =
-    authority.check(meetup, person, correlation).flatMap {
+    authority.check(meetup, person, scope, correlation).flatMap {
       case Authority.Granted(standing) =>
         MeetupGate.admit(gate, standing).fold(run)(denial => Future.successful(Left(deny(denial))))
       case Authority.NotAdministrator => Future.successful(Left(deny(Denial.NotAdministrator)))
