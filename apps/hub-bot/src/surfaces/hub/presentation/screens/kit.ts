@@ -191,7 +191,7 @@ export function publicationData(token: string): string {
   return `v1:manage:publication:${token}`;
 }
 
-/** «Завершить или отменить» — необратимые действия над сходкой (PER-910). */
+/** Старые данные «Завершить или отменить» — открывают «Статус и публикацию» (PER-937). */
 export function finishData(token: string): string {
   return `v1:manage:finish:${token}`;
 }
