@@ -3,9 +3,13 @@ import { maxLotRubles } from "../application/lot-form.js";
 import { uuidToToken } from "./meetup-deep-link.js";
 import {
   announceMeetupData,
+  announcementEditTextData,
+  announcementItemData,
   announcementLinkData,
   announcementResendConfirmData,
   announcementResendData,
+  announcementsConfirmEditTextData,
+  announcementsData,
   auctionFaqData,
   type CallbackAction,
   cancelAnnouncementData,
@@ -86,15 +90,12 @@ import {
   lotSetRetryData,
   lotSkipData,
   lotStepModeData,
+  newAnnouncementData,
   parseCallback,
   type QuestionStep,
   questionData,
   traceCallback,
 } from "./parse-callback.js";
-import {
-  materialsConfirmEditTextData,
-  materialsEditTextData,
-} from "./screens/materials-data.js";
 import { releasePostData } from "./screens/release-notes.js";
 
 describe("callback parser", () => {
@@ -2353,8 +2354,15 @@ describe("meetup announcement callbacks", () => {
   const token = "AZLzpLXGfY6fChssPU5fYA";
   const key = "AbCdEf012345";
   const print = "a1b2c";
+  const materialToken = "BZLzpLXGfY6fChssPU5fYA";
   const actions: readonly [string, CallbackAction][] = [
-    [announceMeetupData(token), { kind: "announce-meetup", token }],
+    [announceMeetupData(token), { kind: "announcements", token }],
+    [announcementsData(token, 2), { kind: "announcements", token, page: 2 }],
+    [newAnnouncementData(token), { kind: "new-announcement", token }],
+    [
+      announcementItemData(token, materialToken),
+      { kind: "announcement-item", token, materialToken },
+    ],
     [
       cancelAnnouncementData(token),
       { kind: "cancel-meetup-announcement", token },
@@ -2452,25 +2460,15 @@ describe("announcement text edit callbacks", () => {
   it("parses its own buttons within the 64-byte budget", () => {
     const actions: readonly [string, CallbackAction][] = [
       [
-        materialsEditTextData("card", token, materialToken),
+        announcementEditTextData(token, materialToken),
         {
-          kind: "edit-material-text",
+          kind: "edit-announcement-text",
           token,
-          origin: "card",
           materialToken,
         },
       ],
       [
-        materialsEditTextData("draft", token, materialToken),
-        {
-          kind: "edit-material-text",
-          token,
-          origin: "draft",
-          materialToken,
-        },
-      ],
-      [
-        materialsConfirmEditTextData("card", token, materialToken, print, 7),
+        announcementsConfirmEditTextData(token, materialToken, print, 7),
         {
           kind: "confirm-edit-material-text",
           token,
@@ -2480,6 +2478,7 @@ describe("announcement text edit callbacks", () => {
           version: 7,
         },
       ],
+      ["v1:ma:rt", { kind: "retry-edit-material-text" }],
     ];
     for (const [data, action] of actions) {
       expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
@@ -2488,24 +2487,24 @@ describe("announcement text edit callbacks", () => {
   });
 
   it("parses the question step for the whole Telegram id range", () => {
-    for (const origin of ["card", "draft"] as const) {
-      const step: QuestionStep = {
-        kind: "material-text",
-        token,
-        materialToken,
-        origin,
-      };
-      for (const askedBy of [0, 1234567890, 10000000000, 4503599627370495]) {
-        const asked = questionData(step, askedBy);
-        expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
-        expect(parseCallback(asked)).toEqual({
-          kind: "question",
-          step,
-          askedBy,
-        });
-      }
-      // Кнопки прежней версии продолжают работать.
-      const legacy = `v1:q:${origin === "draft" ? "mg" : "mf"}:${token}:${materialToken}:1234567890`;
+    const step: QuestionStep = {
+      kind: "material-text",
+      token,
+      materialToken,
+    };
+    for (const askedBy of [0, 1234567890, 10000000000, 4503599627370495]) {
+      const asked = questionData(step, askedBy);
+      expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+      expect(parseCallback(asked)).toEqual({
+        kind: "question",
+        step,
+        askedBy,
+      });
+    }
+    // Кнопки прежней версии продолжают разбираться: источник правки теперь
+    // один, поэтому `mf` и `mg` дают тот же шаг.
+    for (const legacyCode of ["mf", "mg"]) {
+      const legacy = `v1:q:${legacyCode}:${token}:${materialToken}:1234567890`;
       expect(parseCallback(legacy)).toEqual({
         kind: "question",
         step,
@@ -2515,8 +2514,7 @@ describe("announcement text edit callbacks", () => {
   });
 
   it("rejects a broken packed confirmation and arity", () => {
-    const good = materialsConfirmEditTextData(
-      "card",
+    const good = announcementsConfirmEditTextData(
       token,
       materialToken,
       print,
@@ -2526,11 +2524,22 @@ describe("announcement text edit callbacks", () => {
     for (const broken of [
       good.slice(0, -1),
       `${good}:extra`,
-      `v1:mm:ee:${Buffer.alloc(40).toString("base64url")}`,
-      materialsEditTextData("card", token, "short"),
+      `v1:ma:ee:${Buffer.alloc(40).toString("base64url")}`,
+      announcementEditTextData(token, "short"),
     ]) {
       expect(parseCallback(broken)).toEqual({ kind: "malformed" });
     }
     expect(packed.length).toBeGreaterThan(0);
+  });
+
+  // Кнопка из «Материалов» до PER-940 продолжает разбираться: обработчик
+  // отвечает подсказкой о переезде, а не правит пост.
+  it("keeps parsing the old materials edit button", () => {
+    expect(parseCallback(`v1:mm:et:${token}:${materialToken}`)).toEqual({
+      kind: "edit-material-text",
+      token,
+      origin: "card",
+      materialToken,
+    });
   });
 });

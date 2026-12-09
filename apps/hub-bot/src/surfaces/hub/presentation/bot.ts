@@ -270,6 +270,7 @@ import {
   announcementKey,
   announcementMaterialId,
   announcementPostText,
+  announcementPreview,
   announcementPrintOfMessage,
   communityMessageLink,
   communityPostRef,
@@ -293,10 +294,13 @@ import {
   telegramTextLimit,
 } from "./notification-message.js";
 import {
-  announceMeetupData,
+  announcementDeclineEditTextData,
+  announcementEditTextData,
   announcementLinkData,
   announcementResendConfirmData,
   announcementResendData,
+  announcementRetryEditTextData,
+  announcementsConfirmEditTextData,
   applyData,
   auctionFaqData,
   type CallbackAction,
@@ -349,6 +353,7 @@ import {
   lotStepModeData,
   type NewMeetupOrigin,
   type NotifiedMeetupCategory,
+  newAnnouncementData,
   type PublishOrigin,
   parseCallback,
   type QuestionStep,
@@ -586,21 +591,20 @@ import {
   type MaterialsOrigin,
   materialsAddData,
   materialsConfirmAttachData,
-  materialsConfirmEditTextData,
   materialsConfirmRemoveData,
   materialsDeclineData,
-  materialsDeclineEditTextData,
-  materialsEditTextData,
   materialsListData,
-  materialsRetryEditTextData,
 } from "./screens/materials-data.js";
 import {
+  type AnnouncementEntry,
   archiveScreen,
   cardScreen,
   draftScreen,
   hiddenScreen,
   materialsScreen,
   materialTitle,
+  meetupAnnouncementScreen,
+  meetupAnnouncementsScreen,
   meetupEditScreen,
   meetupManageScreen,
   meetupNotificationsLabel,
@@ -610,6 +614,7 @@ import {
   publishChoiceKeyboard,
   publishConfirmScreen,
   stateConfirmScreen,
+  toAnnouncements,
 } from "./screens/meetup.js";
 import {
   appointCancelledText,
@@ -1025,7 +1030,6 @@ type PendingMeetupTextEdit = {
   kind: "edit-material-text-body";
   meetupId: string;
   materialId: string;
-  origin: MaterialsOrigin;
   seq: number;
   version: number;
   telegramUserId: number;
@@ -1059,7 +1063,6 @@ type PendingEditTextRetry = {
   kind: "edit-material-text-retry";
   meetupId: string;
   materialId: string;
-  origin: MaterialsOrigin;
   chatId: number;
   messageId: number;
   signature: string;
@@ -1076,7 +1079,6 @@ type PendingEditTextConfirmation = {
   kind: "edit-material-text-confirm";
   meetupId: string;
   materialId: string;
-  origin: MaterialsOrigin;
   /** Целевой пост из серверного кадра: ключ очереди правки. */
   chatId: number;
   messageId: number;
@@ -2314,7 +2316,7 @@ async function handleMessage(
           ctx,
           "broadcast-result",
           "Сходку не удалось перечитать. Пришли текст анонса ещё раз ответом на вопрос.",
-          exitToCard(uuidToToken(pending.meetupId)),
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
           "new",
         );
         outcome = screenBoundary(current, {
@@ -2379,7 +2381,6 @@ async function handleMessage(
         useCase,
         {
           token: uuidToToken(pending.meetupId),
-          origin: pending.origin,
           materialToken: uuidToToken(pending.materialId),
         },
       );
@@ -2397,7 +2398,6 @@ async function handleMessage(
           exitToFreshAnnouncementPost({
             token: uuidToToken(pending.meetupId),
             materialToken: uuidToToken(pending.materialId),
-            origin: pending.origin,
             postUrl: communityMessageLink(
               target.ref.chatId,
               target.ref.messageId,
@@ -2463,7 +2463,7 @@ async function handleMessage(
           subjectLine(meetupTitleLabel(target.meetup.title)),
           "",
           escapeHtml(
-            "Выше — новый текст поста. Бот заменит его в чате сообщества, сохранив исходные подпись и кнопку.",
+            "Выше — новый текст поста. Бот заменит его в чате сообщества на месте, сохранив исходные подпись и кнопку, и новый пост не опубликует.",
           ),
         ].join("\n"),
         {
@@ -2472,18 +2472,13 @@ async function handleMessage(
           ...screenMark("meetup-text-edit-confirm"),
           reply_markup: confirmKeyboard({
             yes: "Да, изменить текст",
-            yesData: materialsConfirmEditTextData(
-              pending.origin,
+            yesData: announcementsConfirmEditTextData(
               token,
               materialToken,
               print,
               target.meetup.version,
             ),
-            noData: materialsDeclineEditTextData(
-              pending.origin,
-              token,
-              materialToken,
-            ),
+            noData: announcementDeclineEditTextData(token, materialToken),
             irreversible: false,
           }),
         },
@@ -2494,7 +2489,6 @@ async function handleMessage(
           kind: "edit-material-text-confirm",
           meetupId: pending.meetupId,
           materialId: pending.materialId,
-          origin: pending.origin,
           chatId: target.ref.chatId,
           messageId: target.ref.messageId,
           version: target.meetup.version,
@@ -2551,8 +2545,8 @@ async function handleMessage(
       ) {
         await showRefusal(
           ctx,
-          "Операция больше недоступна. Проверь чат и открой сходку заново.",
-          exitToCard(uuidToToken(pending.meetupId)),
+          "Операция больше недоступна. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
         );
         outcome = {
           level: "info",
@@ -2595,7 +2589,7 @@ async function handleMessage(
           ctx,
           "broadcast-result",
           "Сходку не удалось перечитать. Пришли ссылку ещё раз ответом на вопрос.",
-          exitToCard(uuidToToken(pending.meetupId)),
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
           "new",
         );
         outcome = screenBoundary(current, {
@@ -2615,7 +2609,9 @@ async function handleMessage(
         await showRefusal(
           ctx,
           "Материалы этой сходки сейчас править нельзя.",
-          exitToCard(uuidToToken(pending.meetupId)),
+          current.viewer?.manages === true
+            ? exitToAnnouncements(uuidToToken(pending.meetupId))
+            : exitToCard(uuidToToken(pending.meetupId)),
         );
         outcome = {
           level: "info",
@@ -2677,7 +2673,7 @@ async function handleMessage(
         text: outcomeText(
           "Пост из чата добавлен в «Материалы» сходки. Новый пост не публиковался.",
         ),
-        keyboard: exitToCard(uuidToToken(pending.meetupId)),
+        keyboard: exitToAnnouncements(uuidToToken(pending.meetupId)),
         format: "HTML",
       });
       outcome = {
@@ -3929,7 +3925,6 @@ async function handleMessage(
             ? exitToFreshAnnouncementPost({
                 token: askedStep.token,
                 materialToken: askedStep.materialToken,
-                origin: askedStep.origin,
               })
             : askedStep?.kind === "channel-label"
               ? withNav(new InlineKeyboard(), toSourceChannels)
@@ -6341,6 +6336,24 @@ async function handleCallback(
       return;
     }
     if (action.kind === "edit-material-text") {
+      // Кнопка «✏️ Изменить текст» из «Материалов» до PER-940: экран больше
+      // не правит текст, а подсказывает, где правка живёт теперь.
+      await showRefusal(
+        ctx,
+        "Правка текста анонса переехала: открой «Управление» сходкой → «Анонсы» и выбери пост там. Старая кнопка пост не меняет.",
+        withNav(new InlineKeyboard(), toMaterials(action.token, action.origin)),
+      );
+      outcome = {
+        level: "info",
+        message: "material text edit moved to announcements",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: tokenToUuid(action.token),
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "edit-announcement-text") {
       const target = await resolveEditTextTarget(
         ctx,
         runtime,
@@ -6359,7 +6372,6 @@ async function handleCallback(
           kind: "edit-material-text-body",
           meetupId: target.meetupId,
           materialId: target.materialId,
-          origin: action.origin,
           seq: target.seq,
           version: target.meetup.version,
           telegramUserId: ctx.from?.id ?? 0,
@@ -6367,7 +6379,7 @@ async function handleCallback(
         screenText(
           "Изменить текст",
           `Пришли новый текст поста анонса сходки «${escapeHtml(meetupTitleLabel(target.meetup.title))}».`,
-          "Бот заменит текст в чате сообщества, сохранив исходные подпись и кнопку. Сам материал останется прежним.",
+          "Бот заменит текст в чате сообщества на месте, сохранив исходные подпись и кнопку. Новый пост не публикуется, материал остаётся прежним.",
           "Я покажу предпросмотр и спрошу подтверждение.",
         ),
         undefined,
@@ -6389,14 +6401,13 @@ async function handleCallback(
         kind: "material-text",
         token: action.token,
         materialToken: action.materialToken,
-        origin: action.origin,
       };
       await showScreen(ctx, {
         id: "outcome",
         text: outcomeText("Текст поста не изменён."),
         keyboard: withNav(
           new InlineKeyboard().text(retryAnswerLabel, reopenData(step)),
-          toMaterials(action.token, action.origin),
+          toAnnouncements(action.token),
         ),
         format: "HTML",
       });
@@ -6437,7 +6448,7 @@ async function handleCallback(
         ) {
           await showRefusal(
             ctx,
-            "Этот повтор больше недоступен. Открой «Материалы» и начни правку заново.",
+            "Этот повтор больше недоступен. Открой «Анонсы» и начни правку заново.",
             exitToMeetups(),
           );
           outcome = {
@@ -6450,7 +6461,6 @@ async function handleCallback(
         }
         const target = await resolveEditTextTarget(ctx, runtime, person, uc, {
           token: uuidToToken(pending.meetupId),
-          origin: pending.origin,
           materialToken: uuidToToken(pending.materialId),
         });
         if (target.kind === "denied") {
@@ -6470,7 +6480,6 @@ async function handleCallback(
             exitToFreshAnnouncementPost({
               token: uuidToToken(pending.meetupId),
               materialToken: uuidToToken(pending.materialId),
-              origin: pending.origin,
               postUrl: communityMessageLink(
                 target.ref.chatId,
                 target.ref.messageId,
@@ -6505,9 +6514,11 @@ async function handleCallback(
           editError = cause;
         }
         if (editError === undefined || isNotModified(editError)) {
+          // Превью в реестре обновляется тем же текстом, что применён к посту
+          // (PER-940): список «Анонсы» показывает свежее начало.
           const committed =
             (await runtime.announcementPostsRegistry?.commitEdit(
-              target.record,
+              withUpdatedPreview(target.record, pending.body),
               target.seq,
             )) ?? false;
           announcementEditFrames.delete(
@@ -6523,7 +6534,6 @@ async function handleCallback(
               exitToFreshAnnouncementPost({
                 token: uuidToToken(pending.meetupId),
                 materialToken: uuidToToken(pending.materialId),
-                origin: pending.origin,
                 postUrl: communityMessageLink(
                   target.ref.chatId,
                   target.ref.messageId,
@@ -6542,10 +6552,7 @@ async function handleCallback(
           await showScreen(ctx, {
             id: "outcome",
             text: outcomeText("Анонс обновлён."),
-            keyboard: exitToMaterials(
-              uuidToToken(pending.meetupId),
-              pending.origin,
-            ),
+            keyboard: exitToAnnouncements(uuidToToken(pending.meetupId)),
             format: "HTML",
           });
           outcome = {
@@ -6571,7 +6578,7 @@ async function handleCallback(
           await showRefusal(
             ctx,
             "Не удалось найти сообщение в чате: возможно, оно удалено. Материал остался без изменений.",
-            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            exitToAnnouncements(uuidToToken(pending.meetupId)),
           );
           outcome = {
             level: "warn",
@@ -6594,7 +6601,7 @@ async function handleCallback(
           await showRefusal(
             ctx,
             "Telegram отклонил повтор правки. Материал остался без изменений.",
-            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            exitToAnnouncements(uuidToToken(pending.meetupId)),
           );
           outcome = {
             level: "warn",
@@ -6644,8 +6651,8 @@ async function handleCallback(
         if (preview === undefined) {
           await showRefusal(
             ctx,
-            "Этот предпросмотр устарел. Открой «Материалы» и нажми «Изменить текст» заново.",
-            exitToMaterials(action.token, action.origin),
+            "Этот предпросмотр устарел. Открой «Анонсы» и нажми «Изменить текст» заново.",
+            exitToAnnouncements(action.token),
           );
           outcome = {
             level: "info",
@@ -6705,7 +6712,6 @@ async function handleCallback(
             exitToFreshAnnouncementPost({
               token: action.token,
               materialToken: action.materialToken,
-              origin: action.origin,
               postUrl: communityMessageLink(
                 target.ref.chatId,
                 target.ref.messageId,
@@ -6752,7 +6758,6 @@ async function handleCallback(
               kind: "edit-material-text-retry",
               meetupId: target.meetupId,
               materialId: target.materialId,
-              origin: action.origin,
               chatId: target.ref.chatId,
               messageId: target.ref.messageId,
               signature: target.record.signature,
@@ -6782,7 +6787,7 @@ async function handleCallback(
             // Telegram уже держит этот текст — это подтверждённый успех повтора.
             const committed =
               (await runtime.announcementPostsRegistry?.commitEdit(
-                target.record,
+                withUpdatedPreview(target.record, preview.html),
                 target.seq,
               )) ?? false;
             announcementEditFrames.delete(confirmKey);
@@ -6793,7 +6798,6 @@ async function handleCallback(
                 exitToFreshAnnouncementPost({
                   token: action.token,
                   materialToken: action.materialToken,
-                  origin: action.origin,
                   postUrl: communityMessageLink(
                     target.ref.chatId,
                     target.ref.messageId,
@@ -6813,7 +6817,7 @@ async function handleCallback(
             await showScreen(ctx, {
               id: "outcome",
               text: outcomeText("Анонс обновлён."),
-              keyboard: exitToMaterials(action.token, action.origin),
+              keyboard: exitToAnnouncements(action.token),
               format: "HTML",
             });
             outcome = {
@@ -6835,7 +6839,7 @@ async function handleCallback(
             await showRefusal(
               ctx,
               "Сообщение в чате не текстовое, поэтому заменить в нём текст нельзя. Материал остался без изменений.",
-              exitToMaterials(action.token, action.origin),
+              exitToAnnouncements(action.token),
             );
             outcome = {
               level: "warn",
@@ -6856,7 +6860,7 @@ async function handleCallback(
             await showRefusal(
               ctx,
               "Не удалось найти сообщение в чате: возможно, оно удалено или стало недоступно. Материал остался без изменений.",
-              exitToMaterials(action.token, action.origin),
+              exitToAnnouncements(action.token),
             );
             outcome = {
               level: "warn",
@@ -6877,7 +6881,7 @@ async function handleCallback(
             await showRefusal(
               ctx,
               "Это сообщение в чате не принадлежит боту, поэтому Telegram не дал изменить его текст. Материал остался без изменений.",
-              exitToMaterials(action.token, action.origin),
+              exitToAnnouncements(action.token),
             );
             outcome = {
               level: "warn",
@@ -6895,7 +6899,7 @@ async function handleCallback(
             await showRefusal(
               ctx,
               "Текст с подписью не помещается в сообщение Telegram. Сократи его и нажми «Изменить текст» заново.",
-              exitToMaterials(action.token, action.origin),
+              exitToAnnouncements(action.token),
             );
             outcome = {
               level: "warn",
@@ -6916,13 +6920,9 @@ async function handleCallback(
             keyboard: withNav(
               new InlineKeyboard().text(
                 retryAnswerLabel,
-                materialsEditTextData(
-                  action.origin,
-                  action.token,
-                  action.materialToken,
-                ),
+                announcementEditTextData(action.token, action.materialToken),
               ),
-              toMaterials(action.token, action.origin),
+              toAnnouncements(action.token),
             ),
             format: "HTML",
           });
@@ -6940,7 +6940,7 @@ async function handleCallback(
         }
         const committed =
           (await runtime.announcementPostsRegistry?.commitEdit(
-            target.record,
+            withUpdatedPreview(target.record, preview.html),
             target.seq,
           )) ?? false;
         announcementEditFrames.delete(confirmKey);
@@ -6951,7 +6951,6 @@ async function handleCallback(
             exitToFreshAnnouncementPost({
               token: action.token,
               materialToken: action.materialToken,
-              origin: action.origin,
               postUrl: communityMessageLink(
                 target.ref.chatId,
                 target.ref.messageId,
@@ -6971,7 +6970,7 @@ async function handleCallback(
         await showScreen(ctx, {
           id: "outcome",
           text: outcomeText("Анонс обновлён."),
-          keyboard: exitToMaterials(action.token, action.origin),
+          keyboard: exitToAnnouncements(action.token),
           format: "HTML",
         });
         outcome = {
@@ -6986,13 +6985,170 @@ async function handleCallback(
       });
       return;
     }
-    if (action.kind === "announce-meetup") {
+    if (action.kind === "announcements") {
+      const meetupId = tokenToUuid(action.token);
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        await renderMeetupCard(
+          ctx,
+          current,
+          true,
+          runtime.presentation ?? "rich",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "meetup announcements reread",
+          rejectedMessage: "meetup announcements rejected",
+          useCase,
+          meetupId,
+        });
+        return;
+      }
+      if (current.viewer?.manages !== true) {
+        await showRefusal(ctx, organizerOnlyText, exitToCard(action.token));
+        outcome = meetupForbiddenOutcome(person, meetupId, useCase);
+        return;
+      }
+      const chat = runtime.communityChat;
+      if (chat === undefined || !isCommunitySupergroup(chat.chatId)) {
+        await showRefusal(
+          ctx,
+          "Чат сообщества не задан супергруппой, поэтому анонсов здесь нет.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcements entry lacks community chat",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          error_category: "invariant",
+          error: "community_chat_missing",
+        };
+        return;
+      }
+      if (
+        current.meetup.visibility !== "visible" &&
+        current.meetup.lifecycle !== "cancelled"
+      ) {
+        await showRefusal(
+          ctx,
+          "Анонсы есть у опубликованной или отменённой сходки. Опубликуй сходку в «Управлении».",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcements rejected",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+        };
+        return;
+      }
+      const entries = await readAnnouncementEntries(
+        runtime,
+        chat.chatId,
+        current.meetup,
+      );
+      if (entries === undefined) {
+        await showRefusal(
+          ctx,
+          "Не получилось прочитать список анонсов: данные о постах сейчас недоступны. Попробуй позже.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcements registry unavailable",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          error_category: "dependency_unavailable",
+          error: "announcement_registry_unavailable",
+        };
+        return;
+      }
+      await showScreen(
+        ctx,
+        meetupAnnouncementsScreen({
+          meetup: current.meetup,
+          entries,
+          canCreate:
+            current.meetup.visibility === "visible" &&
+            current.meetup.lifecycle !== "cancelled",
+          requestedPage: action.page ?? 0,
+          today: communityToday(ctx),
+          timeZone: runtime.communityTimeZone ?? "UTC",
+        }),
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcements shown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "announcement-item") {
+      const target = await resolveEditTextTarget(
+        ctx,
+        runtime,
+        person,
+        useCase,
+        action,
+      );
+      if (target.kind === "denied") {
+        outcome = target.outcome;
+        return;
+      }
+      const entries = await readAnnouncementEntries(
+        runtime,
+        target.chat.chatId,
+        target.meetup,
+      );
+      const index =
+        entries?.findIndex(
+          (entry) => entry.materialToken === action.materialToken,
+        ) ?? -1;
+      await showScreen(
+        ctx,
+        meetupAnnouncementScreen({
+          meetup: target.meetup,
+          entry: {
+            materialToken: action.materialToken,
+            url: communityMessageLink(target.ref.chatId, target.ref.messageId),
+            publishedAt: target.record.publishedAt,
+            preview: target.record.preview,
+          },
+          number: index < 0 ? 1 : index + 1,
+          today: communityToday(ctx),
+          timeZone: runtime.communityTimeZone ?? "UTC",
+        }),
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcement shown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: target.meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "new-announcement") {
       const chat = runtime.communityChat;
       if (chat === undefined) {
         await showRefusal(
           ctx,
           "Чат сообщества не задан, поэтому анонс опубликовать нельзя.",
-          exitToCard(action.token),
+          exitToMeetupManage(action.token),
         );
         outcome = {
           level: "warn",
@@ -7008,7 +7164,7 @@ async function handleCallback(
         await showRefusal(
           ctx,
           "Чат сообщества должен быть супергруппой: только там ссылка на пост становится материалом.",
-          exitToCard(action.token),
+          exitToMeetupManage(action.token),
         );
         outcome = {
           level: "warn",
@@ -7047,25 +7203,15 @@ async function handleCallback(
         current.meetup.visibility !== "visible" ||
         current.meetup.lifecycle === "cancelled"
       ) {
-        // У отменённой сходки «Анонсы» остались в «Управлении» (PER-937):
-        // новый анонс там недоступен, а существующие правятся в «Материалах»
-        // до экрана списка анонсов PER-940.
-        if (
-          current.viewer?.manages === true &&
+        // Кнопки «Новый анонс» у такой сходки нет; подделанное нажатие честно
+        // возвращает в «Анонсы», где видно, почему.
+        await showRefusal(
+          ctx,
           current.meetup.lifecycle === "cancelled"
-        ) {
-          await showRefusal(
-            ctx,
-            "Новый анонс отменённой сходки опубликовать нельзя. Существующие анонсы правятся в «Материалах» сходки.",
-            exitToMeetupManage(action.token),
-          );
-        } else {
-          await showRefusal(
-            ctx,
-            "Анонсировать можно только опубликованную, не отменённую сходку, материалами которой ты управляешь.",
-            exitToCard(action.token),
-          );
-        }
+            ? "Новый анонс отменённой сходки опубликовать нельзя. Существующие посты открываются в «Анонсах»."
+            : "Новый анонс доступен только у опубликованной неотменённой сходки.",
+          exitToAnnouncements(action.token),
+        );
         outcome = {
           level: "info",
           message: "meetup announcement entry rejected",
@@ -7084,9 +7230,9 @@ async function handleCallback(
           telegramUserId: ctx.from?.id ?? 0,
         },
         screenText(
-          "Анонс в чат",
+          "Новый анонс",
           `Напиши текст анонса сходки «${escapeHtml(meetupTitleLabel(current.meetup.title))}».`,
-          "Бот опубликует его в чате сообщества от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы».",
+          "Бот опубликует его в чате сообщества от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это отдельный пост: прошлые анонсы он не заменит, а удалить его через бота нельзя — только в чате.",
           "Я покажу предпросмотр и спрошу подтверждение.",
         ),
         undefined,
@@ -7123,7 +7269,7 @@ async function handleCallback(
               ? "Проверь чат: пост мог быть опубликован, исход отправки неизвестен. Материал не добавлен."
               : "Анонс не опубликован. Текст никуда не ушёл.",
         ),
-        keyboard: exitToCard(action.token),
+        keyboard: exitToAnnouncements(action.token),
         format: "HTML",
       });
       outcome = {
@@ -7153,8 +7299,8 @@ async function handleCallback(
       if (announcementPosts.unknown(action.key) === undefined) {
         await showRefusal(
           ctx,
-          "Эта операция уже завершена. Проверь чат и открой сходку заново.",
-          exitToCard(action.token),
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
         );
         outcome = {
           level: "info",
@@ -7195,8 +7341,8 @@ async function handleCallback(
       if (storedForResend === undefined) {
         await showRefusal(
           ctx,
-          "Эта операция уже завершена. Проверь чат и открой сходку заново.",
-          exitToCard(action.token),
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
         );
         outcome = {
           level: "info",
@@ -7222,8 +7368,8 @@ async function handleCallback(
       if (stored === undefined || stored.nonce !== action.nonce) {
         await showRefusal(
           ctx,
-          "Эта операция уже завершена. Проверь чат и открой сходку заново.",
-          exitToCard(action.token),
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
         );
         outcome = {
           level: "info",
@@ -8099,7 +8245,6 @@ async function renderMaterialManagement(
       canManage,
       requestedPage,
       materialsEntryOrigin(meetup, origin),
-      ctx.communityChatId,
     ),
     ...(fileTrace === undefined ? {} : { fileTrace }),
   });
@@ -8718,7 +8863,7 @@ async function sendAnnouncementConfirmation(
   );
   const token = uuidToToken(meetupId);
   await ctx.reply(
-    `${heading("Опубликовать анонс?")}\n\n${subjectLine(meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы».")}`,
+    `${heading("Опубликовать анонс?")}\n\n${subjectLine(meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это новый отдельный пост: он не заменит прошлые анонсы, а удалить его через бота нельзя — только в чате.")}`,
     {
       reply_parameters: { message_id: preview.value.message_id },
       parse_mode: "HTML",
@@ -8743,7 +8888,9 @@ function announcementRetry(
   options: { version?: number; postFailed?: boolean } = {},
 ): ShownScreen {
   return {
-    id: "meetup-announcement-confirm",
+    // «Повторить» не публикует второй пост и материал уже умеет досоздавать,
+    // поэтому цвет обычный (PER-940).
+    id: "meetup-announcement-retry",
     text: outcomeText(
       options.postFailed === true
         ? "Не получилось опубликовать анонс в чате. Повтори нажатие: если пост всё же ушёл, второй раз он не отправится."
@@ -8759,7 +8906,7 @@ function announcementRetry(
         action.print,
       ),
       noData: cancelAnnouncementData(action.token, action.key),
-      irreversible: true,
+      irreversible: false,
     }),
   };
 }
@@ -8797,7 +8944,7 @@ function announcementResendScreen(action: {
   return {
     id: "meetup-announcement-confirm",
     text: outcomeText(
-      "Проверь чат ещё раз и подтверди отправку: если пост там есть, второй не уйдёт только отказ от этого действия.",
+      "Проверь чат ещё раз и подтверди отправку. Если пост там уже есть, второй появится рядом, а удалить его через бота нельзя — только в чате.",
     ),
     format: "HTML",
     keyboard: confirmKeyboard({
@@ -8825,16 +8972,12 @@ async function showEditRetry(
     {
       parse_mode: "HTML",
       ...screenMark("outcome"),
-      reply_markup: {
-        inline_keyboard: [
-          [
-            {
-              text: "Повторить",
-              callback_data: materialsRetryEditTextData,
-            },
-          ],
-        ],
-      },
+      // Возврат в «Анонсы» есть и здесь: кадр не должен оставлять человека без
+      // выхода в источник правки (PER-940).
+      reply_markup: withNav(
+        new InlineKeyboard().text("Повторить", announcementRetryEditTextData),
+        toAnnouncements(uuidToToken(pending.meetupId)),
+      ),
     },
   );
   rememberEditFrame(questionKey(ctx.chat?.id ?? 0, frame.message_id), pending);
@@ -8862,6 +9005,64 @@ function inAnnouncementEditQueue<T>(
     })
     .catch(() => undefined);
   return current;
+}
+
+/**
+ * Анонсы сходки для экрана «Анонсы» (PER-940): материалы-ссылки настроенного
+ * чата сообщества, у которых в реестре есть запись этой же сходки. Порядок —
+ * по номеру сообщения, то есть по времени публикации. `undefined` — реестр не
+ * настроен или недоступен: пустой список соврал бы, что анонсов нет.
+ */
+function withUpdatedPreview(
+  record: AnnouncementPostRecord,
+  html: string,
+): AnnouncementPostRecord {
+  const { preview: _previous, ...rest } = record;
+  const preview = announcementPreview(html);
+  return preview === undefined ? rest : { ...rest, preview };
+}
+
+async function readAnnouncementEntries(
+  runtime: BotRuntime,
+  chatId: number,
+  meetup: MeetupSnapshot,
+): Promise<AnnouncementEntry[] | undefined> {
+  const registry = runtime.announcementPostsRegistry;
+  if (registry === undefined) return undefined;
+  const seen = new Set<number>();
+  const pending = meetup.materials.flatMap((material) => {
+    if (material.source.kind !== "message-link") return [];
+    const ref = communityPostRef(material.source.url, chatId);
+    if (ref === undefined || seen.has(ref.messageId)) return [];
+    seen.add(ref.messageId);
+    return [
+      {
+        materialToken: uuidToToken(material.id),
+        url: material.source.url,
+        messageId: ref.messageId,
+        read: registry.read(ref.chatId, ref.messageId),
+      },
+    ];
+  });
+  const found: { messageId: number; entry: AnnouncementEntry }[] = [];
+  for (const each of pending) {
+    const result = await each.read;
+    if (result.kind === "unavailable") return undefined;
+    if (result.kind !== "found" || result.record.meetupId !== meetup.id) {
+      continue;
+    }
+    found.push({
+      messageId: each.messageId,
+      entry: {
+        materialToken: each.materialToken,
+        url: each.url,
+        publishedAt: result.record.publishedAt,
+        preview: result.record.preview,
+      },
+    });
+  }
+  found.sort((left, right) => left.messageId - right.messageId);
+  return found.map((each) => each.entry);
 }
 
 /** Запись происхождения поста сразу после отправки, до привязки материала. */
@@ -8904,7 +9105,7 @@ async function publishMeetupAnnouncement(
     await showRefusal(
       ctx,
       "Чат сообщества не задан, поэтому анонс опубликовать нельзя.",
-      exitToCard(action.token),
+      exitToMeetupManage(action.token),
     );
     return {
       level: "warn",
@@ -8919,7 +9120,7 @@ async function publishMeetupAnnouncement(
     await showRefusal(
       ctx,
       "Чат сообщества должен быть супергруппой: только там ссылка на пост становится материалом.",
-      exitToCard(action.token),
+      exitToMeetupManage(action.token),
     );
     return {
       level: "warn",
@@ -8956,8 +9157,8 @@ async function publishMeetupAnnouncement(
     if (preview === undefined) {
       await showRefusal(
         ctx,
-        "Этот предпросмотр устарел. Открой сходку и напиши анонс заново.",
-        exitToCard(action.token),
+        "Этот предпросмотр устарел. Открой «Анонсы» и напиши анонс заново.",
+        exitToAnnouncements(action.token),
       );
       return {
         level: "info",
@@ -9015,7 +9216,9 @@ async function publishMeetupAnnouncement(
     await showRefusal(
       ctx,
       "Анонсировать можно только опубликованную, не отменённую сходку, материалами которой ты управляешь.",
-      exitToCard(action.token),
+      current.viewer?.manages === true
+        ? exitToAnnouncements(action.token)
+        : exitToCard(action.token),
     );
     return {
       level: "info",
@@ -9033,7 +9236,7 @@ async function publishMeetupAnnouncement(
     await showScreen(ctx, {
       id: "outcome",
       text: outcomeText("Этот анонс уже опубликован и добавлен в «Материалы»."),
-      keyboard: exitToCard(action.token),
+      keyboard: exitToAnnouncements(action.token),
       format: "HTML",
     });
     return {
@@ -9055,8 +9258,8 @@ async function publishMeetupAnnouncement(
     if (messageId === undefined) {
       await showRefusal(
         ctx,
-        "Сходка изменилась с того момента, как ты написал анонс. Открой её заново и повтори.",
-        exitToCard(action.token),
+        "Сходка изменилась с того момента, как ты написал анонс. Открой «Анонсы» заново и повтори.",
+        exitToAnnouncements(action.token),
       );
       return {
         level: "info",
@@ -9093,7 +9296,7 @@ async function publishMeetupAnnouncement(
         await showRefusal(
           ctx,
           "Бот не может писать в чат сообщества: у участников закрыто право отправлять сообщения. Анонс не опубликован, материал не добавлен.",
-          exitToCard(action.token),
+          exitToAnnouncements(action.token),
         );
         return {
           level: "warn",
@@ -9109,8 +9312,8 @@ async function publishMeetupAnnouncement(
       if (postTooLongError(cause)) {
         await showRefusal(
           ctx,
-          "Анонс с подписью не помещается в сообщение Telegram. Сократи текст и открой сходку заново.",
-          exitToCard(action.token),
+          "Анонс с подписью не помещается в сообщение Telegram. Сократи текст и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
         );
         return {
           level: "warn",
@@ -9143,6 +9346,7 @@ async function publishMeetupAnnouncement(
     // Происхождение пишется сразу после отправки поста, а не после записи
     // материала: повтор подтверждения другим организатором не должен
     // переподписать уже вышедший анонс (PER-926, ревью координатора).
+    const preview = announcementPreview(body ?? "");
     const written = await rememberAnnouncementPost(runtime, {
       chatId: chat.chatId,
       messageId,
@@ -9152,6 +9356,10 @@ async function publishMeetupAnnouncement(
         text: "Открыть сходку",
         url: meetupStartLink(ctx.me.username, meetupId),
       },
+      // Момент публикации и превью (PER-940): по ним список «Анонсы»
+      // различает посты одной сходки. Часы бота подменяются в тестах.
+      publishedAt: (runtime.now ?? Date.now)(),
+      ...(preview === undefined ? {} : { preview }),
     });
     // Сбой записи — не то же, что сбой чтения: запись могла не сохраниться
     // навсегда, и повтор позже её не создаст (ревью CodeRabbit).
@@ -9214,7 +9422,7 @@ async function publishMeetupAnnouncement(
                 ? "Анонс опубликован в чате сообщества и добавлен в «Материалы», но данные для правки не подтверждены: правка может остаться недоступной."
                 : "Анонс опубликован в чате сообщества и добавлен в «Материалы», но данные для правки не сохранились. Изменить текст позже не получится.",
         ),
-        keyboard: exitToCard(action.token),
+        keyboard: exitToAnnouncements(action.token),
         format: "HTML",
       });
       return {
@@ -9277,7 +9485,6 @@ async function resolveEditTextTarget(
   useCase: ProductUseCase,
   action: {
     token: string;
-    origin: MaterialsOrigin;
     materialToken: string;
   },
 ): Promise<EditTextTarget> {
@@ -9286,7 +9493,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       "Чат сообщества не задан, поэтому изменить текст поста нельзя.",
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9324,7 +9531,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       organizerOnlyText,
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9347,8 +9554,8 @@ async function resolveEditTextTarget(
   if (material === undefined || material.source.kind !== "message-link") {
     await showRefusal(
       ctx,
-      "Этот материал больше недоступен. Открой «Материалы» заново.",
-      exitToMaterials(action.token, action.origin),
+      "Этот материал больше недоступен. Открой «Анонсы» заново.",
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9366,7 +9573,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       "Ссылка материала ведёт не на пост чата сообщества: изменить её текст бот не может.",
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9391,7 +9598,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       "Данные о происхождении поста сейчас недоступны. Пост не изменён — попробуй позже.",
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9411,7 +9618,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       "Этот пост не значится анонсом сходки: изменить его текст через бота нельзя. Материал остался без изменений.",
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -9431,7 +9638,7 @@ async function resolveEditTextTarget(
     await showRefusal(
       ctx,
       "Этот пост опубликован для другой сходки. Материал остался без изменений.",
-      exitToMaterials(action.token, action.origin),
+      exitToAnnouncements(action.token),
     );
     return {
       kind: "denied",
@@ -10253,14 +10460,18 @@ function exitToMaterials(
     : exitToCard(token);
 }
 
+/** Выход правки и её исходов в «Анонсы» (PER-940): `[‹ Анонсы]`. */
+function exitToAnnouncements(token: string): InlineKeyboard {
+  return withNav(new InlineKeyboard(), toAnnouncements(token));
+}
+
 /**
  * Выход при конфликте ревизии правки анонса (PER-934): ссылка на свежий пост
- * (когда он прочитан), новый вход в редактор и возврат в «Материалы».
+ * (когда он прочитан), новый вход в редактор и возврат в «Анонсы» (PER-940).
  */
 function exitToFreshAnnouncementPost(options: {
   token: string;
   materialToken: string;
-  origin: MaterialsOrigin;
   postUrl?: string;
 }): InlineKeyboard {
   const keyboard = new InlineKeyboard();
@@ -10269,9 +10480,9 @@ function exitToFreshAnnouncementPost(options: {
   }
   keyboard.text(
     "Изменить текст заново",
-    materialsEditTextData(options.origin, options.token, options.materialToken),
+    announcementEditTextData(options.token, options.materialToken),
   );
-  return withNav(keyboard, toMaterials(options.token, options.origin));
+  return withNav(keyboard, toAnnouncements(options.token));
 }
 
 /** Возврат исхода в «Управление» сходкой (PER-910). */
@@ -17349,7 +17560,6 @@ function stepOf(pending: PendingBody): QuestionStep {
         kind: "material-text",
         token: uuidToToken(pending.meetupId),
         materialToken: uuidToToken(pending.materialId),
-        origin: pending.origin,
       };
     case "broadcast-body":
       return pending.audience.kind === "meetup"
@@ -17870,15 +18080,10 @@ function cancelTarget(step: QuestionStep): ScreenAction {
         origin: step.origin,
       };
     case "material-text":
-      return {
-        kind: "manage-materials",
-        token: step.token,
-        origin: step.origin,
-      };
+      return { kind: "announcements", token: step.token };
     case "meetup-announcement":
-      return { kind: "view-meetup", token: step.token };
     case "meetup-announcement-link":
-      return { kind: "view-meetup", token: step.token };
+      return { kind: "announcements", token: step.token };
     case "broadcast":
       return step.token === undefined
         ? { kind: "manage-menu" }
@@ -18111,9 +18316,9 @@ function reopenData(step: QuestionStep): string {
     case "material-title":
       return materialsAddData(step.origin, step.token);
     case "material-text":
-      return materialsEditTextData(step.origin, step.token, step.materialToken);
+      return announcementEditTextData(step.token, step.materialToken);
     case "meetup-announcement":
-      return announceMeetupData(step.token);
+      return newAnnouncementData(step.token);
     case "meetup-announcement-link":
       return announcementLinkData(step.token, step.key);
     case "broadcast":
@@ -18212,10 +18417,10 @@ function answerParent(step: QuestionStep): Parent {
     case "material-title":
       return toMaterials(step.token, step.origin);
     case "material-text":
-      return toMaterials(step.token, step.origin);
+      return toAnnouncements(step.token);
     case "meetup-announcement":
     case "meetup-announcement-link":
-      return toCard(step.token);
+      return toAnnouncements(step.token);
     case "broadcast":
       return step.token === undefined ? toManage : toMeetupManage(step.token);
     case "username":
@@ -18513,7 +18718,10 @@ function rpcCall(ctx: UpdateContext, useCase?: ProductUseCase): RpcMetadata {
 
 function callbackUseCase(
   kind:
-    | "announce-meetup"
+    | "announcements"
+    | "announcement-item"
+    | "new-announcement"
+    | "edit-announcement-text"
     | "confirm-meetup-announcement"
     | "cancel-meetup-announcement"
     | "ask-meetup-announcement-link"
@@ -18796,7 +19004,10 @@ function callbackUseCase(
     case "confirm-edit-material-text":
     case "cancel-edit-material-text":
     case "retry-edit-material-text":
-    case "announce-meetup":
+    case "announcements":
+    case "announcement-item":
+    case "new-announcement":
+    case "edit-announcement-text":
     case "confirm-meetup-announcement":
     case "cancel-meetup-announcement":
     case "ask-meetup-announcement-link":

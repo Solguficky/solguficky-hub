@@ -34,6 +34,11 @@ const RecordSchema = z.object({
     text: z.string().min(1),
     url: z.string().min(1),
   }),
+  // Момент публикации и превью видимого текста (PER-940): список анонсов
+  // различает несколько постов одной сходки. Поля необязательны — записи,
+  // созданные до PER-940, читаются без них и показываются фолбэком «Анонс #N».
+  publishedAt: z.number().int().optional(),
+  preview: z.string().min(1).optional(),
 });
 
 export type AnnouncementPostRecord = z.infer<typeof RecordSchema>;

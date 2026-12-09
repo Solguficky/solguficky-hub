@@ -196,6 +196,24 @@ export function announcementFits(organizer: string, html: string): boolean {
   );
 }
 
+/**
+ * Превью анонса для списка «Анонсы» (PER-940): около 50 знаков видимого
+ * текста без разметки. Хранится в записи реестра рядом с моментом публикации
+ * и обновляется при правке; старые записи его не несут.
+ */
+export const announcementPreviewLimit = 50;
+
+export function announcementPreview(html: string): string | undefined {
+  const visible = visibleDescription(withoutCustomEmoji(html))
+    .replace(/\s+/g, " ")
+    .trim();
+  if (visible === "") return undefined;
+  const characters = Array.from(visible);
+  return characters.length <= announcementPreviewLimit
+    ? visible
+    : `${characters.slice(0, announcementPreviewLimit).join("").trimEnd()}…`;
+}
+
 /** Пост старше предела Telegram: это Permanent-отказ, повтор его не исправит. */
 export const tooLongDescription = "message is too long";
 

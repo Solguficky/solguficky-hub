@@ -3,7 +3,6 @@ import type { AuctionSummaryView } from "../../../../auction-ui/index.js";
 import {
   adminLabel,
   createMeetupLabel,
-  editMaterialTextLabel,
   emptyDescription,
   extensionsLabel,
   marked,
@@ -15,7 +14,11 @@ import type {
   MeetupPeople,
   MeetupStateAction,
 } from "../../application/types.js";
-import { type CommunityDay, isBeforeDay } from "../../community-time.js";
+import {
+  type CommunityDay,
+  communityLocalTime,
+  isBeforeDay,
+} from "../../community-time.js";
 import type {
   ArchivedMeetupSummary,
   MeetupMaterial,
@@ -23,10 +26,15 @@ import type {
   MeetupSummary,
 } from "../../meetups/port.js";
 import { plainDescription, richDescription } from "../description-markup.js";
-import { communityPostRef } from "../meetup-announcement.js";
 import { uuidToToken } from "../meetup-deep-link.js";
 import { telegramTextLimit } from "../notification-message.js";
-import { announceMeetupData } from "../parse-callback.js";
+import {
+  announceMeetupData,
+  announcementEditTextData,
+  announcementItemData,
+  announcementsData,
+  newAnnouncementData,
+} from "../parse-callback.js";
 import { auctionCancelConsequence, auctionStateLine } from "./auction-stage.js";
 import {
   buttonText,
@@ -64,7 +72,6 @@ import {
   type MaterialsOrigin,
   materialsAddData,
   materialsEdgeData,
-  materialsEditTextData,
   materialsFileData,
   materialsListData,
   materialsMoveData,
@@ -815,7 +822,8 @@ function manageStateLine(
  * «Редактировать» (подэкран с четырьмя полями), «Статус и публикация»
  * (обратимая публикация сверху, необратимые завершение и отмена снизу),
  * «Анонсы» с рассылкой и состав. У отменённой сходки остаются «Анонсы» и
- * рассылка с составом, у скрытой нет создания нового анонса.
+ * рассылка с составом, у скрытой нет создания нового анонса. За «Анонсами» —
+ * список постов сходки и правка их текста (PER-940).
  */
 export type ManageView = {
   meetup: MeetupSnapshot;
@@ -841,10 +849,10 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
       .text("Статус и публикация", publicationData(token))
       .row();
   }
-  // Анонс и рассылка — один ряд. У скрытой сходки новый анонс недоступен
-  // (решение владельца 09.12.2026, PER-937), и ряда без анонса остаётся одна
-  // «Рассылка». У отменённой анонс виден, чтобы честно ответить: новый
-  // недоступен, а правка существующих — в «Материалах» (до PER-940).
+  // Анонс и рассылка — один ряд. У скрытой сходки нового анонса нет (решение
+  // владельца 09.12.2026, PER-937), и ряда без анонса остаётся одна
+  // «Рассылка». У отменённой «Анонсы» открывают список: новый анонс там
+  // недоступен, а существующие правятся (PER-940).
   const announceRow =
     announce &&
     (meetup.lifecycle === "cancelled" || meetup.visibility === "visible");
@@ -899,6 +907,164 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
       ].join("\n"),
     ),
     keyboard: withNav(keyboard, toCard(token)),
+    format: "HTML",
+  };
+}
+
+/** Возврат в «Анонсы» сходки (PER-940). */
+export function toAnnouncements(token: string): Parent {
+  return { name: "Анонсы", data: announceMeetupData(token) };
+}
+
+/**
+ * Анонс сходки для списка «Анонсы» (PER-940): материал-ссылка, подтверждённый
+ * записью KV. Момент публикации и превью необязательны — у записей до PER-940
+ * их нет, и список показывает «Анонс #N».
+ */
+export type AnnouncementEntry = {
+  materialToken: string;
+  url: string;
+  publishedAt?: number | undefined;
+  preview?: string | undefined;
+};
+
+function announcementDayOf(
+  publishedAt: number,
+  timeZone: string,
+): CommunityDay | undefined {
+  try {
+    const local = communityLocalTime(
+      new Date(publishedAt).toISOString(),
+      timeZone,
+    );
+    return { year: local.year, month: local.month, day: local.day };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Подпись строки списка — кнопка на всю ширину: «1. 9 декабря · «превью»».
+ * Старые записи без даты и превью называются «Анонс #N»; отсутствие одного из
+ * полей не прячет второе.
+ */
+function announcementLabel(
+  entry: AnnouncementEntry,
+  number: number,
+  today: CommunityDay,
+  timeZone: string,
+): string {
+  const day =
+    entry.publishedAt === undefined
+      ? undefined
+      : announcementDayOf(entry.publishedAt, timeZone);
+  const date = day === undefined ? undefined : dayLabel(day, today);
+  const preview =
+    entry.preview === undefined || entry.preview.trim() === ""
+      ? undefined
+      : `«${entry.preview.trim()}»`;
+  if (date === undefined && preview === undefined) return `Анонс #${number}`;
+  return buttonText(
+    [
+      String(number),
+      [date, preview]
+        .filter((part): part is string => part !== undefined)
+        .join(" · "),
+    ].join(". "),
+  );
+}
+
+/**
+ * Экран «Анонсы» (PER-940): список постов сходки, подтверждённых реестром.
+ * «Новый анонс» стоит только у опубликованной неотменённой сходки; у
+ * отменённой список остаётся, чтобы править существующие посты. Возврат —
+ * «‹ Управление».
+ */
+export function meetupAnnouncementsScreen(view: {
+  meetup: MeetupSnapshot;
+  entries: readonly AnnouncementEntry[];
+  canCreate: boolean;
+  requestedPage: number;
+  today: CommunityDay;
+  timeZone: string;
+}): ShownScreen {
+  const { meetup, entries, today, timeZone } = view;
+  const token = uuidToToken(meetup.id);
+  const page = paginate(entries, view.requestedPage);
+  const first = page.page * pageSize;
+  const keyboard = new InlineKeyboard();
+  for (const [index, entry] of page.items.entries()) {
+    keyboard
+      .text(
+        announcementLabel(entry, first + index + 1, today, timeZone),
+        announcementItemData(token, entry.materialToken),
+      )
+      .row();
+  }
+  withPager(keyboard, page, (target) => announcementsData(token, target));
+  if (view.canCreate) {
+    keyboard.text("Новый анонс", newAnnouncementData(token)).row();
+  }
+  const body =
+    entries.length === 0
+      ? ["Анонсов пока нет."]
+      : ["Выбери анонс, чтобы открыть пост в чате или изменить его текст."];
+  if (!view.canCreate) {
+    body.push(
+      "Новый анонс отменённой сходки опубликовать нельзя. Существующие посты открываются и правятся здесь.",
+    );
+  }
+  return {
+    id: "meetup-announcements",
+    text: submenuText("Анонсы", meetupTitleLabel(meetup.title), ...body),
+    keyboard: withNav(keyboard, toMeetupManage(token)),
+    format: "HTML",
+  };
+}
+
+/**
+ * Подэкран выбранного анонса: ссылка на пост, правка текста и возврат в
+ * список. Заголовок — «Анонс», предмет — название сходки.
+ */
+export function meetupAnnouncementScreen(view: {
+  meetup: MeetupSnapshot;
+  entry: AnnouncementEntry;
+  number: number;
+  today: CommunityDay;
+  timeZone: string;
+}): ShownScreen {
+  const { meetup, entry, today, timeZone } = view;
+  const token = uuidToToken(meetup.id);
+  const day =
+    entry.publishedAt === undefined
+      ? undefined
+      : announcementDayOf(entry.publishedAt, timeZone);
+  const date = day === undefined ? undefined : dayLabel(day, today);
+  const preview =
+    entry.preview === undefined || entry.preview.trim() === ""
+      ? undefined
+      : `«${escapeHtml(entry.preview.trim())}»`;
+  return {
+    id: "meetup-announcement",
+    text: submenuText(
+      "Анонс",
+      meetupTitleLabel(meetup.title),
+      date === undefined
+        ? `Пост №${view.number} в чате сообщества.`
+        : `Пост в чате сообщества от ${date}.`,
+      preview,
+    ),
+    keyboard: withNav(
+      new InlineKeyboard()
+        .url("Открыть в чате", entry.url)
+        .row()
+        .text(
+          "Изменить текст",
+          announcementEditTextData(token, entry.materialToken),
+        )
+        .row(),
+      toAnnouncements(token),
+    ),
     format: "HTML",
   };
 }
@@ -1159,7 +1325,6 @@ export function materialsScreen(
   canManage: boolean,
   requestedPage: number,
   origin: MaterialsOrigin,
-  communityChatId?: number,
 ): ShownScreen {
   const token = uuidToToken(meetup.id);
   const page = paginate(meetup.materials, requestedPage);
@@ -1174,21 +1339,8 @@ export function materialsScreen(
       meetup.lifecycle !== "cancelled" &&
       /^[1-9]\d{0,8}$/.test(String(meetup.version));
     if (material.source.kind === "message-link") {
+      // С PER-940 правки текста поста здесь нет: она переехала в «Анонсы».
       keyboard.url(buttonText(title), material.source.url);
-      // Правка текста поста (PER-926): кнопка стоит только у ссылки на
-      // сообщение настроенного чата сообщества. Тот же критерий, что в
-      // callback: без чата или со ссылкой в другой чат кнопки нет, а ручная
-      // привязка происхождением анонса не становится.
-      if (
-        canManage &&
-        communityChatId !== undefined &&
-        communityPostRef(material.source.url, communityChatId) !== undefined
-      ) {
-        keyboard.text(
-          editMaterialTextLabel,
-          materialsEditTextData(origin, token, materialToken),
-        );
-      }
     } else {
       keyboard.text(
         buttonText(title),
