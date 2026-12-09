@@ -90,6 +90,7 @@ describe("висящие вопросы формы", () => {
     await direct.createDraftAsAdmin(adminId, meetupId);
     await person.opensLink(meetupId);
     await person.presses("🛠 Управление");
+    await person.presses("Редактировать");
     await person.presses("Место");
 
     wire.restart();
