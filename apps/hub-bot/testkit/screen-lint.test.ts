@@ -348,7 +348,7 @@ describe("inspectCall", () => {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [key("Публикация"), key("Завершить или отменить")],
+            [key("🔕 Отписаться"), key("⚙️ Уведомления сходки")],
             [key("‹ Сходки")],
           ],
         },

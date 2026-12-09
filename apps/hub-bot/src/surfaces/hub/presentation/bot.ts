@@ -598,15 +598,15 @@ import {
   archiveScreen,
   cardScreen,
   draftScreen,
-  finishScreen,
   hiddenScreen,
   materialsScreen,
   materialTitle,
+  meetupEditScreen,
   meetupManageScreen,
   meetupNotificationsLabel,
+  meetupStatusScreen,
   meetupsScreen,
   meetupTitleLabel,
-  publicationScreen,
   publishChoiceKeyboard,
   publishConfirmScreen,
   stateConfirmScreen,
@@ -5833,6 +5833,7 @@ async function handleCallback(
     }
     if (
       action.kind === "manage-open" ||
+      action.kind === "manage-edit" ||
       action.kind === "manage-field" ||
       action.kind === "manage-draft" ||
       action.kind === "manage-publication" ||
@@ -5898,8 +5899,29 @@ async function handleCallback(
       }
       if (action.kind === "manage-open") {
         // «Управление» открывается и у отменённой сходки (PER-910): там
-        // остаются рассылка и состав.
-        await showScreen(ctx, meetupManageScreen(meetup, communityToday(ctx)));
+        // остаются анонсы и рассылка с составом. Текст экрана — полная
+        // карточка без постеров, поэтому люди и строка аукциона идут те же,
+        // что у карточки (PER-937).
+        await showScreen(
+          ctx,
+          meetupManageScreen({
+            meetup,
+            ...(current.people === undefined ? {} : { people: current.people }),
+            ...(current.auction?.kind === "open" &&
+            current.auction.auction !== undefined
+              ? { auction: current.auction.auction }
+              : {}),
+            today: communityToday(ctx),
+            ...(ctx.communityTimeZone === undefined
+              ? {}
+              : { timeZone: ctx.communityTimeZone }),
+            announce: ctx.announceEnabled === true,
+          }),
+        );
+      } else if (action.kind === "manage-edit") {
+        // «Редактировать» — подэкран четырёх полей (PER-937); вопросы полей
+        // прежние и возвращают в «Управление».
+        await showScreen(ctx, meetupEditScreen(meetup));
       } else if (action.kind === "manage-field") {
         await renderFormResult(
           ctx,
@@ -5959,7 +5981,9 @@ async function handleCallback(
           runtime.presentation ?? "rich",
         );
       } else if (action.kind === "manage-publication") {
-        await showScreen(ctx, publicationScreen(meetup, communityToday(ctx)));
+        // «Статус и публикация» (PER-937): публикация сверху, завершение и
+        // отмена снизу. Старые данные «Публикации» ведут сюда же.
+        await showScreen(ctx, meetupStatusScreen(meetup, communityToday(ctx)));
       } else if (
         action.kind === "manage-finish" &&
         meetup.lifecycle !== "planned"
@@ -5975,7 +5999,9 @@ async function handleCallback(
           exitToCard(token),
         );
       } else if (action.kind === "manage-finish") {
-        await showScreen(ctx, finishScreen(meetup));
+        // Старые данные «Завершить или отменить» открывают объединённый экран
+        // «Статус и публикация» (PER-937).
+        await showScreen(ctx, meetupStatusScreen(meetup, communityToday(ctx)));
       } else if (
         action.kind === "manage-cancel" &&
         meetup.lifecycle === "held"
@@ -7021,11 +7047,25 @@ async function handleCallback(
         current.meetup.visibility !== "visible" ||
         current.meetup.lifecycle === "cancelled"
       ) {
-        await showRefusal(
-          ctx,
-          "Анонсировать можно только опубликованную, не отменённую сходку, материалами которой ты управляешь.",
-          exitToCard(action.token),
-        );
+        // У отменённой сходки «Анонсы» остались в «Управлении» (PER-937):
+        // новый анонс там недоступен, а существующие правятся в «Материалах»
+        // до экрана списка анонсов PER-940.
+        if (
+          current.viewer?.manages === true &&
+          current.meetup.lifecycle === "cancelled"
+        ) {
+          await showRefusal(
+            ctx,
+            "Новый анонс отменённой сходки опубликовать нельзя. Существующие анонсы правятся в «Материалах» сходки.",
+            exitToMeetupManage(action.token),
+          );
+        } else {
+          await showRefusal(
+            ctx,
+            "Анонсировать можно только опубликованную, не отменённую сходку, материалами которой ты управляешь.",
+            exitToCard(action.token),
+          );
+        }
         outcome = {
           level: "info",
           message: "meetup announcement entry rejected",
@@ -10907,7 +10947,10 @@ async function openMeetupExtensions(
       extensionsScreen({
         meetup: result.meetup,
         auction: result.auction,
-        manageable: canRunAuctions(person),
+        // Модель прав M2 (PER-937): включение аукциона показывает и объясняет
+        // только тому, кто ведёт эту сходку и держит право вести аукцион.
+        manageable: result.viewer?.manages ?? false,
+        canRunAuctions: canRunAuctions(person),
         ...(runtime.hall === undefined ? {} : { hall: runtime.hall }),
       }),
     );
@@ -16372,13 +16415,6 @@ async function renderMeetupCard(
       people: result.people,
       subscribed: result.subscribed,
       manageable: result.viewer?.manages ?? false,
-      // Анонс (PER-925, ADR-087 п. 2): тот же круг, что правит материалы, и
-      // только сходка, которую видит весь чат. Без чата входа нет.
-      announce:
-        ctx.announceEnabled === true &&
-        (result.viewer?.manages ?? false) &&
-        result.meetup.visibility === "visible" &&
-        result.meetup.lifecycle !== "cancelled",
       administrator: result.viewer?.administrator ?? false,
       presentation,
       today: communityToday(ctx),
@@ -18529,6 +18565,7 @@ function callbackUseCase(
     | "create-meetup"
     | "publish-meetup"
     | "manage-open"
+    | "manage-edit"
     | "manage-field"
     | "manage-draft"
     | "manage-publication"
@@ -18717,6 +18754,7 @@ function callbackUseCase(
     case "manage-group":
       return "create_meetup";
     case "manage-open":
+    case "manage-edit":
     case "manage-field":
     case "manage-publication":
     case "manage-finish":

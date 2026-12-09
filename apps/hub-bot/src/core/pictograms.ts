@@ -134,7 +134,9 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   // Знак листания стоит один, без слова: подпись «◀️ пред» вне словаря.
   [pictogram.previous]: [],
   [pictogram.next]: [],
-  [pictogram.settings]: ["Уведомления сходки"],
+  // Короткая подпись — у ряда подписки карточки ведущего (PER-937): четыре
+  // ряда карточки не вмещают «Уведомления сходки» рядом с «Отписаться».
+  [pictogram.settings]: ["Уведомления сходки", "Уведомления"],
   [pictogram.price]: [
     "Цена: ",
     "Стартовая цена: ",

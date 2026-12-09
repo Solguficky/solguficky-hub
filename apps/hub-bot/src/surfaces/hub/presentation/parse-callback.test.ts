@@ -312,6 +312,11 @@ describe("callback parser", () => {
       token,
       field: "description",
     });
+    // «Редактировать» — свой подэкран (PER-937).
+    expect(parseCallback(`v1:manage:fields:${token}`)).toEqual({
+      kind: "manage-edit",
+      token,
+    });
     expect(parseCallback(callbacks[2])).toEqual({
       kind: "manage-publication",
       token,

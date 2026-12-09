@@ -334,23 +334,36 @@ function previewMessage(
 }
 
 describe("анонс сходки в чате сообщества", () => {
-  it("вход на карточке есть только у того, кто правит материалы, и только у опубликованной неотменённой сходки", async () => {
-    const hasEntry = (calls: readonly RecordedCall[]): boolean =>
-      calls.some((call) => JSON.stringify(call.payload).includes("v1:ma:an:"));
-    const allowed = setup();
-    await allowed.bot.handleUpdate(callbackUpdate(`v1:view:${allowed.token}`));
-    expect(hasEntry(allowed.calls)).toBe(true);
+  // PER-937: вход «Анонсы» живёт в «Управлении» сходкой, а не на карточке, и
+  // у отменённой сходки он остаётся честным ответом «новый недоступен».
+  const hasEntry = (calls: readonly RecordedCall[]): boolean =>
+    calls.some((call) => JSON.stringify(call.payload).includes("v1:ma:an:"));
+  const entryOnManagement = async (
+    h: ReturnType<typeof setup>,
+  ): Promise<boolean> => {
+    await h.bot.handleUpdate(callbackUpdate(`v1:manage:open:${h.token}`));
+    return hasEntry(h.calls);
+  };
 
-    for (const variant of [
-      { rights: [] },
-      { initial: meetupOf({ visibility: "hidden" }) },
-      { initial: meetupOf({ lifecycle: "cancelled" }) },
-      { withChat: false },
-    ]) {
-      const h = setup(variant);
-      await h.bot.handleUpdate(callbackUpdate(`v1:view:${h.token}`));
-      expect(hasEntry(h.calls)).toBe(false);
-    }
+  it("вход в «Управлении» есть только у того, кто ведёт сходку, и только у опубликованной или отменённой", async () => {
+    expect(await entryOnManagement(setup())).toBe(true);
+    expect(
+      await entryOnManagement(
+        setup({ initial: meetupOf({ lifecycle: "cancelled" }) }),
+      ),
+    ).toBe(true);
+    expect(
+      await entryOnManagement(
+        setup({ initial: meetupOf({ visibility: "hidden" }) }),
+      ),
+    ).toBe(false);
+    expect(await entryOnManagement(setup({ withChat: false }))).toBe(false);
+    expect(await entryOnManagement(setup({ rights: [] }))).toBe(false);
+
+    // Карточка кнопку больше не несёт — её ряд освободился под четыре ряда.
+    const card = setup();
+    await card.bot.handleUpdate(callbackUpdate(`v1:view:${card.token}`));
+    expect(hasEntry(card.calls)).toBe(false);
   });
 
   it("пост уходит от бота с подписью и кнопкой в бот, материал ведёт на него", async () => {

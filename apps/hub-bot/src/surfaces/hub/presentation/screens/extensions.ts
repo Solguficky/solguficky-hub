@@ -55,16 +55,20 @@ const auctionLabel = marked(pictogram.auction, "Аукцион");
 const enableLabel = adminLabel("Включить аукцион");
 
 /**
- * Меню «Расширения» сходки. Включённый аукцион открывает свой корень;
- * держателю права вести аукцион у невключённого — «Включить аукцион»,
- * кроме отменённой сходки. Auction не ответил — меню говорит об этом с
+ * Меню «Расширения» сходки. Включённый аукцион открывает свой корень; включать
+ * его может только тот, кто держит право вести аукцион **и** ведёт эту сходку
+ * (модель прав M2, PER-937) — организатор без права и держатель права вне
+ * состава получают объяснение. Auction не ответил — меню говорит об этом с
  * повтором и не показывает ни входа, ни включения по догадке.
  */
 export function extensionsScreen(view: {
   meetup: MeetupSnapshot;
   // Нет — бот без Auction или человек, за которого Auction не зовут.
   auction?: MeetupAuctionView | undefined;
+  /** Смотрящий ведёт эту сходку: организатор из состава или администратор. */
   manageable: boolean;
+  /** Смотрящий держит право вести аукцион (`run_auctions`). */
+  canRunAuctions: boolean;
   // Стрим и экран финала (PER-825). Нет — кнопок нет.
   hall?: HallLinks;
 }): ShownScreen {
@@ -92,12 +96,29 @@ export function extensionsScreen(view: {
     keyboard.text(retryLabel, extensionsData(token)).row();
   } else if (
     auction?.kind === "none" &&
+    meetup.lifecycle !== "cancelled" &&
     view.manageable &&
-    meetup.lifecycle !== "cancelled"
+    view.canRunAuctions
   ) {
     line =
       "Аукцион у сходки не включён. Включи его, чтобы добавить лоты и открыть торги.";
     keyboard.text(enableLabel, `v1:manage:auction:${token}`).row();
+  } else if (
+    auction?.kind === "none" &&
+    meetup.lifecycle !== "cancelled" &&
+    view.manageable
+  ) {
+    // Организатор ведёт сходку, но права вести аукцион у него нет.
+    line =
+      "Аукцион у сходки не включён. Включать и вести аукцион может только держатель права вести аукцион — попроси администратора выдать его.";
+  } else if (
+    auction?.kind === "none" &&
+    meetup.lifecycle !== "cancelled" &&
+    view.canRunAuctions
+  ) {
+    // Право есть, но эта сходка ведётся другими.
+    line =
+      "Аукцион у сходки не включён. Включать аукцион может только организатор этой сходки или администратор.";
   } else {
     line = "У этой сходки пока нет расширений.";
   }
