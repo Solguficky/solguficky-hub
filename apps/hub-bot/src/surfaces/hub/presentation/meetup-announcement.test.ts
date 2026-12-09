@@ -201,7 +201,19 @@ function callbackUpdateAs(
   return update as Update;
 }
 
-function replyUpdate(text: string, replyMessageId: number): Update {
+type TestEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+  custom_emoji_id?: string;
+};
+
+function replyUpdate(
+  text: string,
+  replyMessageId: number,
+  entities?: readonly TestEntity[],
+): Update {
   return {
     update_id: 3,
     message: {
@@ -210,6 +222,7 @@ function replyUpdate(text: string, replyMessageId: number): Update {
       chat: { id: 42, type: "private", first_name: "tester" },
       from: { id: 42, is_bot: false, first_name: "Организатор" },
       text,
+      ...(entities === undefined ? {} : { entities }),
       reply_to_message: {
         message_id: replyMessageId,
         date: 0,
@@ -291,14 +304,31 @@ async function openConfirmation(harness: ReturnType<typeof setup>) {
   return findData(harness.calls, "v1:ma:cf:");
 }
 
-function previewMessage(): Record<string, unknown> {
+function customEmojiRefusal(): GrammyError {
+  return new GrammyError(
+    "Bad Request: CUSTOM_EMOJI_NOT_ALLOWED",
+    {
+      ok: false,
+      error_code: 400,
+      description: "CUSTOM_EMOJI_NOT_ALLOWED",
+    },
+    "sendMessage",
+    {},
+  );
+}
+
+function previewMessage(
+  text = body,
+  entities?: readonly TestEntity[],
+): Record<string, unknown> {
   return {
     text: "Подтверждение",
     reply_to_message: {
       message_id: 5,
       date: 100,
       from: { id: botInfo.id, is_bot: true, first_name: "stub" },
-      text: body,
+      text,
+      ...(entities === undefined ? {} : { entities }),
     },
   };
 }
@@ -362,6 +392,211 @@ describe("анонс сходки в чате сообщества", () => {
       ),
     ).toBe(true);
     expect(h.provenance).toHaveLength(1);
+  });
+
+  it("оформление автора проходит предпросмотр и публикацию", async () => {
+    const h = setup();
+    const text = "жирно\nцитата и ссылка 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 5 },
+      { type: "blockquote", offset: 6, length: 6 },
+      { type: "text_link", offset: 15, length: 6, url: "https://e.org" },
+      {
+        type: "custom_emoji",
+        offset: 22,
+        length: 2,
+        custom_emoji_id: "5368324170671202286",
+      },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+
+    const html =
+      '<b>жирно</b>\n<blockquote>цитата</blockquote> и <a href="https://e.org">ссылка</a> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>';
+    const preview = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { text?: string }).text === html,
+    );
+    expect(preview).toBeDefined();
+    const previewPayload = preview?.payload as { parse_mode?: string };
+    expect(previewPayload.parse_mode).toBe("HTML");
+
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(confirm, previewMessage(text, entities)),
+    );
+    const post = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(post).toBeDefined();
+    const postPayload = post?.payload as { text?: string };
+    expect(postPayload.text).toBe(`<b>tester:</b>\n\n${html}`);
+    expect(h.attachRequests).toHaveLength(1);
+  });
+
+  it("показывает предпросмотр базовыми emoji, если Telegram не принял custom emoji", async () => {
+    let failed = false;
+    const h = setup({
+      respond: (method, payload) => {
+        const text = (payload as { text?: string }).text ?? "";
+        if (method === "sendMessage" && text.includes("<tg-emoji") && !failed) {
+          failed = true;
+          return customEmojiRefusal();
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+
+    const previews = h.calls
+      .filter(
+        (call) =>
+          call.method === "sendMessage" &&
+          (call.payload as { chat_id?: number }).chat_id !== communityChatId,
+      )
+      .map((call) => (call.payload as { text?: string }).text)
+      .filter((each) => each?.includes("Игры"));
+    expect(previews).toEqual([
+      '<b>Игры</b> <tg-emoji emoji-id="1">🎲</tg-emoji>',
+      "<b>Игры</b> 🎲",
+    ]);
+    expect(
+      h.records.some(
+        (record) =>
+          record.message === "announcement custom emoji fallback" &&
+          record.fields.operation === "publish preview",
+      ),
+    ).toBe(true);
+
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirm,
+        previewMessage(
+          text,
+          entities.filter((entity) => entity.type !== "custom_emoji"),
+        ),
+      ),
+    );
+    const post = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(post).toBeDefined();
+    const postPayload = post?.payload as { text?: string };
+    expect(postPayload.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(h.attachRequests).toHaveLength(1);
+  });
+
+  it("подтверждает предпросмотр, если Telegram молча снял custom emoji", async () => {
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "sendMessage" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji")
+        ) {
+          return {
+            message_id: 77,
+            date: 0,
+            chat: { id: 42, type: "private", first_name: "tester" },
+            text: "Игры 🎲",
+            entities: [{ type: "bold", offset: 0, length: 4 }],
+          };
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirm,
+        previewMessage(text, [{ type: "bold", offset: 0, length: 4 }]),
+      ),
+    );
+    const post = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(post).toBeDefined();
+    const postPayload = post?.payload as { text?: string };
+    expect(postPayload.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(h.attachRequests).toHaveLength(1);
+  });
+
+  it("повторяет публикацию без custom emoji, если Telegram его не принял", async () => {
+    let communitySends = 0;
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "sendMessage" &&
+          (payload as { chat_id?: number }).chat_id === communityChatId
+        ) {
+          communitySends += 1;
+          if (communitySends === 1) return customEmojiRefusal();
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(confirm, previewMessage(text, entities)),
+    );
+
+    const posts = h.calls.filter(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(posts).toHaveLength(2);
+    const firstPost = posts[0]?.payload as { text?: string };
+    const secondPost = posts[1]?.payload as { text?: string };
+    expect(firstPost.text).toContain('<tg-emoji emoji-id="1">🎲</tg-emoji>');
+    expect(secondPost.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(h.attachRequests).toHaveLength(1);
   });
 
   it("двойное нажатие, повтор после таймаута и повторная доставка update не дают второго поста и материала", async () => {

@@ -199,6 +199,14 @@ function callbackUpdate(
   } as Update;
 }
 
+type TestEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string;
+  custom_emoji_id?: string;
+};
+
 function replyUpdate(
   text: string,
   replyMessageId: number,
@@ -206,6 +214,7 @@ function replyUpdate(
   replyMarkup?: {
     inline_keyboard: { text: string; callback_data: string }[][];
   },
+  entities?: readonly TestEntity[],
 ): Update {
   return {
     update_id: 3,
@@ -215,6 +224,7 @@ function replyUpdate(
       chat: { id: fromId, type: "private", first_name: "tester" },
       from: { id: fromId, is_bot: false, first_name: editorName },
       text,
+      ...(entities === undefined ? {} : { entities }),
       reply_to_message: {
         message_id: replyMessageId,
         date: 0,
@@ -248,7 +258,10 @@ function lastQuestionId(calls: readonly RecordedCall[]): number {
   return 100 + index + 1;
 }
 
-function previewMessage(text = body): Record<string, unknown> {
+function previewMessage(
+  text = body,
+  entities?: readonly TestEntity[],
+): Record<string, unknown> {
   return {
     text: "Подтверждение",
     reply_to_message: {
@@ -256,6 +269,7 @@ function previewMessage(text = body): Record<string, unknown> {
       date: 100,
       from: { id: botInfo.id, is_bot: true, first_name: "stub" },
       text,
+      ...(entities === undefined ? {} : { entities }),
     },
   };
 }
@@ -300,16 +314,20 @@ async function openConfirmationFor(
   h: ReturnType<typeof setup>,
   materialToken: string,
   answer = body,
+  entities?: readonly TestEntity[],
+  previewEntities = entities,
 ): Promise<(text?: string) => Update> {
   await h.bot.handleUpdate(
     callbackUpdate(`v1:mm:et:${h.token}:${materialToken}`),
   );
   const questionId = lastQuestionId(h.calls);
-  await h.bot.handleUpdate(replyUpdate(answer, questionId));
+  await h.bot.handleUpdate(
+    replyUpdate(answer, questionId, 42, undefined, entities),
+  );
   const frame = lastEditConfirm(h.calls);
   return (text = answer) =>
     callbackUpdate(frame.data, {
-      ...previewMessage(text),
+      ...previewMessage(text, previewEntities),
       message_id: frame.messageId,
     });
 }
@@ -351,6 +369,158 @@ describe("meetup announcement text edit (PER-926)", () => {
         ([request]) =>
           request.intent !== "attach-material" &&
           request.intent !== "remove-material",
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the author's formatting through preview and edit", async () => {
+    const h = setup();
+    const text = "жирно\nцитата и ссылка";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 5 },
+      { type: "blockquote", offset: 6, length: 6 },
+      { type: "text_link", offset: 15, length: 6, url: "https://e.org" },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    const html =
+      '<b>жирно</b>\n<blockquote>цитата</blockquote> и <a href="https://e.org">ссылка</a>';
+    const preview = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { text?: string }).text === html,
+    );
+    expect(preview).toBeDefined();
+    const previewPayload = preview?.payload as { parse_mode?: string };
+    expect(previewPayload.parse_mode).toBe("HTML");
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(1);
+    const editPayload = edits[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(`<b>${recordedSignature}:</b>\n\n${html}`);
+  });
+
+  it("carries custom emoji through preview and edit", async () => {
+    const h = setup();
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "5368324170671202286",
+      },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    await h.bot.handleUpdate(confirm());
+    const editPayload = editCalls(h.calls)[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>`,
+    );
+  });
+
+  it("confirms an edit preview where Telegram silently dropped custom emoji", async () => {
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "sendMessage" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji")
+        ) {
+          return {
+            message_id: 77,
+            date: 0,
+            chat: { id: 42, type: "private", first_name: "tester" },
+            text: "Игры 🎲",
+            entities: [{ type: "bold", offset: 0, length: 4 }],
+          };
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+      [{ type: "bold", offset: 0, length: 4 }],
+    );
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(1);
+    const editPayload = edits[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
+    );
+    expect(
+      h.records.some(
+        (record) => record.message === "material text edit confirmed",
+      ),
+    ).toBe(true);
+  });
+
+  it("falls back to the base emoji when Telegram refuses custom emoji on edit", async () => {
+    let failed = false;
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "editMessageText" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji") &&
+          !failed
+        ) {
+          failed = true;
+          return telegramError("CUSTOM_EMOJI_NOT_ALLOWED");
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+    );
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(2);
+    const firstEdit = edits[0]?.payload as { text?: string };
+    const secondEdit = edits[1]?.payload as { text?: string };
+    expect(firstEdit.text).toContain("<tg-emoji");
+    expect(secondEdit.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
+    );
+    expect(
+      h.records.some(
+        (record) => record.message === "material text edit confirmed",
       ),
     ).toBe(true);
   });

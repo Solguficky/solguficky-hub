@@ -3,16 +3,21 @@ import { describe, expect, it } from "vitest";
 import {
   announcementBodyCheck,
   announcementFits,
+  announcementHtml,
   announcementKey,
   announcementMaterialId,
   announcementPostText,
   announcementPrint,
+  announcementPrintOfMessage,
   communityMessageLink,
   communityRightsError,
   createAnnouncementPosts,
+  customEmojiError,
   isCommunitySupergroup,
   parseCommunityPostLink,
   postTooLongError,
+  withCustomEmojiFallback,
+  withoutCustomEmoji,
 } from "./meetup-announcement.js";
 
 const meetupId = "01800000-0000-7000-8000-000000000001";
@@ -21,6 +26,15 @@ function tooLong(): GrammyError {
   return new GrammyError(
     "Bad Request: message is too long",
     { ok: false, error_code: 400, description: "message is too long" },
+    "sendMessage",
+    {},
+  );
+}
+
+function refusal(description: string): GrammyError {
+  return new GrammyError(
+    `Bad Request: ${description}`,
+    { ok: false, error_code: 400, description },
     "sendMessage",
     {},
   );
@@ -42,17 +56,21 @@ describe("анонс сходки в чат сообщества", () => {
     expect(announcementMaterialId("other", "key000000001")).not.toBe(first);
   });
 
-  it("пост несёт подпись организатора и экранированный текст", () => {
-    expect(announcementPostText("Иван <Иванов>", "Сходка & <друзья>")).toBe(
-      "<b>Иван &lt;Иванов&gt;:</b>\n\nСходка &amp; &lt;друзья&gt;",
-    );
+  it("пост несёт подпись организатора, а тело уже HTML", () => {
+    expect(
+      announcementPostText("Иван <Иванов>", "Сходка &amp; &lt;друзья&gt;"),
+    ).toBe("<b>Иван &lt;Иванов&gt;:</b>\n\nСходка &amp; &lt;друзья&gt;");
   });
 
-  it("предел считается по собранному посту, а не по телу", () => {
+  it("предел считается по видимому тексту, а не по длине HTML", () => {
     expect(announcementFits("Иван", "анонс")).toBe(true);
     expect(announcementFits("Иван", "x".repeat(4096))).toBe(false);
+    expect(announcementFits("Иван", `<b>${"x".repeat(4000)}</b>`)).toBe(true);
     // Telegram считает длину после разбора entities: `&amp;` в счёт не идёт.
-    expect(announcementFits("Иван", "&".repeat(2040))).toBe(true);
+    expect(announcementFits("Иван", "&amp;".repeat(2040))).toBe(true);
+    // 🎲 — суррогатная пара: две единицы UTF-16, как считает Telegram.
+    expect(announcementFits("Иван", "🎲".repeat(2044))).toBe(true);
+    expect(announcementFits("Иван", "🎲".repeat(2045))).toBe(false);
   });
 
   it("отпечаток текста короток и следует за текстом", () => {
@@ -128,11 +146,173 @@ describe("анонс сходки в чат сообщества", () => {
   it("текст анонса проверяется теми же пределами, что и рассылка", () => {
     expect(announcementBodyCheck("  анонс  ")).toEqual({
       kind: "ok",
-      body: "анонс",
+      html: "анонс",
     });
     expect(announcementBodyCheck("   ")).toEqual({ kind: "empty" });
     expect(announcementBodyCheck("x".repeat(4097))).toEqual({
       kind: "too-long",
     });
+  });
+
+  it("переводит поддерживаемые сущности в HTML и сохраняет перенос", () => {
+    expect(
+      announcementBodyCheck("жирный\nцитата", [
+        { type: "bold", offset: 0, length: 6 },
+        { type: "blockquote", offset: 7, length: 6 },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: "<b>жирный</b>\n<blockquote>цитата</blockquote>",
+    });
+    expect(
+      announcementBodyCheck("ссылка", [
+        {
+          type: "text_link",
+          offset: 0,
+          length: 6,
+          url: "https://e.org/?a=1&b",
+        },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: '<a href="https://e.org/?a=1&amp;b">ссылка</a>',
+    });
+  });
+
+  it("экранирует набранные символы разметки", () => {
+    expect(announcementBodyCheck("5 < 7 & 8 > 3")).toEqual({
+      kind: "ok",
+      html: "5 &lt; 7 &amp; 8 &gt; 3",
+    });
+  });
+
+  it("считает смещения в UTF-16 и обрезает пробелы вместе с сущностями", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({ kind: "ok", html: "🎲 <b>Игры</b>" });
+    expect(
+      announcementBodyCheck("  жирно  ", [
+        { type: "bold", offset: 2, length: 5 },
+      ]),
+    ).toEqual({ kind: "ok", html: "<b>жирно</b>" });
+  });
+
+  it("custom emoji идёт через tg-emoji, сохраняя базовый символ", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        {
+          type: "custom_emoji",
+          offset: 0,
+          length: 2,
+          custom_emoji_id: "5368324170671202286",
+        },
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({
+      kind: "ok",
+      html: '<tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji> <b>Игры</b>',
+    });
+  });
+
+  it("custom emoji без id остаётся обычным символом", () => {
+    expect(
+      announcementBodyCheck("🎲 Игры", [
+        { type: "custom_emoji", offset: 0, length: 2 },
+        { type: "bold", offset: 3, length: 4 },
+      ]),
+    ).toEqual({ kind: "ok", html: "🎲 <b>Игры</b>" });
+  });
+
+  it("предел считает видимый текст без tg-emoji", () => {
+    expect(
+      announcementFits(
+        "Иван",
+        '<tg-emoji emoji-id="1">🎲</tg-emoji>'.repeat(2044),
+      ),
+    ).toBe(true);
+    expect(
+      announcementFits(
+        "Иван",
+        '<tg-emoji emoji-id="1">🎲</tg-emoji>'.repeat(2045),
+      ),
+    ).toBe(false);
+  });
+
+  it("считает отпечаток по фактическому сообщению, а не по отправленному HTML", () => {
+    const sent = '<b>Игры</b> <tg-emoji emoji-id="1">🎲</tg-emoji>';
+    const returned = {
+      text: "Игры 🎲",
+      entities: [{ type: "bold", offset: 0, length: 4 }],
+    };
+    expect(announcementPrintOfMessage(returned, sent)).toBe(
+      announcementPrint(announcementHtml(returned.text, returned.entities)),
+    );
+    expect(announcementPrintOfMessage(returned, sent)).not.toBe(
+      announcementPrint(sent),
+    );
+    // Telegram нормализовал URL: отпечаток следует за ответом.
+    const normalized = {
+      text: "тут",
+      entities: [
+        { type: "text_link", offset: 0, length: 3, url: "https://e.org/" },
+      ],
+    };
+    expect(
+      announcementPrintOfMessage(normalized, '<a href="https://e.org">тут</a>'),
+    ).toBe(announcementPrint('<a href="https://e.org/">тут</a>'));
+    // Порядок entities другой, а разметка та же: отпечаток не меняется.
+    const reordered = {
+      text: "x",
+      entities: [
+        { type: "italic", offset: 0, length: 1 },
+        { type: "bold", offset: 0, length: 1 },
+      ],
+    };
+    expect(announcementPrintOfMessage(reordered, "<b><i>x</i></b>")).toBe(
+      announcementPrint("<b><i>x</i></b>"),
+    );
+    // Текста нет — остаётся отправленный HTML.
+    expect(announcementPrintOfMessage({}, sent)).toBe(announcementPrint(sent));
+  });
+
+  it("узнаёт отказ Telegram по custom emoji и снимает только его теги", () => {
+    for (const description of [
+      "CUSTOM_EMOJI_INVALID",
+      "CUSTOM_EMOJI_NOT_ALLOWED",
+      "CUSTOM_EMOJIS_NOT_ALLOWED",
+      "ENTITY_CUSTOM_EMOJI_INVALID",
+      "PREMIUM_ACCOUNT_REQUIRED",
+      "Bad Request: can't parse entities: custom emoji is not allowed",
+    ]) {
+      expect(customEmojiError(refusal(description))).toBe(true);
+    }
+    expect(customEmojiError(tooLong())).toBe(false);
+    expect(customEmojiError(new Error("CUSTOM_EMOJI_INVALID"))).toBe(false);
+    expect(
+      withoutCustomEmoji(
+        '<b>до</b> <tg-emoji emoji-id="1">🎲</tg-emoji> <i>после</i>',
+      ),
+    ).toBe("<b>до</b> 🎲 <i>после</i>");
+  });
+
+  it("повторяет отправку без custom emoji только на его отказе", async () => {
+    const sent: string[] = [];
+    const fallback = await withCustomEmojiFallback(
+      '<tg-emoji emoji-id="1">🎲</tg-emoji>',
+      async (html) => {
+        sent.push(html);
+        if (sent.length === 1) throw refusal("CUSTOM_EMOJI_NOT_ALLOWED");
+        return "ok";
+      },
+    );
+    expect(fallback.html).toBe("🎲");
+    expect(sent).toEqual(['<tg-emoji emoji-id="1">🎲</tg-emoji>', "🎲"]);
+    await expect(
+      withCustomEmojiFallback("простой", async () => {
+        throw refusal("CUSTOM_EMOJI_NOT_ALLOWED");
+      }),
+    ).rejects.toBeInstanceOf(GrammyError);
   });
 });

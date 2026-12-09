@@ -3,6 +3,11 @@ import { GrammyError } from "grammy";
 import { uuidV7Of } from "../../../core/uuid-v7.js";
 import { checkBroadcastBody } from "../application/broadcasts.js";
 import { fingerprint } from "../application/fingerprint.js";
+import {
+  descriptionHtml,
+  type TelegramMarkupEntity,
+  visibleDescription,
+} from "./description-markup.js";
 import { telegramTextLimit } from "./notification-message.js";
 import { escapeHtml } from "./screens/kit.js";
 
@@ -12,7 +17,93 @@ import { escapeHtml } from "./screens/kit.js";
 // детерминированному id материала и номеру уже опубликованного поста, который
 // бот запомнил между шагами (ADR-087, п. 4).
 
-export const announcementBodyCheck = checkBroadcastBody;
+export type AnnouncementBodyCheck =
+  | { kind: "ok"; html: string }
+  | { kind: "empty" }
+  | { kind: "too-long" }
+  | { kind: "nul" };
+
+/**
+ * Текст ответа анонса с сущностями Telegram — в HTML того же набора, что у
+ * описания сходки. Смещения сущностей — в единицах UTF-16, поэтому срез и
+ * пересчёт идут по тем же индексам строки.
+ */
+export function announcementHtml(
+  text: string,
+  entities: readonly TelegramMarkupEntity[] = [],
+): string {
+  const lead = text.length - text.trimStart().length;
+  const trail = text.length - text.trimEnd().length;
+  const end = Math.max(lead, text.length - trail);
+  const adjusted = entities.flatMap((entity) => {
+    const start = Math.max(entity.offset, lead);
+    const stop = Math.min(entity.offset + entity.length, end);
+    return stop > start
+      ? [{ ...entity, offset: start - lead, length: stop - start }]
+      : [];
+  });
+  return descriptionHtml(text.slice(lead, end), adjusted, {
+    customEmoji: true,
+  });
+}
+
+/**
+ * Проверка тела до предпросмотра: те же правила, что у рассылки (пусто,
+ * предел, NUL), но результат — HTML, а не простой текст.
+ */
+export function announcementBodyCheck(
+  text: string,
+  entities: readonly TelegramMarkupEntity[] = [],
+): AnnouncementBodyCheck {
+  const checked = checkBroadcastBody(text);
+  return checked.kind === "ok"
+    ? { kind: "ok", html: announcementHtml(text, entities) }
+    : checked;
+}
+
+/**
+ * Свои эмодзи в HTML анонса — тег `<tg-emoji emoji-id="…">`. Фолбэк снимает
+ * только эти теги: базовый символ и вся остальная разметка остаются.
+ */
+export function withoutCustomEmoji(html: string): string {
+  return html.replace(/<tg-emoji[^>]*>|<\/tg-emoji>/g, "");
+}
+
+/**
+ * Отказ Telegram по недоступности custom emoji: истёк Premium владельца,
+ * ограничение целевого чата или недопустимый id. Коды в ответах разные
+ * (`CUSTOM_EMOJI_INVALID`, `CUSTOM_EMOJIS_NOT_ALLOWED`,
+ * `ENTITY_CUSTOM_EMOJI_INVALID`, `PREMIUM_ACCOUNT_REQUIRED`), поэтому смотрим
+ * на описание, а не на одно значение.
+ */
+export function customEmojiError(cause: unknown): boolean {
+  return (
+    cause instanceof GrammyError &&
+    /(?:custom[ _-]?emoji|tg-emoji|tg:\/\/emoji|emoji-id|premium_account_required)/i.test(
+      cause.description,
+    )
+  );
+}
+
+/**
+ * Отправка с явным фолбэком: если Telegram отказал из-за custom emoji, тот же
+ * текст уходит ещё раз без тегов `<tg-emoji>`, с базовыми символами. Отказ,
+ * не связанный с custom emoji, и отказ повторной отправки пробрасываются.
+ */
+export async function withCustomEmojiFallback<T>(
+  html: string,
+  send: (html: string) => Promise<T>,
+  onFallback?: (cause: unknown) => void,
+): Promise<{ value: T; html: string }> {
+  try {
+    return { value: await send(html), html };
+  } catch (cause) {
+    const fallback = withoutCustomEmoji(html);
+    if (!customEmojiError(cause) || fallback === html) throw cause;
+    onFallback?.(cause);
+    return { value: await send(fallback), html: fallback };
+  }
+}
 
 /** Ключ действия: 12 знаков uuid — 72 бита, в кнопку укладывается с запасом. */
 export function announcementKey(): string {
@@ -85,18 +176,24 @@ export function communityPostRef(
   return Number.isSafeInteger(messageId) ? { chatId, messageId } : undefined;
 }
 
-/** Пост от бота: подпись организатора и свободный текст, разметка HTML. */
-export function announcementPostText(organizer: string, body: string): string {
-  return `<b>${escapeHtml(organizer)}:</b>\n\n${escapeHtml(body)}`;
+/**
+ * Пост от бота: подпись организатора и свободный текст, разметка HTML.
+ * Подпись экранируется, тело уже пришло HTML из `announcementHtml`.
+ */
+export function announcementPostText(organizer: string, html: string): string {
+  return `<b>${escapeHtml(organizer)}:</b>\n\n${html}`;
 }
 
 /**
  * Telegram считает предел по тексту после разбора entities, а не по длине
  * HTML-строки: `<b>` и `&amp;` в счёт не идут, идёт видимый текст. Поэтому
- * проверяем `${organizer}:\n\n${body}`, а экранирование остаётся в посте.
+ * проверяем `${organizer}:\n\n${visible}`, а разметка остаётся в посте.
  */
-export function announcementFits(organizer: string, body: string): boolean {
-  return `${organizer}:\n\n${body}`.length <= telegramTextLimit;
+export function announcementFits(organizer: string, html: string): boolean {
+  return (
+    `${organizer}:\n\n${visibleDescription(withoutCustomEmoji(html))}`.length <=
+    telegramTextLimit
+  );
 }
 
 /** Пост старше предела Telegram: это Permanent-отказ, повтор его не исправит. */
@@ -117,6 +214,26 @@ export function isCommunitySupergroup(chatId: number): boolean {
 /** Отпечаток текста едет в кнопке подтверждения: текст в неё не помещается. */
 export function announcementPrint(body: string): string {
   return fingerprint(body);
+}
+
+/**
+ * Отпечаток подтверждения по фактическому сообщению предпросмотра, а не по
+ * отправленному HTML: Telegram может молча снять `custom_emoji`, нормализовать
+ * URL или порядок `entities`, и подтверждение не должно отказывать зря.
+ * Текста в ответе нет — остаётся отправленный HTML.
+ */
+export function announcementPrintOfMessage(
+  message: {
+    text?: string | undefined;
+    entities?: readonly TelegramMarkupEntity[] | undefined;
+  },
+  fallbackHtml: string,
+): string {
+  return announcementPrint(
+    message.text === undefined
+      ? fallbackHtml
+      : announcementHtml(message.text, message.entities ?? []),
+  );
 }
 
 /** Отказ Telegram, который ADR-087 называет текстом поста. */

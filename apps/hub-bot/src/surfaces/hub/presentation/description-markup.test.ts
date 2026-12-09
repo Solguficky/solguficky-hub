@@ -113,6 +113,71 @@ describe("description markup", () => {
       "<b>x</b></p><blockquote><b>y</b></blockquote><p><b>z</b>",
     );
   });
+
+  it("keeps custom emoji as base text unless the caller asks for tg-emoji", () => {
+    const entities = [
+      {
+        type: "custom_emoji",
+        offset: 0,
+        length: 2,
+        custom_emoji_id: "5368324170671202286",
+      },
+    ];
+    expect(descriptionHtml("🎲 Игры", entities)).toBe("🎲 Игры");
+    expect(descriptionHtml("🎲 Игры", entities, { customEmoji: true })).toBe(
+      '<tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji> Игры',
+    );
+  });
+
+  it("does not parse tg-emoji in a stored description", () => {
+    const raw = '<tg-emoji emoji-id="1">🎲</tg-emoji>';
+    expect(visibleDescription(raw)).toBe(raw);
+    expect(plainDescription(raw)).toBe(
+      "&lt;tg-emoji emoji-id=&quot;1&quot;&gt;🎲&lt;/tg-emoji&gt;",
+    );
+    // Ответ правки сохраняет ручной тег текстом, а не сырым HTML.
+    expect(descriptionEditText(raw)).toBe(
+      "&lt;tg-emoji emoji-id=&quot;1&quot;&gt;🎲&lt;/tg-emoji&gt;",
+    );
+  });
+
+  it("orders tags with the same range deterministically", () => {
+    const bold = { type: "bold", offset: 0, length: 1 };
+    const italic = { type: "italic", offset: 0, length: 1 };
+    const link = {
+      type: "text_link",
+      offset: 0,
+      length: 1,
+      url: "https://e.org",
+    };
+    const quote = { type: "blockquote", offset: 0, length: 1 };
+    expect(descriptionHtml("x", [italic, bold])).toBe(
+      descriptionHtml("x", [bold, italic]),
+    );
+    expect(descriptionHtml("x", [italic, bold])).toBe("<b><i>x</i></b>");
+    expect(descriptionHtml("x", [bold, link])).toBe(
+      descriptionHtml("x", [link, bold]),
+    );
+    expect(descriptionHtml("x", [bold, link])).toBe(
+      '<a href="https://e.org"><b>x</b></a>',
+    );
+    expect(descriptionHtml("x", [bold, quote])).toBe(
+      descriptionHtml("x", [quote, bold]),
+    );
+    expect(descriptionHtml("x", [bold, quote])).toBe(
+      "<blockquote><b>x</b></blockquote>",
+    );
+  });
+
+  it("opens a custom emoji after the emphasis with the same range", () => {
+    const entities = [
+      { type: "custom_emoji", offset: 0, length: 2, custom_emoji_id: "1" },
+      { type: "bold", offset: 0, length: 2 },
+    ];
+    expect(descriptionHtml("🎲", entities, { customEmoji: true })).toBe(
+      '<b><tg-emoji emoji-id="1">🎲</tg-emoji></b>',
+    );
+  });
 });
 
 describe("description source and edit answer (PER-935)", () => {

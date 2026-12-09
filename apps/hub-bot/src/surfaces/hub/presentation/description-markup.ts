@@ -11,7 +11,7 @@ import { escapeHtml } from "./screens/kit.js";
 /** Предел видимого текста описания: запас под заголовок и статус плоской карточки. */
 export const descriptionLimit = 3000;
 
-type InlineTag = "b" | "i" | "u" | "s" | "tg-spoiler" | "code";
+type InlineTag = "b" | "i" | "u" | "s" | "tg-spoiler" | "code" | "tg-emoji";
 type BlockTag = "pre" | "blockquote";
 type Tag = InlineTag | BlockTag | "a";
 
@@ -20,18 +20,31 @@ type Token =
   | { kind: "open"; tag: Tag; html: string }
   | { kind: "close"; tag: Tag };
 
-const entityTags: Partial<Record<MessageEntity["type"], InlineTag | BlockTag>> =
-  {
-    bold: "b",
-    italic: "i",
-    underline: "u",
-    strikethrough: "s",
-    spoiler: "tg-spoiler",
-    code: "code",
-    pre: "pre",
-    blockquote: "blockquote",
-    expandable_blockquote: "blockquote",
-  };
+// Структурный вид entity, которого достаточно переводу в HTML: так разбор
+// предпросмотра может отдать сюда проверенные Zod поля, не притворяясь
+// полным `MessageEntity` из Telegram.
+export type TelegramMarkupEntity = {
+  type: string;
+  offset: number;
+  length: number;
+  url?: string | undefined;
+  custom_emoji_id?: string | undefined;
+};
+
+// `custom_emoji` здесь нет: его тег несёт id сущности, а не имя, и он
+// включается только там, где это разрешено поведением экрана. Описание сходки
+// по-прежнему оставляет свой эмодзи обычным символом.
+const entityTags: Partial<Record<string, InlineTag | BlockTag>> = {
+  bold: "b",
+  italic: "i",
+  underline: "u",
+  strikethrough: "s",
+  spoiler: "tg-spoiler",
+  code: "code",
+  pre: "pre",
+  blockquote: "blockquote",
+  expandable_blockquote: "blockquote",
+};
 
 // Ссылка под текстом — только те схемы, которые Telegram показывает ссылкой:
 // иная схема в `href` — отказ Bot API на всю карточку.
@@ -39,16 +52,52 @@ const linkSchemes = /^(https?|tg|mailto):/i;
 
 type Opening = { tag: Tag; html: string; end: number };
 
-function opening(entity: MessageEntity): Opening | undefined {
+// Порядок открытия тегов с одинаковыми `(offset, length)`: блочные снаружи,
+// листья внутри. Иначе порядок `entities` от Telegram решал бы вложенность,
+// ломал отпечаток предпросмотра и мог вложить `blockquote` в inline-тег.
+const tagRank: Readonly<Record<Tag, number>> = {
+  pre: 0,
+  blockquote: 1,
+  a: 2,
+  b: 3,
+  i: 4,
+  u: 5,
+  s: 6,
+  "tg-spoiler": 7,
+  code: 8,
+  "tg-emoji": 9,
+};
+
+function opening(
+  entity: TelegramMarkupEntity,
+  customEmoji = false,
+): Opening | undefined {
   const end = entity.offset + entity.length;
   if (entity.type === "text_link") {
-    return linkSchemes.test(entity.url)
+    return entity.url !== undefined && linkSchemes.test(entity.url)
       ? { tag: "a", html: `<a href="${escapeHtml(entity.url)}">`, end }
+      : undefined;
+  }
+  if (entity.type === "custom_emoji") {
+    return customEmoji && entity.custom_emoji_id !== undefined
+      ? {
+          tag: "tg-emoji",
+          html: `<tg-emoji emoji-id="${escapeHtml(entity.custom_emoji_id)}">`,
+          end,
+        }
       : undefined;
   }
   const tag = entityTags[entity.type];
   return tag === undefined ? undefined : { tag, html: `<${tag}>`, end };
 }
+
+export type DescriptionMarkupOptions = {
+  /**
+   * Свои эмодзи — `<tg-emoji emoji-id="…">`. По умолчанию они остаются
+   * обычным символом: так ведёт себя описание сходки (PER-902).
+   */
+  customEmoji?: boolean;
+};
 
 type PositionedOpening = { offset: number; open: Opening };
 
@@ -104,7 +153,8 @@ function renderOpenings(
  */
 export function descriptionHtml(
   text: string,
-  entities: readonly MessageEntity[] = [],
+  entities: readonly TelegramMarkupEntity[] = [],
+  options: DescriptionMarkupOptions = {},
 ): string {
   const openings = entities
     .filter(
@@ -114,14 +164,22 @@ export function descriptionHtml(
         entity.offset + entity.length <= text.length,
     )
     .flatMap((entity) => {
-      const open = opening(entity);
+      const open = opening(entity, options.customEmoji === true);
       return open === undefined ? [] : [{ offset: entity.offset, open }];
     })
-    // Внешняя сущность открывается раньше вложенной: при общем начале — длинная.
-    .sort((a, b) => a.offset - b.offset || b.open.end - a.open.end);
+    // Внешняя сущность открывается раньше вложенной: при общем начале — длинная,
+    // при равных границах — по фиксированному рангу тега.
+    .sort(
+      (a, b) =>
+        a.offset - b.offset ||
+        b.open.end - a.open.end ||
+        tagRank[a.open.tag] - tagRank[b.open.tag],
+    );
   return renderOpenings(text, openings, true);
 }
 
+// `tg-emoji` здесь нет намеренно: описание сходки не принимает его из ответа
+// и не отдаёт исходником. Анонс снимает теги до `visibleDescription`.
 const tokenPattern =
   /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
