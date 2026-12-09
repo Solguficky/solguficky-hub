@@ -476,6 +476,13 @@ describe("анонс сходки в чате сообщества", () => {
       '<b>Игры</b> <tg-emoji emoji-id="1">🎲</tg-emoji>',
       "<b>Игры</b> 🎲",
     ]);
+    expect(
+      h.records.some(
+        (record) =>
+          record.message === "announcement custom emoji fallback" &&
+          record.fields.operation === "publish preview",
+      ),
+    ).toBe(true);
 
     const confirm = findData(h.calls, "v1:ma:cf:");
     await h.bot.handleUpdate(
@@ -485,6 +492,55 @@ describe("анонс сходки в чате сообщества", () => {
           text,
           entities.filter((entity) => entity.type !== "custom_emoji"),
         ),
+      ),
+    );
+    const post = h.calls.find(
+      (call) =>
+        call.method === "sendMessage" &&
+        (call.payload as { chat_id?: number }).chat_id === communityChatId,
+    );
+    expect(post).toBeDefined();
+    const postPayload = post?.payload as { text?: string };
+    expect(postPayload.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(h.attachRequests).toHaveLength(1);
+  });
+
+  it("подтверждает предпросмотр, если Telegram молча снял custom emoji", async () => {
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "sendMessage" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji")
+        ) {
+          return {
+            message_id: 77,
+            date: 0,
+            chat: { id: 42, type: "private", first_name: "tester" },
+            text: "Игры 🎲",
+            entities: [{ type: "bold", offset: 0, length: 4 }],
+          };
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(replyUpdate(text, questionId, entities));
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirm,
+        previewMessage(text, [{ type: "bold", offset: 0, length: 4 }]),
       ),
     );
     const post = h.calls.find(

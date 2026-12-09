@@ -3,10 +3,12 @@ import { describe, expect, it } from "vitest";
 import {
   announcementBodyCheck,
   announcementFits,
+  announcementHtml,
   announcementKey,
   announcementMaterialId,
   announcementPostText,
   announcementPrint,
+  announcementPrintOfMessage,
   communityMessageLink,
   communityRightsError,
   createAnnouncementPosts,
@@ -236,6 +238,43 @@ describe("анонс сходки в чат сообщества", () => {
         '<tg-emoji emoji-id="1">🎲</tg-emoji>'.repeat(2045),
       ),
     ).toBe(false);
+  });
+
+  it("считает отпечаток по фактическому сообщению, а не по отправленному HTML", () => {
+    const sent = '<b>Игры</b> <tg-emoji emoji-id="1">🎲</tg-emoji>';
+    const returned = {
+      text: "Игры 🎲",
+      entities: [{ type: "bold", offset: 0, length: 4 }],
+    };
+    expect(announcementPrintOfMessage(returned, sent)).toBe(
+      announcementPrint(announcementHtml(returned.text, returned.entities)),
+    );
+    expect(announcementPrintOfMessage(returned, sent)).not.toBe(
+      announcementPrint(sent),
+    );
+    // Telegram нормализовал URL: отпечаток следует за ответом.
+    const normalized = {
+      text: "тут",
+      entities: [
+        { type: "text_link", offset: 0, length: 3, url: "https://e.org/" },
+      ],
+    };
+    expect(
+      announcementPrintOfMessage(normalized, '<a href="https://e.org">тут</a>'),
+    ).toBe(announcementPrint('<a href="https://e.org/">тут</a>'));
+    // Порядок entities другой, а разметка та же: отпечаток не меняется.
+    const reordered = {
+      text: "x",
+      entities: [
+        { type: "italic", offset: 0, length: 1 },
+        { type: "bold", offset: 0, length: 1 },
+      ],
+    };
+    expect(announcementPrintOfMessage(reordered, "<b><i>x</i></b>")).toBe(
+      announcementPrint("<b><i>x</i></b>"),
+    );
+    // Текста нет — остаётся отправленный HTML.
+    expect(announcementPrintOfMessage({}, sent)).toBe(announcementPrint(sent));
   });
 
   it("узнаёт отказ Telegram по custom emoji и снимает только его теги", () => {

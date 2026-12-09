@@ -315,6 +315,7 @@ async function openConfirmationFor(
   materialToken: string,
   answer = body,
   entities?: readonly TestEntity[],
+  previewEntities = entities,
 ): Promise<(text?: string) => Update> {
   await h.bot.handleUpdate(
     callbackUpdate(`v1:mm:et:${h.token}:${materialToken}`),
@@ -326,7 +327,7 @@ async function openConfirmationFor(
   const frame = lastEditConfirm(h.calls);
   return (text = answer) =>
     callbackUpdate(frame.data, {
-      ...previewMessage(text, entities),
+      ...previewMessage(text, previewEntities),
       message_id: frame.messageId,
     });
 }
@@ -426,6 +427,55 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(editPayload.text).toBe(
       `<b>${recordedSignature}:</b>\n\n<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>`,
     );
+  });
+
+  it("confirms an edit preview where Telegram silently dropped custom emoji", async () => {
+    const h = setup({
+      respond: (method, payload) => {
+        if (
+          method === "sendMessage" &&
+          (payload as { text?: string }).text?.includes("<tg-emoji")
+        ) {
+          return {
+            message_id: 77,
+            date: 0,
+            chat: { id: 42, type: "private", first_name: "tester" },
+            text: "Игры 🎲",
+            entities: [{ type: "bold", offset: 0, length: 4 }],
+          };
+        }
+        return undefined;
+      },
+    });
+    const text = "Игры 🎲";
+    const entities: TestEntity[] = [
+      { type: "bold", offset: 0, length: 4 },
+      {
+        type: "custom_emoji",
+        offset: 5,
+        length: 2,
+        custom_emoji_id: "1",
+      },
+    ];
+    const confirm = await openConfirmationFor(
+      h,
+      h.materialToken,
+      text,
+      entities,
+      [{ type: "bold", offset: 0, length: 4 }],
+    );
+    await h.bot.handleUpdate(confirm());
+    const edits = editCalls(h.calls);
+    expect(edits).toHaveLength(1);
+    const editPayload = edits[0]?.payload as { text?: string };
+    expect(editPayload.text).toBe(
+      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
+    );
+    expect(
+      h.records.some(
+        (record) => record.message === "material text edit confirmed",
+      ),
+    ).toBe(true);
   });
 
   it("falls back to the base emoji when Telegram refuses custom emoji on edit", async () => {

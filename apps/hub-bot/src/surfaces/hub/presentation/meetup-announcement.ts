@@ -191,7 +191,8 @@ export function announcementPostText(organizer: string, html: string): string {
  */
 export function announcementFits(organizer: string, html: string): boolean {
   return (
-    `${organizer}:\n\n${visibleDescription(html)}`.length <= telegramTextLimit
+    `${organizer}:\n\n${visibleDescription(withoutCustomEmoji(html))}`.length <=
+    telegramTextLimit
   );
 }
 
@@ -213,6 +214,26 @@ export function isCommunitySupergroup(chatId: number): boolean {
 /** Отпечаток текста едет в кнопке подтверждения: текст в неё не помещается. */
 export function announcementPrint(body: string): string {
   return fingerprint(body);
+}
+
+/**
+ * Отпечаток подтверждения по фактическому сообщению предпросмотра, а не по
+ * отправленному HTML: Telegram может молча снять `custom_emoji`, нормализовать
+ * URL или порядок `entities`, и подтверждение не должно отказывать зря.
+ * Текста в ответе нет — остаётся отправленный HTML.
+ */
+export function announcementPrintOfMessage(
+  message: {
+    text?: string | undefined;
+    entities?: readonly TelegramMarkupEntity[] | undefined;
+  },
+  fallbackHtml: string,
+): string {
+  return announcementPrint(
+    message.text === undefined
+      ? fallbackHtml
+      : announcementHtml(message.text, message.entities ?? []),
+  );
 }
 
 /** Отказ Telegram, который ADR-087 называет текстом поста. */

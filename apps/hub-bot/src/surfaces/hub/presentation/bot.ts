@@ -270,7 +270,7 @@ import {
   announcementKey,
   announcementMaterialId,
   announcementPostText,
-  announcementPrint,
+  announcementPrintOfMessage,
   communityMessageLink,
   communityPostRef,
   communityRightsError,
@@ -2328,6 +2328,7 @@ async function handleMessage(
       }
       await sendAnnouncementConfirmation(
         ctx,
+        runtime,
         pending.meetupId,
         current.meetup.version,
         checked.html,
@@ -2454,7 +2455,7 @@ async function handleMessage(
       );
       const token = uuidToToken(pending.meetupId);
       const materialToken = uuidToToken(pending.materialId);
-      const print = announcementPrint(preview.html);
+      const print = announcementPrintOfMessage(preview.value, preview.html);
       const confirmation = await ctx.reply(
         [
           heading("Изменить текст анонса?"),
@@ -8664,13 +8665,16 @@ function announceCustomEmojiFallback(
 /** Текст анонса отдельным сообщением и кадр подтверждения под ним. */
 async function sendAnnouncementConfirmation(
   ctx: UpdateContext,
+  runtime: BotRuntime,
   meetupId: string,
   version: number,
   html: string,
   meetupTitle: string,
 ): Promise<void> {
-  const preview = await withCustomEmojiFallback(html, (text) =>
-    ctx.reply(text, { parse_mode: "HTML" }),
+  const preview = await withCustomEmojiFallback(
+    html,
+    (text) => ctx.reply(text, { parse_mode: "HTML" }),
+    announceCustomEmojiFallback(runtime, "publish preview"),
   );
   const token = uuidToToken(meetupId);
   await ctx.reply(
@@ -8685,7 +8689,7 @@ async function sendAnnouncementConfirmation(
           token,
           version,
           announcementKey(),
-          announcementPrint(preview.html),
+          announcementPrintOfMessage(preview.value, preview.html),
         ),
         noData: cancelAnnouncementData(token),
         irreversible: true,

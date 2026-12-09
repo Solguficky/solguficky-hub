@@ -52,6 +52,22 @@ const linkSchemes = /^(https?|tg|mailto):/i;
 
 type Opening = { tag: Tag; html: string; end: number };
 
+// Порядок открытия тегов с одинаковыми `(offset, length)`: блочные снаружи,
+// листья внутри. Иначе порядок `entities` от Telegram решал бы вложенность,
+// ломал отпечаток предпросмотра и мог вложить `blockquote` в inline-тег.
+const tagRank: Readonly<Record<Tag, number>> = {
+  pre: 0,
+  blockquote: 1,
+  a: 2,
+  b: 3,
+  i: 4,
+  u: 5,
+  s: 6,
+  "tg-spoiler": 7,
+  code: 8,
+  "tg-emoji": 9,
+};
+
 function opening(
   entity: TelegramMarkupEntity,
   customEmoji = false,
@@ -151,20 +167,21 @@ export function descriptionHtml(
       const open = opening(entity, options.customEmoji === true);
       return open === undefined ? [] : [{ offset: entity.offset, open }];
     })
-    // Внешняя сущность открывается раньше вложенной: при общем начале — длинная.
-    // Свой эмодзи — лист: при совпадении границ он открывается последним, иначе
-    // `<tg-emoji>` охватил бы жирный и Telegram отверг бы вложенность.
+    // Внешняя сущность открывается раньше вложенной: при общем начале — длинная,
+    // при равных границах — по фиксированному рангу тега.
     .sort(
       (a, b) =>
         a.offset - b.offset ||
         b.open.end - a.open.end ||
-        Number(a.open.tag === "tg-emoji") - Number(b.open.tag === "tg-emoji"),
+        tagRank[a.open.tag] - tagRank[b.open.tag],
     );
   return renderOpenings(text, openings, true);
 }
 
+// `tg-emoji` здесь нет намеренно: описание сходки не принимает его из ответа
+// и не отдаёт исходником. Анонс снимает теги до `visibleDescription`.
 const tokenPattern =
-  /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|<tg-emoji emoji-id="([^"<>]*)">|<\/tg-emoji>|&(?:lt|gt|amp|quot);|[<>&"]/g;
+  /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
 /**
  * Разбор строки как разметки из набора. `undefined` — теги не складываются:
@@ -188,7 +205,7 @@ function parseTokens(
   for (const match of stored.matchAll(tokenPattern)) {
     text(stored.slice(cursor, match.index));
     cursor = match.index + match[0].length;
-    const [whole, slash, tag, href, emojiId] = match;
+    const [whole, slash, tag, href] = match;
     if (tag !== undefined) {
       const name = tag as Tag;
       if (slash === "/") {
@@ -208,13 +225,6 @@ function parseTokens(
     } else if (whole === "</a>") {
       if (stack.pop() !== "a") return undefined;
       result.push({ kind: "close", tag: "a" });
-    } else if (emojiId !== undefined) {
-      if (!nestable(stack, "tg-emoji")) return undefined;
-      stack.push("tg-emoji");
-      result.push({ kind: "open", tag: "tg-emoji", html: whole });
-    } else if (whole === "</tg-emoji>") {
-      if (stack.pop() !== "tg-emoji") return undefined;
-      result.push({ kind: "close", tag: "tg-emoji" });
     } else if (whole.length > 1) {
       text(whole);
     } else if (tolerateBare) {
@@ -251,13 +261,7 @@ function tokens(stored: string): Token[] {
 // нет, блок в блоке — отказ Bot API. Сущности ответа такой не дают, она
 // бывает только в старом описании простым текстом.
 function nestable(stack: readonly Tag[], tag: Tag): boolean {
-  if (
-    stack.includes("code") ||
-    stack.includes("pre") ||
-    stack.includes("tg-emoji")
-  ) {
-    return false;
-  }
+  if (stack.includes("code") || stack.includes("pre")) return false;
   return !(
     (tag === "pre" || tag === "blockquote") &&
     stack.includes("blockquote")
