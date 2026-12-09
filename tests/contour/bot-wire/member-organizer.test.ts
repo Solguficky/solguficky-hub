@@ -67,7 +67,7 @@ describe("сходка участника", () => {
     await author.presses(listedAs(title));
     expect(author.buttons()).toContain("‹ Сходки");
     await author.presses("🛠 Управление");
-    await author.presses("Публикация");
+    await author.presses("Статус и публикация");
     await author.presses("Опубликовать");
     await author.presses("Опубликовать и оповестить");
 
@@ -86,6 +86,7 @@ describe("сходка участника", () => {
     expect(author.sees()).toContain("Ты автор этой сходки");
     const edit = targetOf(author, "🛠 Управление");
     await author.presses("🛠 Управление");
+    await author.presses("Редактировать");
     await author.presses("Название");
     await author.says(`${title} обновлена`);
 
@@ -104,7 +105,7 @@ describe("сходка участника", () => {
     expect(other.person.sees()).toContain(`Организатор: ${nick}`);
     expect(other.person.sees()).toContain(`Автор: ${nick}`);
     expect(other.person.buttons()).not.toContain("🛠 Управление");
-    expect(other.person.buttons()).not.toContain("Написать подписчикам");
+    expect(other.person.buttons()).not.toContain("Рассылка");
 
     // Подделанное нажатие кнопки организатора получает отказ до экрана
     // правки, и сходка не меняется.

@@ -64,7 +64,7 @@ async function meetupOfMember() {
   await author.says("/meetups");
   await author.presses(listedAs(title));
   await author.presses("🛠 Управление");
-  await author.presses("Публикация");
+  await author.presses("Статус и публикация");
   await author.presses("Опубликовать");
   await author.presses("Опубликовать и оповестить");
   const meetupId = meetupIdFromStartLink(author.sees());
@@ -86,7 +86,7 @@ async function meetupOfMember() {
 async function cancels(admin: Person, meetupId: string) {
   await admin.opensLink(meetupId);
   await admin.presses("🛠 Управление");
-  await admin.presses("Завершить или отменить");
+  await admin.presses("Статус и публикация");
   await admin.presses("Отменить сходку");
   await admin.presses("✔️ Да, отменить сходку");
 }

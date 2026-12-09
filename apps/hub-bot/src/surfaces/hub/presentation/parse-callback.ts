@@ -372,10 +372,13 @@ type PlainAction =
   // о новой сходке; отсутствие — оповестить.
   | { kind: "publish-meetup"; token: string; version?: number; silent?: true }
   | { kind: "manage-open"; token: string }
+  // «Редактировать» — подэкран четырёх полей (PER-937).
+  | { kind: "manage-edit"; token: string }
   | { kind: "manage-field"; token: string; field: FormField }
   // Черновик формы создания: без поля — сам экран, с полем — вопрос о нём.
   | { kind: "manage-draft"; token: string; field?: FormField }
-  // «Публикация» и «Завершить или отменить» — подэкраны «Управления» (PER-910).
+  // «Статус и публикация» — объединённый подэкран «Управления» (PER-937);
+  // старые данные `publication` и `finish` ведут в него же.
   | { kind: "manage-publication"; token: string }
   | { kind: "manage-finish"; token: string }
   // «Включить аукцион» в «Расширениях» сходки (PER-307, PER-654). Кнопки
@@ -2824,6 +2827,9 @@ export function parseCallback(raw: unknown): CallbackAction {
   }
   if (parts.length === 4 && parts[2] === "finish") {
     return { kind: "manage-finish", token: token.data };
+  }
+  if (parts.length === 4 && parts[2] === "fields") {
+    return { kind: "manage-edit", token: token.data };
   }
   if (parts.length === 5 && parts[2] === "field") {
     const field = FormFieldSchema.safeParse(parts[4]);

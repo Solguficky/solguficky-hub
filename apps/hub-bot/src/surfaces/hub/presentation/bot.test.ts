@@ -2422,7 +2422,7 @@ describe("presentation adapter", () => {
     });
     expect(buttonLabels(calls[0])).toEqual([
       "Сходки",
-      "Ближайшая сходка",
+      "Ближайшая",
       "Настройки",
       "Помощь",
     ]);
@@ -4892,8 +4892,8 @@ describe("presentation adapter", () => {
 
   // Экран «Управление» и его подэкраны отрисовываются харнессом: линтер
   // видит только отправленные экраны, и без прохода по ним их правила не
-  // проверяются (PER-910).
-  it("opens management and its two sub-screens", async () => {
+  // проверяются (PER-910, PER-937).
+  it("opens management and its sub-screens", async () => {
     const meetup = publishedMeetup();
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
@@ -4911,10 +4911,17 @@ describe("presentation adapter", () => {
       "<b>Управление</b>",
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      '"callback_data":"v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"',
+      '"callback_data":"v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"',
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      '"callback_data":"v1:manage:finish:AZLzpLXGfY6fChssPU5fYA"',
+      '"callback_data":"v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "<b>Редактировать</b>",
     );
 
     await bot.handleUpdate(
@@ -4924,6 +4931,8 @@ describe("presentation adapter", () => {
       "Сходка видна в списке.",
     );
 
+    // Старые данные «Завершить или отменить» из прошлых сообщений открывают
+    // объединённый экран (PER-937).
     await bot.handleUpdate(
       callbackUpdate("v1:manage:finish:AZLzpLXGfY6fChssPU5fYA"),
     );
@@ -4947,9 +4956,7 @@ describe("presentation adapter", () => {
     await bot.handleUpdate(
       callbackUpdate("v1:manage:open:AZLzpLXGfY6fChssPU5fYA"),
     );
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "Написать подписчикам",
-    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Рассылка");
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Организаторы");
     expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain("уже отменена");
 
@@ -9298,23 +9305,19 @@ describe("deferred publication frames", () => {
               text: "Название",
               callback_data: `v1:manage:draft:${draftToken}:title`,
             },
+            {
+              text: "Описание",
+              callback_data: `v1:manage:draft:${draftToken}:description`,
+            },
           ],
           [
             {
               text: "Дата и время",
               callback_data: `v1:manage:draft:${draftToken}:schedule`,
             },
-          ],
-          [
             {
               text: "Место",
               callback_data: `v1:manage:draft:${draftToken}:venue`,
-            },
-          ],
-          [
-            {
-              text: "Описание",
-              callback_data: `v1:manage:draft:${draftToken}:description`,
             },
           ],
           [
@@ -9328,10 +9331,8 @@ describe("deferred publication frames", () => {
               text: "Опубликовать",
               callback_data: `v1:manage:republish:${draftToken}:d`,
             },
-          ],
-          [
             {
-              text: "Опубликовать позже",
+              text: "Отложить",
               callback_data: `v1:manage:publish-later:${draftToken}:d`,
             },
           ],
@@ -9380,6 +9381,10 @@ describe("deferred publication frames", () => {
               {
                 text: "Опубликовать",
                 callback_data: `v1:manage:republish:${draftToken}:d`,
+              },
+              {
+                text: "Отложить",
+                callback_data: `v1:manage:publish-later:${draftToken}:d`,
               },
             ],
           ]),
@@ -9978,7 +9983,7 @@ describe("deferred publication frames", () => {
         ),
       ).toBe(false);
       expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-        `v1:manage:field:${uuidToToken(meetup.id)}:schedule`,
+        "<b>Управление</b>",
       );
     });
 

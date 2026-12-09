@@ -25,6 +25,7 @@ import type {
 import { plainDescription, richDescription } from "../description-markup.js";
 import { communityPostRef } from "../meetup-announcement.js";
 import { uuidToToken } from "../meetup-deep-link.js";
+import { telegramTextLimit } from "../notification-message.js";
 import { announceMeetupData } from "../parse-callback.js";
 import { auctionCancelConsequence, auctionStateLine } from "./auction-stage.js";
 import {
@@ -34,7 +35,6 @@ import {
   dayLabel,
   escapeHtml,
   extensionsData,
-  finishData,
   heading,
   meetupManageData,
   nextRow,
@@ -378,6 +378,11 @@ function cardLines(
   manageable: boolean,
   presentation: "rich" | "plain",
   extensions: readonly string[] = [],
+  /**
+   * `false` — «Управление» показывает то же тело карточки, но статус и момент
+   * публикации у него стоят строкой подменю, и второй раз их нет (PER-937).
+   */
+  includeStatus = true,
 ): string[] {
   const lifecycle =
     meetup.lifecycle === "cancelled"
@@ -387,12 +392,20 @@ function cardLines(
         : "запланирована";
   const visibility = meetup.visibility === "hidden" ? "скрыта" : "видна";
   return [
-    manageable ? `Статус: ${lifecycle}, ${visibility}` : `Статус: ${lifecycle}`,
-    // Назначенный момент стоит сразу под статусом: «скрыта» без него читается
-    // как «черновик забыт», а с ним — как «ждёт публикации».
-    ...(meetup.publishAt === undefined
-      ? []
-      : [`Публикация назначена на ${readableMoment(meetup.publishAt, today)}`]),
+    ...(includeStatus
+      ? [
+          manageable
+            ? `Статус: ${lifecycle}, ${visibility}`
+            : `Статус: ${lifecycle}`,
+          // Назначенный момент стоит сразу под статусом: «скрыта» без него
+          // читается как «черновик забыт», а с ним — как «ждёт публикации».
+          ...(meetup.publishAt === undefined
+            ? []
+            : [
+                `Публикация назначена на ${readableMoment(meetup.publishAt, today)}`,
+              ]),
+        ]
+      : []),
     // Люди стоят под статусом: организаторы, затем автор.
     ...peopleLines(people),
     "",
@@ -429,8 +442,13 @@ function fileMark(
 }
 
 // Строки расширений сходки — блок после «Когда» и «Где»: сейчас одна, строка
-// аукциона (PER-594). Без аукциона блока нет.
-function auctionLines(view: CardView): string[] {
+// аукциона (PER-594). Без аукциона блока нет. Экран «Управление» зовёт её тем
+// же телом карточки (PER-937).
+function auctionLines(view: {
+  auction?: AuctionSummaryView | undefined;
+  timeZone?: string | undefined;
+  today: CommunityDay;
+}): string[] {
   return view.auction === undefined
     ? []
     : [
@@ -441,21 +459,48 @@ function auctionLines(view: CardView): string[] {
 }
 
 // `shown` — файлы, которые карточка показала постерами над заголовком.
+// `budget` — предел длины блока в знаках: описание формы допускает 3000
+// знаков, а названия материалов — до 200 каждое, и список из двадцати
+// заголовков вместе с описанием перевалил бы предел сообщения Telegram в 4096.
+// Что не поместилось, называет хвост «…и ещё N», а полный список открывается
+// разделом «Материалы» (PER-937, находка внешнего ревью).
 function materialLines(
   meetup: MeetupSnapshot,
   shown: ReadonlySet<string> = new Set(),
+  budget = Number.POSITIVE_INFINITY,
 ): string[] {
   if (meetup.materials.length === 0) return [];
-  const hidden = meetup.materials.length - materialCardLimit;
-  return [
-    "",
-    marked(pictogram.materials, "Материалы:"),
-    ...meetup.materials.slice(0, materialCardLimit).map((material, index) => {
-      const label = escapeHtml(displayMaterialTitle(material, index + 1));
-      return material.source.kind === "message-link"
+  const header = marked(pictogram.materials, "Материалы:");
+  // Место под хвост: он есть всегда, когда что-то не влезло.
+  const tailReserve = 60;
+  // Остаток меньше заголовка с хвостом — блока нет вовсе: он не должен
+  // добавлять экрану ни одного знака сверх бюджета (находка внешнего ревью,
+  // PER-937).
+  if (Number.isFinite(budget) && budget < 1 + header.length + tailReserve) {
+    return [];
+  }
+  const lines: string[] = [];
+  const cap = Math.min(meetup.materials.length, materialCardLimit);
+  let used = 1 + header.length;
+  for (let index = 0; index < cap; index++) {
+    const material = meetup.materials[index];
+    if (material === undefined) break;
+    const label = escapeHtml(displayMaterialTitle(material, index + 1));
+    const line =
+      material.source.kind === "message-link"
         ? `${index + 1}. <a href="${escapeHtml(material.source.url)}">${label}</a>`
         : `${index + 1}. ${label}${fileMark(material.source, shown)}`;
-    }),
+    const remaining = meetup.materials.length - index - 1;
+    const reserve = Number.isFinite(budget) && remaining > 0 ? tailReserve : 0;
+    if (used + 1 + line.length + reserve > budget) break;
+    lines.push(line);
+    used += 1 + line.length;
+  }
+  const hidden = meetup.materials.length - lines.length;
+  return [
+    "",
+    header,
+    ...lines,
     ...(hidden > 0 ? [`…и ещё ${hidden}. Открой раздел «Материалы».`] : []),
   ];
 }
@@ -499,11 +544,6 @@ export type CardView = {
    */
   manageable: boolean;
   /**
-   * Вход «Анонс в чат» (PER-925): чат сообщества задан, сходка опубликована и
-   * не отменена, а смотрящий правит её материалы.
-   */
-  announce?: boolean;
-  /**
    * Смотрящий — администратор: скрытая сходка возвращает в его «Скрытые».
    * `false` — организатору, в «Сходки». Нет — как администратору.
    */
@@ -538,16 +578,19 @@ const manageLabel = adminLabel("Управление");
 const materialsLabel = (count: number) =>
   marked(pictogram.materials, `Материалы (${count})`);
 // Внутри «Управления» весь экран админский, и знака у его кнопок нет
-// (PER-910): «Написать подписчикам» и «Организаторы» — его ряды.
-const broadcastLabel = "Написать подписчикам";
+// (PER-910): «Рассылка» и «Организаторы» — его ряды. «Написать подписчикам»
+// осталось подписью действия в вопросе и подтверждении рассылки (PER-937).
+const broadcastLabel = "Рассылка";
 const organizersLabel = "Организаторы";
-const finishLabel = "Завершить или отменить";
 export const subscribeLabel = marked(pictogram.on, "Подписаться на сходку");
 export const unsubscribeLabel = marked(pictogram.off, "Отписаться");
 export const meetupNotificationsLabel = marked(
   pictogram.settings,
   "Уведомления сходки",
 );
+// У карточки ведущего пара подписки несёт короткую подпись (PER-937): четыре
+// ряда карточки не вмещают «Уведомления сходки» рядом с «Отписаться».
+const organizerNotificationsLabel = marked(pictogram.settings, "Уведомления");
 
 /**
  * Карточка сходки. Под ней не больше пяти рядов: материалы и расширения,
@@ -573,25 +616,22 @@ export function cardScreen(view: CardView): ShownScreen {
   // Auction убирает только её.
   keyboard.text(extensionsLabel, extensionsData(token));
   nextRow(keyboard);
-  if (view.announce === true) {
-    // Вход виден только тому, кто правит материалы: на общей карточке такой
-    // кнопка несёт знак управления (PER-669, дизайн-код «Клавиатура»).
-    keyboard.text(adminLabel("Анонс в чат"), announceMeetupData(token)).row();
-  }
   // Кнопка подписки рисуется только тогда, когда Notifications ответил:
   // состояние на ней — факт, а не заглушка. Настройки сходки решают, что
   // присылать по подписке, поэтому без подписки их входа нет. Когда
   // Notifications не ответил, вход остаётся: иначе один моргнувший ответ
-  // отрезает экран целиком.
+  // отрезает экран целиком. У ведущего пара подписки короче (PER-937): четыре
+  // ряда карточки не вмещают «Уведомления сходки» рядом с «Отписаться».
+  const notificationsLabel = manageable
+    ? organizerNotificationsLabel
+    : meetupNotificationsLabel;
   if (view.subscribed === false) {
     keyboard.text(subscribeLabel, `v1:notify:sub:${token}:1`).row();
   } else {
     if (view.subscribed === true) {
       keyboard.text(unsubscribeLabel, `v1:notify:sub:${token}:0`);
     }
-    keyboard
-      .text(meetupNotificationsLabel, `v1:notify:settings:${token}`)
-      .row();
+    keyboard.text(notificationsLabel, `v1:notify:settings:${token}`).row();
   }
   // Вход управления один (PER-910): поля, публикация, завершение и отмена,
   // рассылка и состав живут за ним. Он виден и у отменённой сходки — там
@@ -604,22 +644,6 @@ export function cardScreen(view: CardView): ShownScreen {
   const photos =
     presentation === "rich" && view.posters !== false ? posters(meetup) : [];
   const title = escapeHtml(meetupTitleLabel(meetup.title));
-  const body = [
-    ...cardLines(
-      meetup,
-      view.people,
-      today,
-      manageable,
-      presentation,
-      auctionLines(view),
-    ),
-    ...materialLines(
-      meetup,
-      new Set(
-        photos.flatMap((photo) => ("fileId" in photo ? [photo.fileId] : [])),
-      ),
-    ),
-  ];
   // Подсказка о подписке стоит под карточкой. Автору и организатору из
   // состава её нет: сообщения организатора этой сходки — их собственные
   // (прогон 14.10, №101).
@@ -629,6 +653,35 @@ export function cardScreen(view: CardView): ShownScreen {
     view.people?.organizers.some((contact) => contact.kind === "self") !== true
       ? unsubscribedHint
       : undefined;
+  const facts = cardLines(
+    meetup,
+    view.people,
+    today,
+    manageable,
+    presentation,
+    auctionLines(view),
+  );
+  const posterText = posterBlock(photos);
+  // Описание до 3000 знаков и двадцать названий материалов вместе перевалили
+  // бы предел сообщения Telegram: список режется по остатку бюджета, полный
+  // остаётся в «Материалах» (PER-937, находка внешнего ревью).
+  const baseLength = cardText({
+    title,
+    body: facts,
+    hint,
+    presentation,
+    posters: posterText,
+  }).length;
+  const body = [
+    ...facts,
+    ...materialLines(
+      meetup,
+      new Set(
+        photos.flatMap((photo) => ("fileId" in photo ? [photo.fileId] : [])),
+      ),
+      telegramTextLimit - baseLength - 1,
+    ),
+  ];
   return {
     id: "card",
     text: cardText({
@@ -636,7 +689,7 @@ export function cardScreen(view: CardView): ShownScreen {
       body,
       hint,
       presentation,
-      posters: posterBlock(photos),
+      posters: posterText,
     }),
     keyboard: withNav(
       keyboard,
@@ -694,13 +747,13 @@ export function draftScreen(view: {
   const { meetup, presentation, today } = view;
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard()
+    // Пары полей — решение владельца 09.12.2026 (PER-937): заполненное видно
+    // всё время, и пары держат черновик в пяти рядах.
     .text("Название", `v1:manage:draft:${token}:title`)
+    .text("Описание", `v1:manage:draft:${token}:description`)
     .row()
     .text("Дата и время", `v1:manage:draft:${token}:schedule`)
-    .row()
     .text("Место", `v1:manage:draft:${token}:venue`)
-    .row()
-    .text("Описание", `v1:manage:draft:${token}:description`)
     .row()
     // Материалы прикрепляются до публикации тем же шагом, что с карточки
     // (PER-913). Возврат с их экрана — «‹ Черновик», поэтому домен `md`.
@@ -709,22 +762,33 @@ export function draftScreen(view: {
       materialsListData("draft", token),
     )
     .row()
-    // `d` — источник выбора: «Отмена» под ним вернёт на черновик.
+    // `d` — источник выбора: «Отмена» под ним вернёт на черновик. При
+    // назначенном моменте пара называет перенос, а не отложенную публикацию.
     .text("Опубликовать", `v1:manage:republish:${token}:d`)
-    .row()
     .text(
-      meetup.publishAt === undefined
-        ? "Опубликовать позже"
-        : "Перенести публикацию",
+      meetup.publishAt === undefined ? "Отложить" : "Перенести",
       // `d` — источник вопроса: «Отмена» под ним вернёт на черновик.
       `v1:manage:publish-later:${token}:d`,
     );
+  const title = escapeHtml(meetupTitleLabel(meetup.title));
+  const facts = cardLines(meetup, undefined, today, true, presentation);
+  // Список материалов — в тексте черновика, но не за пределом сообщения:
+  // описание до 3000 знаков и длинные названия материалов не должны ронять
+  // открытие черновика (PER-937, находка внешнего ревью).
+  const baseLength = cardText({
+    title,
+    body: facts,
+    presentation,
+  }).length;
   return {
     id: "draft",
     text: cardText({
-      title: escapeHtml(meetupTitleLabel(meetup.title)),
+      title,
       // Черновик видит только организатор.
-      body: cardLines(meetup, undefined, today, true, presentation),
+      body: [
+        ...facts,
+        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 1),
+      ],
       presentation,
     }),
     keyboard: withNav(keyboard, hiddenParent(true, view.administrator ?? true)),
@@ -745,55 +809,124 @@ function manageStateLine(
 }
 
 /**
- * «Управление» сходкой (PER-910): единственный вход её управления. Поля стоят
- * прямо на экране, публикация — обратимый подэкран, завершение и отмена —
- * необратимый. У отменённой сходки остаются рассылка и состав, у состоявшейся
- * нет «Завершить или отменить».
+ * «Управление» сходкой (PER-910, PER-937): единственный вход её управления.
+ * Экран показывает полный текст карточки без постеров — люди, когда и где,
+ * строку аукциона, полное описание и материалы, — а действия стоят рядом:
+ * «Редактировать» (подэкран с четырьмя полями), «Статус и публикация»
+ * (обратимая публикация сверху, необратимые завершение и отмена снизу),
+ * «Анонсы» с рассылкой и состав. У отменённой сходки остаются «Анонсы» и
+ * рассылка с составом, у скрытой нет создания нового анонса.
  */
-export function meetupManageScreen(
-  meetup: MeetupSnapshot,
-  today: CommunityDay,
-): ShownScreen {
+export type ManageView = {
+  meetup: MeetupSnapshot;
+  people?: MeetupPeople | undefined;
+  /** Аукцион сходки для строки его состояния: тот же, что у карточки. */
+  auction?: AuctionSummaryView | undefined;
+  today: CommunityDay;
+  timeZone?: string | undefined;
+  /** Чат сообщества задан: вход «Анонсы» есть у опубликованной и отменённой. */
+  announce: boolean;
+};
+
+export function meetupManageScreen(view: ManageView): ShownScreen {
+  const { meetup, today, announce } = view;
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard();
+  // У отменённой сходки полей, публикации и завершения нет: Meetups их и не
+  // примет, а честнее не показывать входы в отказ.
   if (meetup.lifecycle !== "cancelled") {
-    // Поля — те же вопросы правки, что были за «Изменить» (PER-911).
     keyboard
-      .text("Название", `v1:manage:field:${token}:title`)
-      .text("Описание", `v1:manage:field:${token}:description`)
+      .text("Редактировать", `v1:manage:fields:${token}`)
       .row()
-      .text("Дата и время", `v1:manage:field:${token}:schedule`)
-      .text("Место", `v1:manage:field:${token}:venue`)
+      .text("Статус и публикация", publicationData(token))
       .row();
-    if (meetup.lifecycle === "planned") {
-      keyboard
-        .text("Публикация", publicationData(token))
-        .text(finishLabel, finishData(token))
-        .row();
-    } else {
-      keyboard.text("Публикация", publicationData(token)).row();
-    }
+  }
+  // Анонс и рассылка — один ряд. У скрытой сходки новый анонс недоступен
+  // (решение владельца 09.12.2026, PER-937), и ряда без анонса остаётся одна
+  // «Рассылка». У отменённой анонс виден, чтобы честно ответить: новый
+  // недоступен, а правка существующих — в «Материалах» (до PER-940).
+  const announceRow =
+    announce &&
+    (meetup.lifecycle === "cancelled" || meetup.visibility === "visible");
+  if (announceRow) {
+    keyboard
+      .text("Анонсы", announceMeetupData(token))
+      .text(broadcastLabel, `v1:bc:m:${token}`)
+      .row();
+  } else {
+    keyboard.text(broadcastLabel, `v1:bc:m:${token}`).row();
   }
   // Написать подписчикам можно и об отменённой сходке: сообщить им об отмене
   // — законный повод, и Notifications жизненный цикл при рассылке не
   // фильтрует. Состав отменённой сходки тоже открыт: снятие и выход Meetups
   // принимает и у неё.
-  keyboard
-    .text(broadcastLabel, `v1:bc:m:${token}`)
-    .row()
-    .text(organizersLabel, organizersData(token))
-    .row();
+  keyboard.text(organizersLabel, organizersData(token)).row();
+  const state = [
+    manageStateLine(meetup),
+    ...(meetup.publishAt === undefined
+      ? []
+      : [`Публикация назначена на ${readableMoment(meetup.publishAt, today)}`]),
+  ].join("\n");
+  // Тело карточки без статуса и без постеров: статус уже строкой подменю.
+  const facts = cardLines(
+    meetup,
+    view.people,
+    today,
+    true,
+    "plain",
+    auctionLines(view),
+    false,
+  );
+  while (facts[0] === "") facts.shift();
+  // «Управление» показывает полное описание и материалы, но не выходит за
+  // предел сообщения: длинный список режется по остатку бюджета, полный
+  // открывается в «Материалах» (PER-937, находка внешнего ревью).
+  const baseLength = submenuText(
+    "Управление",
+    meetupTitleLabel(meetup.title),
+    state,
+    facts.join("\n"),
+  ).length;
   return {
     id: "meetup-manage",
     text: submenuText(
       "Управление",
       meetupTitleLabel(meetup.title),
-      manageStateLine(meetup),
-      meetup.publishAt === undefined
-        ? undefined
-        : `Публикация назначена на ${readableMoment(meetup.publishAt, today)}`,
+      state,
+      [
+        ...facts,
+        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 2),
+      ].join("\n"),
     ),
     keyboard: withNav(keyboard, toCard(token)),
+    format: "HTML",
+  };
+}
+
+/**
+ * «Редактировать» — подэкран полей «Управления» (PER-937): четыре поля парами,
+ * каждое задаёт прежний вопрос правки с текущим значением. Возврат —
+ * «‹ Управление».
+ */
+export function meetupEditScreen(meetup: MeetupSnapshot): ShownScreen {
+  const token = uuidToToken(meetup.id);
+  return {
+    id: "meetup-edit",
+    text: submenuText(
+      "Редактировать",
+      meetupTitleLabel(meetup.title),
+      "Выбери поле: бот покажет текущее значение и спросит новое.",
+    ),
+    keyboard: withNav(
+      new InlineKeyboard()
+        .text("Название", `v1:manage:field:${token}:title`)
+        .text("Описание", `v1:manage:field:${token}:description`)
+        .row()
+        .text("Дата и время", `v1:manage:field:${token}:schedule`)
+        .text("Место", `v1:manage:field:${token}:venue`)
+        .row(),
+      toMeetupManage(token),
+    ),
     format: "HTML",
   };
 }
@@ -857,11 +990,13 @@ export function confirmStateCallback(
 }
 
 /**
- * «Публикация» — обратимая часть управления (PER-910): видимость сходки и
- * момент отложенной публикации. Возврат — в «Управление», «Отмена» выбора
- * публикации — сюда же.
+ * «Статус и публикация» (PER-937) — прежние «Публикация» и «Завершить или
+ * отменить» одним экраном: обратимая видимость и момент отложенной публикации
+ * сверху, необратимые завершение и отмена снизу, каждое со своим
+ * подтверждением с красным «Да». Старые данные `v1:manage:publication` и
+ * `v1:manage:finish` из прошлых сообщений открывают его же.
  */
-export function publicationScreen(
+export function meetupStatusScreen(
   meetup: MeetupSnapshot,
   today: CommunityDay,
 ): ShownScreen {
@@ -896,31 +1031,6 @@ export function publicationScreen(
         .row();
     }
   }
-  return {
-    id: "meetup-publication",
-    text: submenuText(
-      "Публикация",
-      meetupTitleLabel(meetup.title),
-      meetup.visibility === "visible"
-        ? "Сходка видна в списке."
-        : "Сходка скрыта из списка.",
-      meetup.publishAt === undefined
-        ? undefined
-        : `Публикация назначена на ${readableMoment(meetup.publishAt, today)}`,
-    ),
-    keyboard: withNav(keyboard, toMeetupManage(token)),
-    format: "HTML",
-  };
-}
-
-/**
- * «Завершить или отменить» — необратимая часть управления (PER-910): оба
- * действия уводят сходку из плана, поэтому каждое идёт через своё
- * подтверждение с красным «Да». Кнопка есть только у запланированной сходки.
- */
-export function finishScreen(meetup: MeetupSnapshot): ShownScreen {
-  const token = uuidToToken(meetup.id);
-  const keyboard = new InlineKeyboard();
   if (meetup.lifecycle === "planned") {
     keyboard
       .text(stateActionCopy.hold.label, `v1:manage:hold:${token}`)
@@ -929,13 +1039,19 @@ export function finishScreen(meetup: MeetupSnapshot): ShownScreen {
       .row();
   }
   return {
-    id: "meetup-finish",
+    id: "meetup-status",
     text: submenuText(
-      finishLabel,
+      "Статус и публикация",
       meetupTitleLabel(meetup.title),
+      meetup.visibility === "visible"
+        ? "Сходка видна в списке."
+        : "Сходка скрыта из списка.",
+      meetup.publishAt === undefined
+        ? undefined
+        : `Публикация назначена на ${readableMoment(meetup.publishAt, today)}`,
       meetup.lifecycle === "planned"
-        ? "Оба действия необратимы: сходка в план не возвращается."
-        : undefined,
+        ? "Завершение и отмена необратимы: сходка в план не возвращается."
+        : "Сходка отмечена состоявшейся.",
     ),
     keyboard: withNav(keyboard, toMeetupManage(token)),
     format: "HTML",

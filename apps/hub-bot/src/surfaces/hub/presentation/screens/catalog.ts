@@ -270,21 +270,26 @@ export const screenCatalog = {
     parent: "card",
     backName: "Управление",
   },
-  // «Публикация» — обратимая часть управления (PER-910).
-  "meetup-publication": {
+  // «Статус и публикация» (PER-937) — прежние «Публикация» и «Завершить или
+  // отменить» одним экраном: обратимая видимость и момент сверху, необратимые
+  // завершение и отмена снизу. Старые данные `publication` и `finish` из
+  // прошлых сообщений открывают его же.
+  "meetup-status": {
     class: "screen",
     nav: "tree",
-    title: "Публикация",
+    title: "Статус и публикация",
     subject: true,
     parent: "meetup-manage",
+    backName: "Статус и публикация",
   },
-  // «Завершить или отменить» — необратимая часть управления (PER-910).
-  "meetup-finish": {
+  // «Редактировать» — подэкран полей «Управления» (PER-937): четыре поля парами.
+  "meetup-edit": {
     class: "screen",
     nav: "tree",
-    title: "Завершить или отменить",
+    title: "Редактировать",
     subject: true,
     parent: "meetup-manage",
+    backName: "Редактировать",
   },
   materials: {
     class: "screen",
