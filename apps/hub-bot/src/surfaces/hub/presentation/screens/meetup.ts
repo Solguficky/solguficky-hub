@@ -65,6 +65,7 @@ import {
   toMeetupManage,
   toMeetups,
   toMenu,
+  truncateWellFormed,
   withNav,
   withPager,
 } from "./kit.js";
@@ -338,7 +339,7 @@ function displayMaterialTitle(material: MeetupMaterial, index: number): string {
   const title = materialTitle(material, index);
   return title.length <= materialDisplayTitleLimit
     ? title
-    : `${title.slice(0, materialDisplayTitleLimit - 1)}…`;
+    : `${truncateWellFormed(title, materialDisplayTitleLimit - 1)}…`;
 }
 
 // Строки людей карточки (ADR-076, п. 10): организаторы из состава в порядке
@@ -943,49 +944,74 @@ export type AnnouncementEntry = {
   preview?: string | undefined;
 };
 
-function announcementDayOf(
+type AnnouncementMoment = CommunityDay & { hours: number; minutes: number };
+
+function announcementMomentOf(
   publishedAt: number,
   timeZone: string,
-): CommunityDay | undefined {
+): AnnouncementMoment | undefined {
   try {
     const local = communityLocalTime(
       new Date(publishedAt).toISOString(),
       timeZone,
     );
-    return { year: local.year, month: local.month, day: local.day };
+    return {
+      year: local.year,
+      month: local.month,
+      day: local.day,
+      hours: local.hours,
+      minutes: local.minutes,
+    };
   } catch {
     return undefined;
   }
 }
 
+function announcementDayKey(day: CommunityDay): string {
+  return `${day.year}-${day.month}-${day.day}`;
+}
+
+function announcementTimeLabel(moment: AnnouncementMoment): string {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(moment.hours)}:${pad(moment.minutes)}`;
+}
+
 /**
- * Подпись строки списка — кнопка на всю ширину: «1. 9 декабря · «превью»».
- * Старые записи без даты и превью называются «Анонс #N»; отсутствие одного из
- * полей не прячет второе.
+ * Подпись строки списка — кнопка на всю ширину: «9 декабря · «превью»», а
+ * если в этот день у сходки больше одного анонса, добавляется время:
+ * «9 декабря, 14:30 · «превью»» (PER-958). Ведущего номера нет — порядок
+ * задают дата и листание; старые записи без даты и превью называются
+ * «Анонс #N», отсутствие одного из полей не прячет второе.
  */
 function announcementLabel(
   entry: AnnouncementEntry,
   number: number,
   today: CommunityDay,
   timeZone: string,
+  dayCounts: ReadonlyMap<string, number>,
 ): string {
-  const day =
+  const moment =
     entry.publishedAt === undefined
       ? undefined
-      : announcementDayOf(entry.publishedAt, timeZone);
-  const date = day === undefined ? undefined : dayLabel(day, today);
+      : announcementMomentOf(entry.publishedAt, timeZone);
+  const withTime =
+    moment !== undefined &&
+    (dayCounts.get(announcementDayKey(moment)) ?? 0) > 1;
+  const date =
+    moment === undefined
+      ? undefined
+      : withTime
+        ? `${dayLabel(moment, today)}, ${announcementTimeLabel(moment)}`
+        : dayLabel(moment, today);
   const preview =
     entry.preview === undefined || entry.preview.trim() === ""
       ? undefined
       : `«${entry.preview.trim()}»`;
   if (date === undefined && preview === undefined) return `Анонс #${number}`;
   return buttonText(
-    [
-      String(number),
-      [date, preview]
-        .filter((part): part is string => part !== undefined)
-        .join(" · "),
-    ].join(". "),
+    [date, preview]
+      .filter((part): part is string => part !== undefined)
+      .join(" · "),
   );
 }
 
@@ -1007,11 +1033,19 @@ export function meetupAnnouncementsScreen(view: {
   const token = uuidToToken(meetup.id);
   const page = paginate(entries, view.requestedPage);
   const first = page.page * pageSize;
+  const dayCounts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.publishedAt === undefined) continue;
+    const moment = announcementMomentOf(entry.publishedAt, timeZone);
+    if (moment === undefined) continue;
+    const key = announcementDayKey(moment);
+    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+  }
   const keyboard = new InlineKeyboard();
   for (const [index, entry] of page.items.entries()) {
     keyboard
       .text(
-        announcementLabel(entry, first + index + 1, today, timeZone),
+        announcementLabel(entry, first + index + 1, today, timeZone, dayCounts),
         announcementItemData(token, entry.materialToken),
       )
       .row();
@@ -1053,7 +1087,7 @@ export function meetupAnnouncementScreen(view: {
   const day =
     entry.publishedAt === undefined
       ? undefined
-      : announcementDayOf(entry.publishedAt, timeZone);
+      : announcementMomentOf(entry.publishedAt, timeZone);
   const date = day === undefined ? undefined : dayLabel(day, today);
   const preview =
     entry.preview === undefined || entry.preview.trim() === ""

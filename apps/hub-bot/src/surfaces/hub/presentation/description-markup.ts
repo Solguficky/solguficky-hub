@@ -284,6 +284,38 @@ export function visibleDescription(stored: string): string {
     .join("");
 }
 
+/**
+ * Видимый текст для превью анонса: содержимое спойлера наружу не попадает и
+ * заменяется одним многоточием (PER-958), остальной текст раскрывается как у
+ * `visibleDescription`.
+ */
+export function previewDescription(stored: string): string {
+  let spoilerDepth = 0;
+  let markerShown = false;
+  let visible = "";
+  for (const token of tokens(stored)) {
+    if (token.kind === "open" && token.tag === "tg-spoiler") {
+      if (spoilerDepth === 0) markerShown = false;
+      spoilerDepth += 1;
+      continue;
+    }
+    if (token.kind === "close" && token.tag === "tg-spoiler") {
+      spoilerDepth = Math.max(0, spoilerDepth - 1);
+      continue;
+    }
+    if (token.kind !== "text") continue;
+    if (spoilerDepth > 0) {
+      if (!markerShown) {
+        visible += "…";
+        markerShown = true;
+      }
+      continue;
+    }
+    visible += unescapeHtml(token.html);
+  }
+  return visible;
+}
+
 /** Обратное `escapeHtml` преобразование для уже показанного исходника. */
 export function unescapeHtml(html: string): string {
   return html
