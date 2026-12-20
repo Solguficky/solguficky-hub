@@ -76,6 +76,13 @@ const catalog: Record<string, ScreenEntry> = {
     parent: "meetups",
     legacy: true,
   },
+  // Шёпот `/attach` (PER-957): номерные кнопки выбора идут компактным рядом.
+  attach: {
+    class: "screen",
+    nav: "whisper",
+    title: "Прикрепить материал",
+    numberedChoices: true,
+  },
 };
 
 type Key = {
@@ -319,6 +326,27 @@ describe("inspectCall", () => {
     expect(tree([[key("• Участники"), key("Гости")]])).toEqual([]);
     expect(tree([[key("Модераторы"), key("Разрешённые ники")]])).toEqual([]);
     expect(tree([[key("←"), key("→")]])).toEqual([]);
+    // PER-957: пары смысловых пиктограмм админки сходки названы поимённо.
+    expect(tree([[key("✏️ Изменить"), key("📌 Статус")]])).toEqual([]);
+    expect(tree([[key("📣 Анонсы"), key("✉️ Рассылка")]])).toEqual([]);
+    expect(tree([[key("🌐 Опубликовать"), key("⏰ Отложить")]])).toEqual([]);
+    expect(tree([[key("🏁 Состоялась"), key("🚫 Отменить")]])).toEqual([]);
+    // Номерной ряд шёпота `/attach`: до пяти кнопок-чисел в одном ряду.
+    const attach = (rows: Key[][]) =>
+      rulesOf(
+        "sendMessage",
+        screen("attach", "<b>Прикрепить материал</b>", [
+          ...rows,
+          [{ text: "Сходки в боте", url: "https://t.me/x_bot" }],
+        ]),
+      );
+    expect(
+      attach([[key("1"), key("2"), key("3"), key("4"), key("5")]]),
+    ).toEqual([]);
+    expect(
+      attach([[key("1"), key("2"), key("3"), key("4"), key("5"), key("6")]]),
+    ).toEqual(["nav", "rows"]);
+    expect(attach([[key("1"), key("2")]])).toEqual([]);
   });
 
   // Предел подписи в ряду из двух (PER-907): выведен из двух подписей прогона

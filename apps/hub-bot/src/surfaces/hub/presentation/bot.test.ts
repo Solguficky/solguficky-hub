@@ -471,9 +471,10 @@ const strayAnswerText = (() => {
 // Участник держит право заводить сходки (ADR-076, п. 1), и пустые «Сходки»
 // зовут его создать первую.
 const emptyMeetupsText =
-  "<b>Сходки</b>\n\nПока ни одной запланированной сходки нет.\n\nНовую создаёт кнопка ниже: сначала это черновик, участники увидят сходку после публикации.";
-// Ряд действий «Сходок» (PER-900, PER-907): «✨ Создать» несёт id будущей
-// сходки, рождённый при отрисовке, и стоит одним рядом с «🗂 Архив».
+  "<b>Сходки</b>\n\nПока ни одной запланированной сходки нет.\n\nНовую создаёт кнопка «✨ Создать»: сначала это черновик, участники увидят сходку после публикации.";
+// Ряд действий «Сходок» (PER-900, PER-907, PER-957): «✨ Создать» несёт id
+// будущей сходки, рождённый при отрисовке, и стоит одним рядом с «🗂 Архив»
+// первым рядом, над списком.
 const meetupActionsRow = [
   {
     text: "✨ Создать",
@@ -2324,6 +2325,30 @@ describe("presentation adapter", () => {
           ?.fields.message_kind,
       ).toBe("forward:user,video");
     });
+  });
+
+  // PER-957: инструкция прикрепления — одна строка и не повторяет название
+  // сходки.
+  it("asks for a material in one line without the meetup title", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const question = calls.find((call) => call.method === "sendMessage");
+    const text = String(
+      (question?.payload as { text?: string } | undefined)?.text,
+    );
+    expect(text).toBe(
+      "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+    );
+    expect(text).not.toContain(meetup.title);
+    expect(text).not.toContain("\n");
   });
 
   it("passes a confirmed file id to Meetups", async () => {
@@ -4574,9 +4599,10 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nС датой\n• 15 августа, сб — Настолки\n\nБез даты\n• Без даты",
+        text: "<b>Сходки</b>\n\n• 15 августа, сб — Настолки\n• Без даты (Без даты)",
         reply_markup: {
           inline_keyboard: [
+            meetupActionsRow,
             [
               {
                 text: "15 августа · Настолки",
@@ -4589,7 +4615,6 @@ describe("presentation adapter", () => {
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
-            meetupActionsRow,
             [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
           ],
         },
@@ -4621,7 +4646,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nБез даты\n• Черновик (скрыта)\n• Настолки",
+        text: "<b>Сходки</b>\n\n• Черновик (скрыта, Без даты)\n• Настолки (Без даты)",
       },
     });
   });
@@ -4645,7 +4670,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nБез даты\n• Без названия",
+        text: "<b>Сходки</b>\n\n• Без названия (Без даты)",
         reply_markup: {
           inline_keyboard: expect.arrayContaining([
             [
@@ -5266,7 +5291,7 @@ describe("presentation adapter", () => {
       callbackUpdate("v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"),
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "Сходка видна в списке.",
+      "Запланирована · видна в списке",
     );
 
     // Старые данные «Завершить или отменить» из прошлых сообщений открывают
@@ -5274,7 +5299,7 @@ describe("presentation adapter", () => {
     await bot.handleUpdate(
       callbackUpdate("v1:manage:finish:AZLzpLXGfY6fChssPU5fYA"),
     );
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Отменить сходку");
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("🚫 Отменить");
   });
 
   // У отменённой сходки «Управление» открывается: там остаются рассылка и
@@ -11305,7 +11330,7 @@ describe("deferred publication frames", () => {
     expect(payloadText(calls.at(-1))).toContain(
       `"callback_data":"v1:manage:confirm-unschedule:${token}:1"`,
     );
-    expect(payloadText(calls.at(-1))).toContain("Перенести публикацию");
+    expect(payloadText(calls.at(-1))).toContain("⏰ Перенести");
 
     // Кнопка, оставшаяся в чате до решения, по-прежнему открывает подтверждение.
     await bot.handleUpdate(callbackUpdate(`v1:manage:unschedule:${token}`));

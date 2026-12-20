@@ -49,12 +49,13 @@ function snapshot(
   title: string,
   options: {
     day?: number;
+    noDate?: boolean;
     organizers?: readonly string[];
     visibility?: "visible" | "hidden";
     lifecycle?: MeetupSnapshot["lifecycle"];
   } = {},
 ): MeetupSnapshot {
-  return {
+  const meetup: MeetupSnapshot = {
     id,
     author: otherId,
     title,
@@ -65,6 +66,10 @@ function snapshot(
     version: 3,
     materials: [],
     organizers: options.organizers ?? [identityId],
+  };
+  if (options.noDate === true) return meetup;
+  return {
+    ...meetup,
     schedule: {
       year: 2026,
       month: 11,
@@ -338,6 +343,57 @@ describe("attach a chat message to a meetup from the community chat", () => {
       "2",
       "Сходки в боте",
     ]);
+  });
+
+  // PER-957: видимая неотменённая сходка без даты стоит ниже датированных с
+  // пометкой «без даты»; скрытая и отменённая в список не попадают.
+  it("offers an undated meetup below dated ones with «без даты»", async () => {
+    const undated = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Когда-нибудь",
+      { noDate: true },
+    );
+    const cancelledUndated = snapshot(
+      "88888888-8888-4888-8888-888888888888",
+      "Отменённая без даты",
+      { noDate: true, lifecycle: "cancelled" },
+    );
+    const { bot, calls } = attachHarness({
+      meetups: [undated, cancelledUndated, own],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const shown = whisper(calls);
+    expect(shown.text).toContain(
+      "1. 15 ноября · Настолки\n2. без даты · Когда-нибудь",
+    );
+    expect(shown.text).not.toContain("Отменённая без даты");
+    expect(keys(shown).map((key) => key.text)).toEqual([
+      "1",
+      "2",
+      "Сходки в боте",
+    ]);
+    expect(keys(shown)[1]?.callback_data).toBe(pick(undated));
+  });
+
+  // PER-957: пять номерных кнопок выбора стоят компактным рядом, ссылка — под
+  // ними отдельным рядом.
+  it("lays out five meetup choices in one compact row", async () => {
+    const many = Array.from({ length: 5 }, (_, index) =>
+      snapshot(
+        `99999999-9999-4999-8999-${index.toString().padStart(12, "0")}`,
+        `Сходка ${index + 1}`,
+        { day: 15 + index },
+      ),
+    );
+    const { bot, calls } = attachHarness({ meetups: many });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const rows =
+      whisper(calls).reply_markup?.inline_keyboard.map((row) =>
+        row.map((key) => key.text),
+      ) ?? [];
+    expect(rows).toEqual([["1", "2", "3", "4", "5"], ["Сходки в боте"]]);
   });
 
   // Отношение известно только по снимку: десять чужих сходок впереди не

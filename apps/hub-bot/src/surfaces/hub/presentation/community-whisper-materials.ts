@@ -11,6 +11,7 @@ import {
   type WhisperCommandEcho,
   type WhisperFrame,
   type WhisperRequest,
+  type WhisperRow,
   whisperActionData,
   whisperFailure,
 } from "./community-whisper.js";
@@ -50,6 +51,9 @@ export const attachAction = "att";
 
 /** Столько сходок шёпот предлагает. */
 const attachMeetupLimit = 5;
+// Столько номерных кнопок выбора стоит в одном компактном ряду (PER-957):
+// при лимите пять это один ряд, при большем — ряды по пять.
+const attachChoiceRow = 5;
 // Столько снимков читается параллельно за один заход: организатор ведёт не
 // каждую сходку, а снимок — вызов Meetups в 15-секундном окне.
 const attachReadBatch = 10;
@@ -190,7 +194,7 @@ const staleFrame: WhisperFrame = {
 
 type Candidate = {
   meetup: MeetupSnapshot;
-  day: CommunityDay;
+  day?: CommunityDay;
 };
 
 function listFrame(
@@ -203,20 +207,25 @@ function listFrame(
   // Дата и полное название — нумерованными строками в теле, а кнопка несёт
   // только номер (PER-954, как у `/meetups` PER-938): длинная подпись кнопки
   // обрезалась одинаково у сходок с общим началом, и выбрать нужную было
-  // нельзя.
+  // нельзя. С PER-957 сходка без даты стоит ниже датированных с пометкой
+  // «без даты», а номерные кнопки выбора лежат компактным рядом по 4–5.
   const lines = candidates.map(
     ({ meetup, day }, index) =>
-      `${index + 1}. ${dayLabel(day, request.today)} · ${escapeHtml(
-        whisperTitle(meetupTitleLabel(meetup.title)),
-      )}`,
+      `${index + 1}. ${
+        day === undefined ? "без даты" : dayLabel(day, request.today)
+      } · ${escapeHtml(whisperTitle(meetupTitleLabel(meetup.title)))}`,
   );
-  const buttons: WhisperButton[] = candidates.map(({ meetup }, index) => ({
+  const choices: WhisperButton[] = candidates.map(({ meetup }, index) => ({
     label: String(index + 1),
     data: whisperActionData(
       attachAction,
       `${uuidToToken(meetup.id)}:${meetup.version}`,
     ),
   }));
+  const buttons: (WhisperButton | WhisperRow)[] = [];
+  for (let start = 0; start < choices.length; start += attachChoiceRow) {
+    buttons.push(choices.slice(start, start + attachChoiceRow));
+  }
   buttons.push(meetupsInBotButton(request.botUsername));
   return {
     id: "whisper-attach",
@@ -409,7 +418,8 @@ export function attachedMaterialId(
 }
 
 // Сходка, к которой шёпот может прикрепить: опубликованная, не отменённая, с
-// датой не раньше сегодня (ADR-078, п. 4) и где человек правит материалы.
+// датой не раньше сегодня (ADR-078, п. 4) или без даты (PER-957) и где
+// человек правит материалы.
 function candidateOf(
   request: WhisperRequest,
   meetup: MeetupSnapshot,
@@ -418,13 +428,17 @@ function candidateOf(
   if (
     meetup.visibility !== "visible" ||
     meetup.lifecycle === "cancelled" ||
-    schedule === undefined ||
-    isBeforeDay(schedule, request.today) ||
+    (schedule !== undefined && isBeforeDay(schedule, request.today)) ||
     !meetupViewer(request.person, meetup).manages
   ) {
     return undefined;
   }
-  return { meetup, day: schedule };
+  return schedule === undefined
+    ? { meetup }
+    : {
+        meetup,
+        day: { year: schedule.year, month: schedule.month, day: schedule.day },
+      };
 }
 
 async function listed(

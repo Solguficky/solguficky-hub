@@ -337,17 +337,23 @@ describe("whisper to an invisible /meetups in the community chat", () => {
       ephemeral_message_parameters: { receiver_user_id: person.id },
     });
     expect(sent.text).toBe(
-      "<b>Ближайшие сходки</b>\n\n1. 15 ноября · Настолки\n2. 22 ноября · Прогулка\n\nИ ещё 1 без даты — в боте",
+      "<b>Ближайшие сходки</b>\n\n1. 15 ноября · Настолки\n2. 22 ноября · Прогулка\n3. без даты · Когда-нибудь",
     );
     // Дата и полное название — в теле, номер кнопки ведёт по ссылке `m_…` на
-    // каждую видимую сходку, ближайшая первой (PER-938); скрытая, прошедшая и
-    // сходка без даты в шёпот не идут (ADR-078, п. 4).
+    // каждую видимую сходку, ближайшая первой (PER-938); скрытая и прошедшая
+    // в шёпот не идут (ADR-078, п. 4), а видимая без даты встаёт ниже
+    // датированных с пометкой «без даты» (PER-957). Нижним рядом — «Все сходки».
     expect(buttons(sent)).toEqual([
       { text: "1", url: startLink(sooner.id) },
       { text: "2", url: startLink(later.id) },
+      { text: "3", url: startLink(undated.id) },
+      {
+        text: "Все сходки",
+        url: `https://t.me/${botInfo.username}?start=meetups`,
+      },
     ]);
     const shown = JSON.stringify(sent);
-    for (const absent of [hidden, past, undated]) {
+    for (const absent of [hidden, past]) {
       expect(shown).not.toContain(absent.title);
       expect(shown).not.toContain(meetupDeepLinkPayload(absent.id));
     }
@@ -397,9 +403,9 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     expect(text).toContain("…");
   });
 
-  // PER-914: сходки без даты в шёпот не идут, но кадр называет их числом —
-  // только видимые, скрытая в счёт не попадает (ADR-078, п. 4).
-  it("counts only visible meetups without a date in the rest line", async () => {
+  // PER-957: сходки без даты идут ниже датированных с пометкой «без даты»,
+  // только видимые — скрытая в шёпот не попадает (ADR-078, п. 4).
+  it("shows only visible undated meetups below dated ones", async () => {
     const { bot, calls } = harness({
       meetups: [
         undated,
@@ -413,11 +419,16 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     await bot.handleUpdate(invisible("/meetups"));
     const sent = onlyWhisper(calls);
     expect(sent.text).toBe(
-      "<b>Ближайшие сходки</b>\n\nБлижайших сходок нет.\n\nИ ещё 2 без даты — в боте",
+      "<b>Ближайшие сходки</b>\n\n1. без даты · Когда-нибудь\n2. без даты · Тоже без даты",
     );
     expect(buttons(sent)).toEqual([
+      { text: "1", url: startLink(undated.id) },
       {
-        text: "Сходки в боте",
+        text: "2",
+        url: startLink("66666666-6666-4666-8666-666666666666"),
+      },
+      {
+        text: "Все сходки",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -443,7 +454,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
       buttons(whisper).map((key) => key.text),
     );
     expect(labels).toEqual([
-      ["Сходки в боте"],
+      ["Все сходки"],
       ["Сходки в боте"],
       ["Подать заявку в боте"],
     ]);
@@ -462,7 +473,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     expect(sent.text).toBe("<b>Ближайшие сходки</b>\n\nБлижайших сходок нет.");
     expect(buttons(sent)).toEqual([
       {
-        text: "Сходки в боте",
+        text: "Все сходки",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -485,7 +496,7 @@ describe("whisper to an invisible /meetups in the community chat", () => {
     );
     expect(sent.text).not.toContain("Сходка 6");
     const labels = buttons(sent).map((button) => button.text);
-    expect(labels).toEqual(["1", "2", "3", "4", "5", "Все сходки в боте"]);
+    expect(labels).toEqual(["1", "2", "3", "4", "5", "Все сходки"]);
     // Ряд ведёт в раздел «Сходки», а не в пустой чат с ботом (PER-683, Q-7).
     expect(buttons(onlyWhisper(calls)).at(-1)?.url).toBe(
       `https://t.me/${botInfo.username}?start=meetups`,
@@ -1086,11 +1097,15 @@ describe("subscription toggle on the meetups whisper", () => {
       { text: "🔔", callback_data: subscribe(sooner.id) },
       { text: "2", url: startLink(later.id) },
       { text: "🔔", callback_data: subscribe(later.id) },
+      {
+        text: "Все сходки",
+        url: `https://t.me/${botInfo.username}?start=meetups`,
+      },
     ]);
   });
 
-  // Критерий приёмки PER-914: пять сходок дают пять рядов «ссылка + 🔔»
-  // и ряд «Все сходки в боте», всего не больше 12 рядов.
+  // Критерий приёмки PER-914, PER-957: пять сходок дают пять рядов «ссылка +
+  // 🔔» и нижний ряд «Все сходки», всего не больше 12 рядов.
   it("keeps five paired rows and the meetups link within the row limit", async () => {
     const many = Array.from({ length: 7 }, (_, index) =>
       meetup(
@@ -1118,7 +1133,7 @@ describe("subscription toggle on the meetups whisper", () => {
     });
     expect(rows[5]).toEqual([
       {
-        text: "Все сходки в боте",
+        text: "Все сходки",
         url: `https://t.me/${botInfo.username}?start=meetups`,
       },
     ]);
@@ -1155,6 +1170,10 @@ describe("subscription toggle on the meetups whisper", () => {
       { text: "🔔", callback_data: subscribe(morning.id) },
       { text: "2", url: startLink(evening.id) },
       { text: "🔔", callback_data: subscribe(evening.id) },
+      {
+        text: "Все сходки",
+        url: `https://t.me/${botInfo.username}?start=meetups`,
+      },
     ]);
 
     await bot.handleUpdate(whisperPress(subscribe(evening.id)));
@@ -1300,6 +1319,7 @@ describe("subscription toggle on the meetups whisper", () => {
       "1",
       "🔔",
       "2",
+      "Все сходки",
     ]);
   });
 
