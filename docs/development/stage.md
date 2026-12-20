@@ -247,6 +247,7 @@ bin/stage presets         # активные наборы: ник и набор
 | Симптом | Причина | Что делать |
 |---|---|---|
 | джоба `stage` красная: `нет секрета OPS_DEPLOY_KEY` | секрета нет в environment `stage` или вызов не передал его по имени | положить секрет, затем `gh workflow run` нужной публикации на `stage` |
+| джоба `stage` красная: `Permission denied (publickey)` при клоне ops | публичной части ключа из `OPS_DEPLOY_KEY` нет в Deploy keys ops-репозитория или ключ выключен — секрет на месте, а писать нечем | выпустить ключ заново, добавить публичную часть в Deploy keys с правом записи, положить закрытую в секреты `stage` и `prod`, перезапустить публикацию |
 | джоба `stage-sync` красная: fast-forward невозможен | в ветке `stage` есть коммит, которого нет в `develop` | разобрать коммит: нужный довезти в `develop` pull request'ом, затем вернуть `stage` на предка `develop` (ruleset пустит только владельца в обход) |
 | джоба `stage-sync` красная: `нет секрета STAGE_SYNC_KEY` | секрета нет в environment `stage-sync` | положить секрет, запустить `stage-sync.yml` с `develop` |
 | джоба `stage-sync` отказана environment: ветка не допущена | в Deployment branches environment `stage-sync` нет `develop` | добавить `develop` в настройках environment |
