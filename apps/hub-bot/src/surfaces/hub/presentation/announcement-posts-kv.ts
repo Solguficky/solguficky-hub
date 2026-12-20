@@ -39,6 +39,10 @@ const RecordSchema = z.object({
   // созданные до PER-940, читаются без них и показываются фолбэком «Анонс #N».
   publishedAt: z.number().int().optional(),
   preview: z.string().min(1).optional(),
+  // Момент последней подтверждённой правки текста (PER-958): из него футер
+  // поста получает пометку «обновлено <дата, время>». Необязательное поле —
+  // записи до PER-958 читаются и правятся без него.
+  editedAt: z.number().int().optional(),
 });
 
 export type AnnouncementPostRecord = z.infer<typeof RecordSchema>;
