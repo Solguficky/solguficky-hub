@@ -1,10 +1,13 @@
 import type { RpcMetadata } from "../../../core/rpc-metadata.js";
 import type { Person } from "../application/types.js";
 
-export type MeetupSchedule = {
+export type MeetupCalendarDate = {
   year: number;
   month: number;
   day: number;
+};
+
+export type MeetupSchedule = MeetupCalendarDate & {
   hours: number;
   minutes: number;
 };
@@ -33,6 +36,12 @@ export type MeetupSnapshot = {
   description: string;
   venue: string;
   schedule?: MeetupSchedule;
+  // Календарная дата расписания без времени — сохраняется у любого расписания
+  // с датой, в том числе когда времени нет (`day`, `dayStart` без времени,
+  // `interval`, `tentative`): шёпот `/attach` не должен принимать датированную
+  // сходку за сходку без даты (PER-957). Отсутствие и её, и `schedule` —
+  // настоящая сходка без даты.
+  scheduleDate?: MeetupCalendarDate;
   lifecycle: "planned" | "held" | "cancelled";
   visibility: "hidden" | "visible";
   // Версия агрегата, из которой принято решение: команда изменения или перехода
@@ -55,7 +64,7 @@ export type MeetupSnapshot = {
 export type MeetupSummary = {
   id: string;
   title: string;
-  schedule?: { year: number; month: number; day: number };
+  schedule?: MeetupCalendarDate;
   // Скрытую сходку Meetups отдаёт только автору, людям из состава и
   // администратору (ADR-022, ADR-076, п. 9):
   // по этому полю бот помечает её в списке и собирает раздел «Скрытые»,

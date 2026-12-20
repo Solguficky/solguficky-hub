@@ -50,6 +50,7 @@ function snapshot(
   options: {
     day?: number;
     noDate?: boolean;
+    dateOnly?: boolean;
     organizers?: readonly string[];
     visibility?: "visible" | "hidden";
     lifecycle?: MeetupSnapshot["lifecycle"];
@@ -68,6 +69,12 @@ function snapshot(
     organizers: options.organizers ?? [identityId],
   };
   if (options.noDate === true) return meetup;
+  if (options.dateOnly === true) {
+    return {
+      ...meetup,
+      scheduleDate: { year: 2026, month: 11, day: options.day ?? 20 },
+    };
+  }
   return {
     ...meetup,
     schedule: {
@@ -102,6 +109,9 @@ type Setup = {
   rights?: readonly AccessRight[];
   // Первая запись принята Meetups, но ответ не дошёл: бот видит таймаут.
   timeoutAfterFirstAttach?: boolean;
+  // Снимок сходки не читается: шёпот `/attach` проверяет, что сбой одной
+  // сходки не отнимает уже прочитанные соседние (PER-957).
+  readFailureIds?: readonly string[];
 };
 
 function attachHarness(setup: Setup = {}) {
@@ -133,24 +143,30 @@ function attachHarness(setup: Setup = {}) {
       reads.list += 1;
       return {
         kind: "ok" as const,
-        meetups: [...stored.values()].map((meetup) => ({
-          id: meetup.id,
-          title: meetup.title,
-          visibility: meetup.visibility,
-          ...(meetup.schedule === undefined
-            ? {}
-            : {
-                schedule: {
-                  year: meetup.schedule.year,
-                  month: meetup.schedule.month,
-                  day: meetup.schedule.day,
-                },
-              }),
-        })),
+        meetups: [...stored.values()].map((meetup) => {
+          const day = meetup.schedule ?? meetup.scheduleDate;
+          return {
+            id: meetup.id,
+            title: meetup.title,
+            visibility: meetup.visibility,
+            ...(day === undefined
+              ? {}
+              : {
+                  schedule: {
+                    year: day.year,
+                    month: day.month,
+                    day: day.day,
+                  },
+                }),
+          };
+        }),
       };
     },
     get: async (_person: unknown, id: string) => {
       reads.get += 1;
+      if (setup.readFailureIds?.includes(id) === true) {
+        return { kind: "timeout" as const, cause: new Error("deadline") };
+      }
       const found = stored.get(id);
       return found === undefined
         ? { kind: "not-found" as const }
@@ -341,6 +357,122 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(keys(shown).map((key) => key.text)).toEqual([
       "1",
       "2",
+      "Сходки в боте",
+    ]);
+  });
+
+  // PER-957: снимок без времени хранит календарную дату, и `/attach` подписывает
+  // им строку вместо «без даты».
+  it("labels a meetup with a saved calendar date and no time by that date", async () => {
+    const dateOnly = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Без времени",
+      { day: 15, dateOnly: true },
+    );
+    const { bot, calls } = attachHarness({ meetups: [dateOnly] });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const shown = whisper(calls);
+    expect(shown.text).toContain("1. 15 ноября · Без времени");
+    expect(shown.text).not.toContain("без даты");
+  });
+
+  it("explains a stale choice when the chosen meetup was hidden", async () => {
+    const other = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Другая сходка",
+      { day: 16 },
+    );
+    const { bot, calls, attachMaterial, stored } = attachHarness({
+      meetups: [own, other],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const button = keys(whisper(calls))[0];
+    stored.set(own.id, { ...own, visibility: "hidden" });
+    await bot.handleUpdate(attachPress(button?.callback_data ?? ""));
+    expect(attachMaterial).not.toHaveBeenCalled();
+    const edited = lastEdit(calls);
+    expect(edited.text).toContain(
+      "Сходка больше недоступна для прикрепления — выбери другую или повтори команду.",
+    );
+    expect(edited.text).toContain("Другая сходка");
+  });
+
+  it("refuses a meetup whose saved calendar date has already passed", async () => {
+    const dateOnly = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Без времени",
+      { day: 15, dateOnly: true },
+    );
+    const { bot, calls, attachMaterial, stored } = attachHarness({
+      meetups: [dateOnly],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const button = keys(whisper(calls))[0];
+    stored.set(dateOnly.id, {
+      ...dateOnly,
+      scheduleDate: { year: 2026, month: 11, day: 13 },
+    });
+    await bot.handleUpdate(attachPress(button?.callback_data ?? ""));
+    expect(attachMaterial).not.toHaveBeenCalled();
+    expect(lastEdit(calls).text).toContain(
+      "Сходка больше недоступна для прикрепления",
+    );
+  });
+
+  it("does not offer or attach to a meetup already marked held", async () => {
+    const held = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Состоялась",
+      { day: 16, lifecycle: "held" },
+    );
+    const { bot, calls, attachMaterial } = attachHarness({
+      meetups: [held],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const shown = whisper(calls);
+    expect(shown.text).toContain("Нет ближайших сходок");
+    expect(keys(shown).map((key) => key.text)).toEqual(["Сходки в боте"]);
+    calls.length = 0;
+    await bot.handleUpdate(attachPress(pick(held)));
+    expect(attachMaterial).not.toHaveBeenCalled();
+    expect(lastEdit(calls).text).toContain(
+      "Сходка больше недоступна для прикрепления",
+    );
+  });
+
+  it("keeps five found meetups when a sixth snapshot read fails", async () => {
+    const five = Array.from({ length: 5 }, (_, index) =>
+      snapshot(
+        `99999999-9999-4999-8999-${(index + 100).toString().padStart(12, "0")}`,
+        `Сходка ${index + 1}`,
+        { day: 15 + index },
+      ),
+    );
+    const sixth = snapshot(
+      "77777777-7777-4777-8777-777777777777",
+      "Шестая без даты",
+      { noDate: true },
+    );
+    const { bot, calls } = attachHarness({
+      meetups: [...five, sixth],
+      readFailureIds: [sixth.id],
+    });
+    await bot.init();
+    await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
+    const shown = whisper(calls);
+    expect(shown.text).toContain("1. 15 ноября · Сходка 1");
+    expect(shown.text).toContain("5. 19 ноября · Сходка 5");
+    expect(shown.text).not.toContain("Шестая без даты");
+    expect(keys(shown).map((key) => key.text)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
       "Сходки в боте",
     ]);
   });

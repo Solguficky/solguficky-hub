@@ -54,6 +54,10 @@ const attachMeetupLimit = 5;
 // Столько номерных кнопок выбора стоит в одном компактном ряду (PER-957):
 // при лимите пять это один ряд, при большем — ряды по пять.
 const attachChoiceRow = 5;
+// Устаревшая кнопка выбора: причина уходит в лог, а человек видит объяснение
+// над обновлённым списком сходок, а не молча тот же экран (PER-957).
+const attachUnavailableNotice =
+  "Сходка больше недоступна для прикрепления — выбери другую или повтори команду.";
 // Столько снимков читается параллельно за один заход: организатор ведёт не
 // каждую сходку, а снимок — вызов Meetups в 15-секундном окне.
 const attachReadBatch = 10;
@@ -167,11 +171,12 @@ function hintFrame(
   };
 }
 
-function noneFrame(botUsername: string): WhisperFrame {
+function noneFrame(botUsername: string, notice?: string): WhisperFrame {
   return {
     id: "whisper-attach-none",
     text: screenText(
       title,
+      notice === undefined ? undefined : escapeHtml(notice),
       escapeHtml("Нет ближайших сходок, к которым ты прикрепляешь материалы."),
       escapeHtml(
         "К прошедшей сходке материал прикрепляется в боте: «Материалы» в её карточке.",
@@ -203,7 +208,7 @@ function listFrame(
   request: WhisperRequest,
   notice?: string,
 ): WhisperFrame {
-  if (candidates.length === 0) return noneFrame(request.botUsername);
+  if (candidates.length === 0) return noneFrame(request.botUsername, notice);
   // Дата и полное название — нумерованными строками в теле, а кнопка несёт
   // только номер (PER-954, как у `/meetups` PER-938): длинная подпись кнопки
   // обрезалась одинаково у сходок с общим началом, и выбрать нужную было
@@ -310,7 +315,13 @@ export function attachMaterialWhisper(
       const meetupId =
         matched?.[1] === undefined ? undefined : tokenToUuid(matched[1]);
       if (meetupId === undefined || matched?.[2] === undefined) {
-        return refusedList(dispatcher, request, parsed, "forged attach press");
+        return refusedList(
+          dispatcher,
+          request,
+          parsed,
+          "forged attach press",
+          attachUnavailableNotice,
+        );
       }
       const read = await readSnapshot(dispatcher, request, meetupId);
       if (read.kind === "failed") return read;
@@ -322,6 +333,7 @@ export function attachMaterialWhisper(
           request,
           parsed,
           "meetup is not attachable",
+          attachUnavailableNotice,
         );
       }
       const materialId = attachedMaterialId(request.chatId, command, meetupId);
@@ -384,6 +396,7 @@ export function attachMaterialWhisper(
           request,
           parsed,
           "meetup is not attachable",
+          attachUnavailableNotice,
         );
       }
       // Исход записи неизвестен: Meetups мог принять её до таймаута. Повтор
@@ -417,28 +430,32 @@ export function attachedMaterialId(
   );
 }
 
-// Сходка, к которой шёпот может прикрепить: опубликованная, не отменённая, с
-// датой не раньше сегодня (ADR-078, п. 4) или без даты (PER-957) и где
-// человек правит материалы.
+// Календарная дата сходки в снимке: полное время снимка или сохранённый
+// календарный день без времени; отсутствие обеих — настоящая сходка без даты.
+function snapshotDay(meetup: MeetupSnapshot): CommunityDay | undefined {
+  const day = meetup.scheduleDate ?? meetup.schedule;
+  return day === undefined
+    ? undefined
+    : { year: day.year, month: day.month, day: day.day };
+}
+
+// Сходка, к которой шёпот может прикрепить: опубликованная, запланированная
+// (не отменённая и не состоявшаяся), с датой не раньше сегодня или без даты
+// (PER-957) и где человек правит материалы.
 function candidateOf(
   request: WhisperRequest,
   meetup: MeetupSnapshot,
 ): Candidate | undefined {
-  const schedule = meetup.schedule;
+  const day = snapshotDay(meetup);
   if (
     meetup.visibility !== "visible" ||
-    meetup.lifecycle === "cancelled" ||
-    (schedule !== undefined && isBeforeDay(schedule, request.today)) ||
+    meetup.lifecycle !== "planned" ||
+    (day !== undefined && isBeforeDay(day, request.today)) ||
     !meetupViewer(request.person, meetup).manages
   ) {
     return undefined;
   }
-  return schedule === undefined
-    ? { meetup }
-    : {
-        meetup,
-        day: { year: schedule.year, month: schedule.month, day: schedule.day },
-      };
+  return day === undefined ? { meetup } : { meetup, day };
 }
 
 async function listed(
@@ -475,16 +492,20 @@ async function listed(
         .map((meetup) => readSnapshot(dispatcher, request, meetup.id)),
     );
     const failure = reads.find((read) => read.kind === "failed");
-    // Сбой поздней пачки не отнимает найденное: человек видит его, а не
-    // недоступность. Сбой без найденного — недоступность, а не «нет сходок».
-    if (failure?.kind === "failed") {
-      if (candidates.length === 0) return failure;
-      break;
-    }
     for (const read of reads) {
       if (read.kind !== "read") continue;
       const candidate = candidateOf(request, read.meetup);
       if (candidate !== undefined) candidates.push(candidate);
+      if (candidates.length >= attachMeetupLimit) break;
+    }
+    if (candidates.length >= attachMeetupLimit) break;
+    // Сбой поздней пачки не отнимает найденное: человек видит его, а не
+    // недоступность. Сбой без найденного — недоступность, а не «нет сходок».
+    // Успешные снимки одной пачки обрабатываются до лимита независимо от
+    // сбоя соседнего снимка (PER-957).
+    if (failure?.kind === "failed") {
+      if (candidates.length === 0) return failure;
+      break;
     }
   }
   candidates.splice(attachMeetupLimit);
