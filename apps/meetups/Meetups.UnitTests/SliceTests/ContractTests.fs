@@ -407,3 +407,204 @@ let ``The snapshot should render the materials in the collection order`` () =
                 "0199c0de-0000-7000-8000-0000000000a2"
             ]
         @>
+
+[<Fact>]
+let ``Every text entity kind should survive the round trip between domain and contract`` () =
+    let text = "🎉 Bold italic under strike spoiler code pre quote exp link"
+
+    let mk offset length kind =
+        TextEntity.create text offset length kind
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let domainEntities =
+        [
+            mk 0 2 (CustomEmoji "5368324170671202286")
+            mk 3 4 Bold
+            mk 8 6 Italic
+            mk 15 5 Underline
+            mk 21 6 Strikethrough
+            mk 28 7 Spoiler
+            mk 36 4 Code
+            mk 41 3 (Pre None)
+            mk 41 3 (Pre(Some "fsharp"))
+            mk 45 5 Blockquote
+            mk 51 3 ExpandableBlockquote
+            mk 55 4 (TextLink "https://example.com")
+        ]
+
+    let wire =
+        domainEntities
+        |> List.map Contract.Outbound.textEntity
+
+    let parsed = Contract.Inbound.textEntities "description_entities" text wire
+
+    test <@ parsed = Ok domainEntities @>
+
+[<Fact>]
+let ``Empty text entities should be accepted`` () =
+    test <@ Contract.Inbound.textEntities "title_entities" "Plain title" [] = Ok [] @>
+
+[<Fact>]
+let ``Unspecified or unknown text entity kind should be refused`` () =
+    let unspecified =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Unspecified, Offset = 0, Length = 2)
+
+    let unknown =
+        Meetups.V1.TextEntity(Kind = enum<Meetups.V1.TextEntityKind> 99, Offset = 0, Length = 2)
+
+    test
+        <@
+            problem (Contract.Inbound.textEntities "title_entities" "Hello" [ unspecified ]) = Some
+                "title_entities[0].kind"
+            && problem (Contract.Inbound.textEntities "title_entities" "Hello" [ unknown ]) = Some
+                "title_entities[0].kind"
+        @>
+
+[<Fact>]
+let ``Text entity with invalid UTF-16 offset or length should be refused`` () =
+    let negative =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Bold, Offset = -1, Length = 2)
+
+    let zeroLen =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Bold, Offset = 0, Length = 0)
+
+    let outOfBounds =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Bold, Offset = 4, Length = 3)
+
+    let splitSurrogate =
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.CustomEmoji,
+            Offset = 0,
+            Length = 1,
+            CustomEmojiId = "123"
+        )
+
+    test
+        <@
+            problem (Contract.Inbound.textEntities "title_entities" "Hello" [ negative ]) = Some
+                "title_entities[0].offset"
+            && problem (Contract.Inbound.textEntities "title_entities" "Hello" [ zeroLen ]) = Some
+                "title_entities[0].length"
+            && problem (Contract.Inbound.textEntities "title_entities" "Hello" [ outOfBounds ]) = Some
+                "title_entities[0]"
+            && problem (Contract.Inbound.textEntities "title_entities" "🎉 Hi" [ splitSurrogate ]) = Some
+                "title_entities[0]"
+        @>
+
+[<Fact>]
+let ``Text entity with missing required field or stray field should be refused`` () =
+    let missingUrl =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.TextLink, Offset = 0, Length = 4)
+
+    let missingEmoji =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.CustomEmoji, Offset = 0, Length = 2)
+
+    let blankLang =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Pre, Offset = 0, Length = 4, Language = "  ")
+
+    let strayUrl =
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.Bold,
+            Offset = 0,
+            Length = 4,
+            Url = "https://example.com"
+        )
+
+    let strayEmoji =
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.TextLink,
+            Offset = 0,
+            Length = 4,
+            Url = "https://example.com",
+            CustomEmojiId = "123"
+        )
+
+    let strayLanguage =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Code, Offset = 0, Length = 4, Language = "fsharp")
+
+    test
+        <@
+            problem (Contract.Inbound.textEntities "description_entities" "link" [ missingUrl ]) = Some
+                "description_entities[0].url"
+            && problem (Contract.Inbound.textEntities "description_entities" "🎉" [ missingEmoji ]) = Some
+                "description_entities[0].custom_emoji_id"
+            && problem (Contract.Inbound.textEntities "description_entities" "code" [ blankLang ]) = Some
+                "description_entities[0].language"
+            && problem (Contract.Inbound.textEntities "description_entities" "bold" [ strayUrl ]) = Some
+                "description_entities[0].url"
+            && problem (Contract.Inbound.textEntities "description_entities" "link" [ strayEmoji ]) = Some
+                "description_entities[0].custom_emoji_id"
+            && problem (Contract.Inbound.textEntities "description_entities" "code" [ strayLanguage ]) = Some
+                "description_entities[0].language"
+        @>
+
+[<Fact>]
+let ``Snapshot, summary and event state should carry text entities alongside plain text`` () =
+    let title = "🎉 F# after hours"
+    let description = "Жирный текст"
+
+    let titleEntity =
+        TextEntity.create title 0 2 (CustomEmoji "5368324170671202286")
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let descriptionEntity =
+        TextEntity.create description 0 6 Bold
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let snapshot =
+        { Meetup.toSnapshot Sample.titled with
+            Title = title
+            TitleEntities = [ titleEntity ]
+            Description = description
+            DescriptionEntities = [ descriptionEntity ]
+        }
+
+    let wireSnapshot = Contract.Outbound.snapshot snapshot
+    let wireSummary = Contract.Outbound.summary snapshot
+    let wireState = Contract.Outbound.state snapshot
+
+    test
+        <@
+            wireSnapshot.Title = title
+            && wireSnapshot.TitleEntities.Count = 1
+            && wireSnapshot.TitleEntities[0].Kind = Meetups.V1.TextEntityKind.CustomEmoji
+            && wireSnapshot.TitleEntities[0].CustomEmojiId = "5368324170671202286"
+            && wireSnapshot.DescriptionEntities.Count = 1
+            && wireSnapshot.DescriptionEntities[0].Kind = Meetups.V1.TextEntityKind.Bold
+            && wireSummary.Title = title
+            && wireSummary.TitleEntities.Count = 1
+            && wireSummary.TitleEntities[0].CustomEmojiId = "5368324170671202286"
+            && wireState.TitleEntities.Count = 1
+            && wireState.DescriptionEntities.Count = 1
+        @>
+
+[<Fact>]
+let ``Text entity with NUL character in string attribute should be refused`` () =
+    let badUrl =
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.TextLink,
+            Offset = 0,
+            Length = 4,
+            Url = "https://a\u0000b"
+        )
+
+    let badEmoji =
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.CustomEmoji,
+            Offset = 0,
+            Length = 2,
+            CustomEmojiId = "12\u000034"
+        )
+
+    let badLang =
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Pre, Offset = 0, Length = 4, Language = "fs\u0000")
+
+    test
+        <@
+            problem (Contract.Inbound.textEntities "description_entities" "link" [ badUrl ]) = Some
+                "description_entities[0].url"
+            && problem (Contract.Inbound.textEntities "description_entities" "🎉" [ badEmoji ]) = Some
+                "description_entities[0].custom_emoji_id"
+            && problem (Contract.Inbound.textEntities "description_entities" "code" [ badLang ]) = Some
+                "description_entities[0].language"
+        @>

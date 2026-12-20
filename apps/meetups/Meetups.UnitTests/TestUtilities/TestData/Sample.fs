@@ -40,7 +40,9 @@ let expectedVersion = 2L
 let attributes =
     {
         Title = "F# after hours"
+        TitleEntities = []
         Description = "Разбираем вертикальные срезы на живом коде"
+        DescriptionEntities = []
         Venue = "Тбилиси, Fabrika"
         Kind = "Митап"
         CalendarLink = "https://calendar.example/f-sharp-after-hours"

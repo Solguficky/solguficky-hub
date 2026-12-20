@@ -358,3 +358,88 @@ let ``Only the material occasions carry a material id`` () =
             && MeetupEventPayload.materialId MeetupCancelled = Nullable()
             && MeetupEventPayload.materialId (MeetupCreated(Sample.meetupId, Sample.authorId)) = Nullable()
         @>
+
+[<Fact>]
+let ``Reading the payload back preserves title and description text entities`` () =
+    let title = "🎉 F# after hours"
+    let description = "Код и ссылка"
+
+    let titleEntities =
+        [
+            TextEntity.create title 0 2 (CustomEmoji "5368324170671202286")
+            |> Result.defaultWith (fun _ -> failwith "unreachable")
+        ]
+
+    let descriptionEntities =
+        [
+            TextEntity.create description 0 3 (Pre(Some "fsharp"))
+            |> Result.defaultWith (fun _ -> failwith "unreachable")
+            TextEntity.create description 6 6 (TextLink "https://example.com")
+            |> Result.defaultWith (fun _ -> failwith "unreachable")
+        ]
+
+    let snapshot =
+        { Meetup.toSnapshot Sample.titled with
+            Title = title
+            TitleEntities = titleEntities
+            Description = description
+            DescriptionEntities = descriptionEntities
+        }
+
+    test <@ roundTrip snapshot = snapshot @>
+
+[<Fact>]
+let ``A payload written before text entities existed reads with empty entity collections`` () =
+    let htmlSnapshot =
+        { Meetup.toSnapshot Sample.titled with
+            Description = "<b>Разбор</b> &amp; детали"
+        }
+
+    let payload =
+        parse htmlSnapshot
+        |> fun node ->
+            node.Remove "title_entities" |> ignore
+            node.Remove "description_entities" |> ignore
+            node.ToJsonString()
+
+    test <@ MeetupEventPayload.toSnapshot eventId payload = htmlSnapshot @>
+
+[<Fact>]
+let ``A payload with non-array text entities is rejected naming the event`` () =
+    let payload =
+        parse (Meetup.toSnapshot Sample.titled)
+        |> fun node ->
+            node["description_entities"] <- JsonValue.Create "invalid"
+            node.ToJsonString()
+
+    let error =
+        Assert.Throws<exn>(fun () ->
+            MeetupEventPayload.toSnapshot eventId payload
+            |> ignore
+        )
+
+    test
+        <@
+            error.Message.Contains(eventId.ToString "D")
+            && error.Message.Contains "description_entities"
+        @>
+
+[<Fact>]
+let ``A payload with an explicit null text entities key is rejected rather than read as aged`` () =
+    let payload =
+        parse (Meetup.toSnapshot Sample.titled)
+        |> fun node ->
+            node["title_entities"] <- null
+            node.ToJsonString()
+
+    let error =
+        Assert.Throws<exn>(fun () ->
+            MeetupEventPayload.toSnapshot eventId payload
+            |> ignore
+        )
+
+    test
+        <@
+            error.Message.Contains(eventId.ToString "D")
+            && error.Message.Contains "title_entities"
+        @>

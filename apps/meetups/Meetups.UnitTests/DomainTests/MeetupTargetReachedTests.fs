@@ -59,3 +59,16 @@ let ``A matching schedule on a concurrently cancelled meetup is not a reached ta
 [<Fact>]
 let ``A visible meetup is a reached target for publication even when cancelled`` () =
     test <@ Meetup.targetReached (MeetupPublished(Sample.fixedNow, false)) (Existing Sample.cancelledVisible) = true @>
+
+[<Fact>]
+let ``Attributes with matching plain text but different entities are not a reached target`` () =
+    let boldTitle =
+        TextEntity.create Sample.attributes.Title 0 2 Bold
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let formatted =
+        { Sample.attributes with
+            TitleEntities = [ boldTitle ]
+        }
+
+    test <@ Meetup.targetReached (MeetupChanged(AttributesChanged formatted)) (Existing Sample.titled) = false @>

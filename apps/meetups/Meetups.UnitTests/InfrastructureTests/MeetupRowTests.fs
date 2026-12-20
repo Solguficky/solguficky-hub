@@ -327,3 +327,103 @@ let ``A material with a broken identifier is rejected with the meetup id`` () =
             thrown
             |> Option.exists (fun message -> message.Contains(string row.Id))
         @>
+
+[<Fact>]
+let ``Every text entity kind survives the round trip through the row columns`` () =
+    let title = "🎉 F# meetup"
+    let description = "Bold italic under strike spoiler code pre quote exp link 🎉"
+
+    let entity text offset length kind =
+        TextEntity.create text offset length kind
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let titleEntities =
+        [
+            entity title 0 2 (CustomEmoji "5368324170671202286")
+            entity title 3 2 Bold
+        ]
+
+    let descriptionEntities =
+        [
+            entity description 0 4 Bold
+            entity description 5 6 Italic
+            entity description 12 5 Underline
+            entity description 18 6 Strikethrough
+            entity description 25 7 Spoiler
+            entity description 33 4 Code
+            entity description 38 3 (Pre(Some "fsharp"))
+            entity description 38 3 (Pre None)
+            entity description 42 5 Blockquote
+            entity description 48 3 ExpandableBlockquote
+            entity description 52 4 (TextLink "https://example.com")
+            entity description 57 2 (CustomEmoji "5368324170671202286")
+        ]
+
+    let snapshot =
+        { Meetup.toSnapshot Sample.titled with
+            Title = title
+            TitleEntities = titleEntities
+            Description = description
+            DescriptionEntities = descriptionEntities
+        }
+
+    let restored =
+        snapshot
+        |> MeetupRow.ofSnapshot
+        |> MeetupRow.toSnapshot
+
+    test
+        <@
+            restored.TitleEntities = titleEntities
+            && restored.DescriptionEntities = descriptionEntities
+        @>
+
+[<Fact>]
+let ``A legacy HTML description row with empty entities reads intact`` () =
+    let html = "<b>Встреча</b> &amp; обсуждение"
+
+    let row =
+        { MeetupRow.ofSnapshot (Meetup.toSnapshot Sample.titled) with
+            Description = html
+            TitleEntities = "[]"
+            DescriptionEntities = "[]"
+        }
+
+    let restored = MeetupRow.toSnapshot row
+
+    test
+        <@
+            restored.Description = html
+            && restored.TitleEntities = []
+            && restored.DescriptionEntities = []
+        @>
+
+[<Fact>]
+let ``Malformed text entities in a row are rejected naming the meetup id`` () =
+    let cases =
+        [
+            "not-json"
+            """{"kind":"bold"}"""
+            """[{"kind":"mention","offset":0,"length":2}]"""
+            """[{"kind":"bold","offset":0,"length":999}]"""
+            """[{"kind":"bold","offset":0,"length":2,"url":"https://example.com"}]"""
+        ]
+
+    for broken in cases do
+        let row =
+            { MeetupRow.ofSnapshot (Meetup.toSnapshot Sample.titled) with
+                TitleEntities = broken
+            }
+
+        let thrown =
+            try
+                MeetupRow.toSnapshot row |> ignore
+                None
+            with ex ->
+                Some ex.Message
+
+        test
+            <@
+                thrown
+                |> Option.exists (fun message -> message.Contains(string row.Id))
+            @>

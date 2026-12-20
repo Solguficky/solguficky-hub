@@ -115,7 +115,9 @@ let ofSnapshot (snapshot: MeetupSnapshot) : string =
     node["id"] <- JsonValue.Create(row.Id.ToString())
     node["author"] <- JsonValue.Create(row.Author.ToString())
     node["title"] <- JsonValue.Create row.Title
+    node["title_entities"] <- MeetupRow.textEntitiesNode snapshot.TitleEntities
     node["description"] <- JsonValue.Create row.Description
+    node["description_entities"] <- MeetupRow.textEntitiesNode snapshot.DescriptionEntities
     node["venue"] <- JsonValue.Create row.Venue
     node["kind"] <- JsonValue.Create row.Kind
     node["calendar_link"] <- JsonValue.Create row.CalendarLink
@@ -316,6 +318,23 @@ let toSnapshot (eventId: Guid) (payload: string) : MeetupSnapshot =
             | :? JsonArray as value -> value.ToJsonString()
             | _ -> malformed eventId "materials is not an array"
 
+        // Отсутствие ключей сущностей разметки — возраст строки журнала: до PER-964
+        // сущности не хранились, и пустой массив равен истине того момента. Ключ,
+        // который присутствует (включая явный JSON null), но не является массивом,
+        // остаётся дефектом.
+        let optionalEntityArray (name: string) =
+            let mutable value: JsonNode = null
+
+            if not (node.TryGetPropertyValue(name, &value)) then
+                "[]"
+            else
+                match value with
+                | :? JsonArray as array -> array.ToJsonString()
+                | _ -> malformed eventId $"{name} is not an array"
+
+        let titleEntities = optionalEntityArray "title_entities"
+        let descriptionEntities = optionalEntityArray "description_entities"
+
         // Ключа нет у строк, записанных до состава: сходка тогда принадлежала автору,
         // и так же её читает миграция схемы (в составе автор). Пустой массив, который
         // есть, — состав без людей. Ключ, который есть, но не массив, — дефект.
@@ -345,7 +364,9 @@ let toSnapshot (eventId: Guid) (payload: string) : MeetupSnapshot =
                 Id = uuid eventId node "id"
                 Author = author
                 Title = text eventId node "title"
+                TitleEntities = titleEntities
                 Description = text eventId node "description"
+                DescriptionEntities = descriptionEntities
                 Venue = text eventId node "venue"
                 Kind = text eventId node "kind"
                 CalendarLink = text eventId node "calendar_link"

@@ -160,3 +160,36 @@ let ``When a scheduled meetup is cancelled and its title erased expect the state
         }
 
     test <@ Meetup.decideChangeAttributes erased (Existing cancelled) = Error TransitionNotAllowed @>
+
+[<Fact>]
+let ``When text entities are included expect the applied snapshot to preserve them`` () =
+    let title = "🎉 F# after hours"
+    let description = "Жирный текст и ссылка"
+
+    let titleEntity =
+        TextEntity.create title 0 2 (CustomEmoji "5368324170671202286")
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let descriptionEntity =
+        TextEntity.create description 0 6 Bold
+        |> Result.defaultWith (fun _ -> failwith "unreachable")
+
+    let rich =
+        { Sample.attributes with
+            Title = title
+            TitleEntities = [ titleEntity ]
+            Description = description
+            DescriptionEntities = [ descriptionEntity ]
+        }
+
+    let snapshot =
+        Meetup.apply (Existing Sample.draft) (MeetupChanged(AttributesChanged rich))
+        |> Meetup.toSnapshot
+
+    test
+        <@
+            snapshot.Title = title
+            && snapshot.TitleEntities = [ titleEntity ]
+            && snapshot.Description = description
+            && snapshot.DescriptionEntities = [ descriptionEntity ]
+        @>

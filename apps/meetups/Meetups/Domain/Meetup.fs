@@ -9,7 +9,9 @@ open System
 type MeetupAttributes =
     {
         Title: string
+        TitleEntities: TextEntity list
         Description: string
+        DescriptionEntities: TextEntity list
         Venue: string
         Kind: string
         CalendarLink: string
@@ -98,7 +100,9 @@ type Meetup =
             Id: MeetupId
             Author: PersonId
             Title: string
+            TitleEntities: TextEntity list
             Description: string
+            DescriptionEntities: TextEntity list
             Venue: string
             Kind: string
             CalendarLink: string
@@ -129,7 +133,9 @@ module Meetup =
             Id = id
             Author = author
             Title = ""
+            TitleEntities = []
             Description = ""
+            DescriptionEntities = []
             Venue = ""
             Kind = ""
             CalendarLink = ""
@@ -150,7 +156,9 @@ module Meetup =
             | AttributesChanged attributes ->
                 { meetup with
                     Title = attributes.Title
+                    TitleEntities = attributes.TitleEntities
                     Description = attributes.Description
+                    DescriptionEntities = attributes.DescriptionEntities
                     Venue = attributes.Venue
                     Kind = attributes.Kind
                     CalendarLink = attributes.CalendarLink
@@ -333,7 +341,9 @@ module Meetup =
             Id = meetup.Id
             Author = meetup.Author
             Title = meetup.Title
+            TitleEntities = meetup.TitleEntities
             Description = meetup.Description
+            DescriptionEntities = meetup.DescriptionEntities
             Venue = meetup.Venue
             Kind = meetup.Kind
             CalendarLink = meetup.CalendarLink
@@ -358,7 +368,9 @@ module Meetup =
             Id = snapshot.Id
             Author = snapshot.Author
             Title = snapshot.Title
+            TitleEntities = snapshot.TitleEntities
             Description = snapshot.Description
+            DescriptionEntities = snapshot.DescriptionEntities
             Venue = snapshot.Venue
             Kind = snapshot.Kind
             CalendarLink = snapshot.CalendarLink
@@ -719,7 +731,9 @@ module Meetup =
         | Existing meetup, MeetupChanged(AttributesChanged attributes) ->
             meetup.Lifecycle <> Cancelled
             && meetup.Title = attributes.Title
+            && meetup.TitleEntities = attributes.TitleEntities
             && meetup.Description = attributes.Description
+            && meetup.DescriptionEntities = attributes.DescriptionEntities
             && meetup.Venue = attributes.Venue
             && meetup.Kind = attributes.Kind
             && meetup.CalendarLink = attributes.CalendarLink

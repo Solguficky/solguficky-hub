@@ -339,15 +339,31 @@ let ``Change attributes sends every informational field as target state`` () =
     // write predicate's input (PER-78).
     let expected =
         [
-            "title"
-            "description"
-            "venue"
-            "kind"
-            "calendar_link"
+            "title", "String", false
+            "description", "String", false
+            "venue", "String", false
+            "kind", "String", false
+            "calendar_link", "String", false
+            "title_entities", "Message", false
+            "description_entities", "Message", false
         ]
-        |> List.map (fun name -> name, "String", false)
 
     test <@ actual = expected @>
+
+[<Fact>]
+let ``The text entity collections occupy the same field numbers in the snapshot and the event state`` () =
+    let shape (message: MessageDescriptor) (name: string) =
+        let field = message.FindFieldByName name
+        field.FieldNumber, field.IsRepeated, field.FieldType, field.MessageType.Name
+
+    test
+        <@
+            shape MeetupSnapshot.Descriptor "title_entities" = (16, true, FieldType.Message, "TextEntity")
+            && shape MeetupSnapshot.Descriptor "description_entities" = (17, true, FieldType.Message, "TextEntity")
+            && shape MeetupState.Descriptor "title_entities" = (16, true, FieldType.Message, "TextEntity")
+            && shape MeetupState.Descriptor "description_entities" = (17, true, FieldType.Message, "TextEntity")
+            && shape MeetupSummary.Descriptor "title_entities" = (7, true, FieldType.Message, "TextEntity")
+        @>
 
 /// Показанная версия есть в каждой команде изменения и перехода и везде скаляром:
 /// у int64 presence нет, поэтому отсутствие поля и ноль — одни и те же байты, и
@@ -399,6 +415,7 @@ let ``The value types live apart from the service schema`` () =
             "LocalInterval"
             "MeetupMaterial"
             "MeetupMaterialSource"
+            "TextEntity"
         ]
         |> set
 
@@ -409,7 +426,7 @@ let ``The value types live apart from the service schema`` () =
         @>
 
 [<Fact>]
-let ``Schema declares only the lifecycle, visibility, relation, attendance viewer state and file kind enums`` () =
+let ``Schema declares only the expected domain enums`` () =
     let actual = enums |> List.map (fun e -> e.Name) |> Set.ofList
 
     let expected =
@@ -419,6 +436,7 @@ let ``Schema declares only the lifecycle, visibility, relation, attendance viewe
             "MeetupRelation"
             "MeetupMaterialFileKind"
             "MeetupAttendanceViewerState"
+            "TextEntityKind"
         ]
         |> set
 

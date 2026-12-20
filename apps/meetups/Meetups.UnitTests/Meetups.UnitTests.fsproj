@@ -19,6 +19,7 @@
     <Compile Include="TestUtilities/TestRpc.fs" />
     <Compile Include="RequestIdTests.fs" />
     <Compile Include="DomainTests/ScheduleTests.fs" />
+    <Compile Include="DomainTests/TextEntityTests.fs" />
     <Compile Include="DomainTests/CreateMeetupDraftTests.fs" />
     <Compile Include="DomainTests/ChangeMeetupAttributesTests.fs" />
     <Compile Include="DomainTests/SetMeetupScheduleTests.fs" />
