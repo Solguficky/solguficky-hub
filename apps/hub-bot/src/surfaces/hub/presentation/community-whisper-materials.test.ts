@@ -292,10 +292,10 @@ describe("attach a chat message to a meetup from the community chat", () => {
     await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото со сходки`));
     const shown = whisper(calls);
     expect(shown.text).toBe(
-      `<b>Прикрепить материал</b>\n\nСсылка: ${link}\nНазвание: Фото со сходки\n\nК какой сходке прикрепить?`,
+      `<b>Прикрепить материал</b>\n\nСсылка: ${link}\nНазвание: Фото со сходки\n\nК какой сходке прикрепить?\n\n1. 15 ноября · Настолки`,
     );
     expect(keys(shown)).toEqual([
-      { text: "15 ноября · Настолки", callback_data: pick(own) },
+      { text: "1", callback_data: pick(own) },
       {
         text: "Сходки в боте",
         url: `https://t.me/${botInfo.username}?start=meetups`,
@@ -329,9 +329,13 @@ describe("attach a chat message to a meetup from the community chat", () => {
     });
     await bot.init();
     await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
-    expect(keys(whisper(calls)).map((key) => key.text)).toEqual([
-      "15 ноября · Настолки",
-      "22 ноября · Прогулка",
+    const shown = whisper(calls);
+    expect(shown.text).toContain(
+      "1. 15 ноября · Настолки\n2. 22 ноября · Прогулка",
+    );
+    expect(keys(shown).map((key) => key.text)).toEqual([
+      "1",
+      "2",
       "Сходки в боте",
     ]);
   });
@@ -352,20 +356,44 @@ describe("attach a chat message to a meetup from the community chat", () => {
     const { bot, calls } = attachHarness({ meetups: [...others, mine] });
     await bot.init();
     await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
-    expect(keys(whisper(calls)).map((key) => key.text)).toEqual([
-      "25 ноября · Своя",
-      "Сходки в боте",
-    ]);
+    const found = whisper(calls);
+    const buttons = keys(found);
+    expect(buttons.map((key) => key.text)).toEqual(["1", "Сходки в боте"]);
+    expect(buttons[0]?.callback_data).toBe(pick(mine));
   });
 
-  it("keeps a long meetup title within the button limit", async () => {
-    const long = snapshot(own.id, "Очень ".repeat(20), { day: 15 });
-    const { bot, calls } = attachHarness({ meetups: [long] });
+  it("distinguishes two meetups with the same long title start and attaches to the chosen one", async () => {
+    const prefix =
+      "Очень длинное общее начало названия сходки для проверки различимости в шёпоте — ";
+    const first = snapshot(own.id, `${prefix}первая`, { day: 15 });
+    const second = snapshot(
+      "99999999-9999-4999-8999-999999999999",
+      `${prefix}вторая`,
+      { day: 16 },
+    );
+    const { bot, calls, attachMaterial, stored } = attachHarness({
+      meetups: [first, second],
+    });
     await bot.init();
     await bot.handleUpdate(invisibleCommand(`/attach ${link} Фото`));
-    const [first] = keys(whisper(calls));
-    expect(first?.text.length).toBeLessThanOrEqual(64);
-    expect(first?.text.endsWith("…")).toBe(true);
+
+    const shown = whisper(calls);
+    expect(shown.text).toContain(
+      `1. 15 ноября · ${prefix}первая\n2. 16 ноября · ${prefix}вторая`,
+    );
+    const buttons = keys(shown);
+    expect(buttons.map((key) => key.text)).toEqual(["1", "2", "Сходки в боте"]);
+    for (const button of buttons) {
+      expect(button.text.length).toBeLessThanOrEqual(64);
+    }
+    // Нажатие второй кнопки прикрепляет ссылку ко второй сходке, а не к первой.
+    await bot.handleUpdate(attachPress(buttons[1]?.callback_data ?? ""));
+    expect(attachMaterial).toHaveBeenCalledTimes(1);
+    expect(attachMaterial.mock.calls[0]?.[0]).toMatchObject({
+      meetupId: second.id,
+    });
+    expect(stored.get(second.id)?.materials).toHaveLength(1);
+    expect(stored.get(first.id)?.materials).toHaveLength(0);
   });
 
   it("attaches the link on a press and shows it in the meetup card in the bot", async () => {
@@ -494,7 +522,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     }
     expect(attachMaterial).not.toHaveBeenCalled();
     expect(keys(lastEdit(calls)).map((key) => key.text)).toEqual([
-      "15 ноября · Настолки",
+      "1",
       "Сходки в боте",
     ]);
     expect(records).toContainEqual(
@@ -558,10 +586,7 @@ describe("attach a chat message to a meetup from the community chat", () => {
     expect(edited.text).toContain(
       "Не получилось прикрепить. Нажми сходку ещё раз — второй раз материал не прикрепится.",
     );
-    expect(keys(edited).map((key) => key.text)).toEqual([
-      "15 ноября · Настолки",
-      "Сходки в боте",
-    ]);
+    expect(keys(edited).map((key) => key.text)).toEqual(["1", "Сходки в боте"]);
     expect(records).toContainEqual(
       expect.objectContaining({
         level: "error",

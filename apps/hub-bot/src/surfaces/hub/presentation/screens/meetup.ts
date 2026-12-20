@@ -728,11 +728,18 @@ function cardText(parts: {
   if (presentation === "rich") {
     const lines = hint === undefined ? body : [...body, "", escapeHtml(hint)];
     // Цитата или блок кода описания разрезают абзац (PER-902): пустой абзац
-    // и переносы у его краёв не рисуются.
-    const paragraphs = `<p>${lines.join("<br>")}</p>`
-      .replace(/(<br>)+<\/p>/g, "</p>")
-      .replace(/<p>(<br>)+/g, "<p>")
-      .replaceAll("<p></p>", "");
+    // не рисуется. Переносы у края абзаца не снимаются: ими richDescription
+    // оставляет пустые строки вокруг блоков (PER-954). Склейка не добавляет
+    // `<br>` после открытого блока абзаца — иначе перед материалами и
+    // подсказкой появлялась бы лишняя пустая строка.
+    const joined = lines.reduce(
+      (text, line, index) =>
+        index === 0
+          ? line
+          : `${text}${text.endsWith("<p>") ? "" : "<br>"}${line}`,
+      "",
+    );
+    const paragraphs = `<p>${joined}</p>`.replaceAll("<p></p>", "");
     return `${parts.posters ?? ""}<h1>${title}</h1>${paragraphs}`;
   }
   const card = `<b>${title}</b>\n\n${body.join("\n")}`;
@@ -849,19 +856,19 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
       .text("Статус и публикация", publicationData(token))
       .row();
   }
-  // Анонс и рассылка — один ряд. У скрытой сходки нового анонса нет (решение
-  // владельца 09.12.2026, PER-937), и ряда без анонса остаётся одна
-  // «Рассылка». У отменённой «Анонсы» открывают список: новый анонс там
-  // недоступен, а существующие правятся (PER-940).
-  const announceRow =
-    announce &&
-    (meetup.lifecycle === "cancelled" || meetup.visibility === "visible");
-  if (announceRow) {
+  // Анонс и рассылка — один ряд. У скрытой сходки нет ни нового анонса
+  // (решение владельца 09.12.2026, PER-937), ни рассылки (PER-954): писать
+  // подписчикам не о чем. У отменённой «Анонсы» открывают список: новый
+  // анонс там недоступен, а существующие правятся (PER-940), рассылка
+  // остаётся — сообщить об отмене законный повод.
+  const broadcastAvailable =
+    meetup.lifecycle === "cancelled" || meetup.visibility === "visible";
+  if (announce && broadcastAvailable) {
     keyboard
       .text("Анонсы", announceMeetupData(token))
       .text(broadcastLabel, `v1:bc:m:${token}`)
       .row();
-  } else {
+  } else if (broadcastAvailable) {
     keyboard.text(broadcastLabel, `v1:bc:m:${token}`).row();
   }
   // Написать подписчикам можно и об отменённой сходке: сообщить им об отмене

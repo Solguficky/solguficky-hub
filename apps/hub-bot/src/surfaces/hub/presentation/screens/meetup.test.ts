@@ -817,6 +817,59 @@ describe("draftScreen", () => {
   });
 });
 
+describe("description blank line before a block (PER-954)", () => {
+  const description = "<b>Жирный текст</b>\n\n<blockquote>цитата</blockquote>";
+
+  it("keeps the blank line on the rich card and draft", () => {
+    for (const screen of [
+      cardScreen({
+        meetup: meetup({ description }),
+        manageable: true,
+        subscribed: true,
+        presentation: "rich",
+        today,
+      }),
+      draftScreen({
+        meetup: meetup({ description }),
+        presentation: "rich",
+        today,
+      }),
+    ]) {
+      expect(screen.text).toContain(
+        "<b>Жирный текст</b><br></p><blockquote>цитата</blockquote>",
+      );
+    }
+  });
+
+  it("keeps the blank line in the plain management text", () => {
+    const screen = meetupManageScreen({
+      meetup: meetup({ description }),
+      today,
+      announce: true,
+    });
+
+    expect(screen.text).toContain(
+      "<b>Жирный текст</b>\n\n<blockquote>цитата</blockquote>",
+    );
+  });
+
+  it("keeps a blank line between blocks on the rich card", () => {
+    const screen = cardScreen({
+      meetup: meetup({
+        description: "<blockquote>цитата</blockquote>\n\n<pre>код</pre>",
+      }),
+      manageable: true,
+      subscribed: true,
+      presentation: "rich",
+      today,
+    });
+
+    expect(screen.text).toContain(
+      "<blockquote>цитата</blockquote><p><br></p><pre>код</pre>",
+    );
+  });
+});
+
 describe("long description and materials stay within the message limit", () => {
   const longDescription = "а".repeat(3000);
   const longMaterials = Array.from({ length: 20 }, (_, index) => ({
@@ -960,11 +1013,18 @@ describe("meetupManageScreen", () => {
     );
   });
 
-  it("hides the new announcement of a hidden meetup", () => {
+  it("hides the new announcement and mailing of a hidden meetup", () => {
     expect(rows(manage(meetup({ visibility: "hidden" })))).toEqual([
       ["Редактировать"],
       ["Статус и публикация"],
-      ["Рассылка"],
+      ["Организаторы"],
+      ["‹ Сходка"],
+    ]);
+    expect(
+      rows(manage(meetup({ visibility: "hidden" }), { announce: false })),
+    ).toEqual([
+      ["Редактировать"],
+      ["Статус и публикация"],
       ["Организаторы"],
       ["‹ Сходка"],
     ]);

@@ -114,6 +114,35 @@ describe("description markup", () => {
     );
   });
 
+  // PER-954: пустая строка перед блоком не теряется в rich-карточке — её
+  // сохраняет перенос внутри закрытого абзаца (`<br>` на каждый лишний
+  // перенос сверх того, что уходит краю блока).
+  it("keeps the blank line before a blockquote or a code block", () => {
+    expect(richDescription("до\n\n<blockquote>цитата</blockquote>")).toBe(
+      "до<br></p><blockquote>цитата</blockquote><p>",
+    );
+    expect(richDescription("до\n\n\n<blockquote>цитата</blockquote>")).toBe(
+      "до<br><br></p><blockquote>цитата</blockquote><p>",
+    );
+    expect(richDescription("до\n\n<pre>a\n  b</pre>")).toBe(
+      "до<br></p><pre>a\n  b</pre><p>",
+    );
+    expect(
+      richDescription("<b>Жирный</b>\n\n<blockquote>цитата</blockquote>"),
+    ).toBe("<b>Жирный</b><br></p><blockquote>цитата</blockquote><p>");
+    expect(
+      richDescription("до\n\n<blockquote>цитата</blockquote>\n\nпосле"),
+    ).toBe("до<br></p><blockquote>цитата</blockquote><p><br>после");
+    // Перенос между соседними блоками тоже различает пустую строку и её
+    // отсутствие — как в «Управлении».
+    expect(richDescription("<blockquote>a</blockquote>\n\n<pre>b</pre>")).toBe(
+      "</p><blockquote>a</blockquote><p><br></p><pre>b</pre><p>",
+    );
+    expect(richDescription("<blockquote>a</blockquote>\n<pre>b</pre>")).toBe(
+      "</p><blockquote>a</blockquote><p></p><pre>b</pre><p>",
+    );
+  });
+
   it("keeps custom emoji as base text unless the caller asks for tg-emoji", () => {
     const entities = [
       {

@@ -14,7 +14,10 @@ import {
   whisperActionData,
   whisperFailure,
 } from "./community-whisper.js";
-import { whisperableMeetups } from "./community-whisper-meetups.js";
+import {
+  whisperableMeetups,
+  whisperTitle,
+} from "./community-whisper-meetups.js";
 import { materialTitleLimit, messageLinkOf } from "./material-input.js";
 import {
   meetupStartLink,
@@ -22,7 +25,7 @@ import {
   uuidToToken,
 } from "./meetup-deep-link.js";
 import { canOrganizeMeetups, meetupViewer } from "./meetup-people.js";
-import { buttonText, dayLabel, escapeHtml, screenText } from "./screens/kit.js";
+import { dayLabel, escapeHtml, screenText } from "./screens/kit.js";
 import { meetupTitleLabel } from "./screens/meetup.js";
 
 // `/attach` в чате сообщества (PER-885, PER-914; ADR-078, п. 5 и дополнение
@@ -31,10 +34,11 @@ import { meetupTitleLabel } from "./screens/meetup.js";
 // слово аргумента, которое разбирается как ссылка на сообщение, остальное
 // становится названием. Годится только ссылка на сообщение чата сообщества
 // или публичного канала: ссылка из другого закрытого чата даёт подсказку до
-// всякого вызова Meetups. Шёпот на команду — кнопки ближайших опубликованных
-// сходок, где человек правит материалы (то же отношение `meetupViewer`, что у
-// карточки), нажатие прикрепляет ссылку тем же `attach-material`, что шаг
-// «Материал» лички, и правит шёпот на «прикреплено». Ссылку и название кнопка
+// всякого вызова Meetups. Шёпот на команду — ближайшие опубликованные сходки,
+// где человек правит материалы (то же отношение `meetupViewer`, что у
+// карточки): полные названия с датой нумерованными строками в теле, кнопки —
+// только с номером (PER-954), нажатие прикрепляет ссылку тем же
+// `attach-material`, что шаг «Материал» лички, и правит шёпот на «прикреплено». Ссылку и название кнопка
 // не несёт — в 64 байта они не помещаются: нажатие читает их из самой команды,
 // которую Telegram приносит с ним (RFC-003, «Шёпот в группе»). Прошедшие
 // сходки сюда не идут (решение владельца 19 ноября 2026 года): к ним материал
@@ -196,11 +200,18 @@ function listFrame(
   notice?: string,
 ): WhisperFrame {
   if (candidates.length === 0) return noneFrame(request.botUsername);
-  const buttons: WhisperButton[] = candidates.map(({ meetup, day }) => ({
-    // Подпись не длиннее предела экранов: Telegram отверг бы весь шёпот.
-    label: buttonText(
-      `${dayLabel(day, request.today)} · ${meetupTitleLabel(meetup.title)}`,
-    ),
+  // Дата и полное название — нумерованными строками в теле, а кнопка несёт
+  // только номер (PER-954, как у `/meetups` PER-938): длинная подпись кнопки
+  // обрезалась одинаково у сходок с общим началом, и выбрать нужную было
+  // нельзя.
+  const lines = candidates.map(
+    ({ meetup, day }, index) =>
+      `${index + 1}. ${dayLabel(day, request.today)} · ${escapeHtml(
+        whisperTitle(meetupTitleLabel(meetup.title)),
+      )}`,
+  );
+  const buttons: WhisperButton[] = candidates.map(({ meetup }, index) => ({
+    label: String(index + 1),
     data: whisperActionData(
       attachAction,
       `${uuidToToken(meetup.id)}:${meetup.version}`,
@@ -214,6 +225,7 @@ function listFrame(
       notice === undefined ? undefined : escapeHtml(notice),
       `Ссылка: ${escapeHtml(parsed.url)}\nНазвание: ${escapeHtml(parsed.title)}`,
       escapeHtml("К какой сходке прикрепить?"),
+      lines.join("\n"),
     ),
     buttons,
   };
