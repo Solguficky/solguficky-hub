@@ -2,7 +2,7 @@ import { rpcMeta } from "../../../core/rpc-metadata.js";
 import type {
   MeetupAttendeesResult,
   MeetupAttendeesSnapshot,
-  MeetupResult,
+  MeetupFailure,
   Meetups,
 } from "../meetups/port.js";
 import type {
@@ -20,7 +20,9 @@ export type AttendeesRequest = Extract<
       | "add-meetup-attendee"
       | "remove-meetup-attendee"
       | "decline-own-attendance"
-      | "return-own-attendance";
+      | "return-own-attendance"
+      | "claim-pending-attendance"
+      | "acknowledge-claimed-attendance";
   }
 >;
 
@@ -134,6 +136,32 @@ export function createMeetupAttendees(meetups: Meetups) {
           meta,
         );
       }
+      case "claim-pending-attendance": {
+        if (meetups.claimPendingAttendance === undefined) {
+          return { kind: "rejected", reason: "meetups-not-configured" };
+        }
+        const result = await meetups.claimPendingAttendance(
+          request.identity,
+          request.normalizedUsername,
+          meta,
+        );
+        return result.kind === "ok"
+          ? { kind: "attendance-claims", claims: result.claims }
+          : dependencyFailure(result);
+      }
+      case "acknowledge-claimed-attendance": {
+        if (meetups.acknowledgeClaimedAttendance === undefined) {
+          return { kind: "rejected", reason: "meetups-not-configured" };
+        }
+        const result = await meetups.acknowledgeClaimedAttendance(
+          request.identity,
+          request.claims,
+          meta,
+        );
+        return result.kind === "ok"
+          ? { kind: "attendance-claims-acknowledged" }
+          : dependencyFailure(result);
+      }
       default: {
         const _exhaustive: never = request;
         return _exhaustive;
@@ -165,10 +193,9 @@ async function mutationResult(
 }
 
 function dependencyFailure(
-  result:
-    | Exclude<MeetupResult, { kind: "ok" }>
-    | Exclude<MeetupAttendeesResult, { kind: "ok" } | { kind: "not-found" }>,
+  result: MeetupFailure | { kind: "not-found" },
 ): ExecuteResult {
+  if (result.kind === "not-found") return { kind: "meetup-not-found" };
   if (result.kind === "invalid") {
     return {
       kind: "dependency-rejected",

@@ -20,6 +20,7 @@ import type {
   MeetupSchedule,
   MeetupSnapshot,
   MeetupSummary,
+  PendingAttendanceClaim,
   RemoveMeetupAttendeeTarget,
 } from "../meetups/port.js";
 import type {
@@ -502,6 +503,22 @@ export type ExecuteRequest =
       identity: Person;
       intent: "return-own-attendance";
       meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "claim-pending-attendance";
+      normalizedUsername: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "acknowledge-claimed-attendance";
+      claims: readonly PendingAttendanceClaim[];
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -1961,6 +1978,10 @@ export type ExecuteResult =
       meetup?: MeetupSnapshot;
       attendees: MeetupAttendeesSnapshot;
     }
+  // Автопривязка отметок по нику при входе (ADR-088, п. 6; PER-963): итог
+  // `ClaimPendingAttendance` и пустой исход подтверждения показа.
+  | { kind: "attendance-claims"; claims: readonly PendingAttendanceClaim[] }
+  | { kind: "attendance-claims-acknowledged" }
   // Аукцион включён. `alreadyExisted` — аукцион у сходки уже был, и второго
   // не родилось.
   | {

@@ -125,6 +125,20 @@ export type MeetupAttendeesResult =
   | { kind: "not-found" }
   | MeetupFailure;
 
+// Неподтверждённая привязка по нику при входе (ADR-088, п. 6; PER-963): пара
+// `meetup_id` и непрозрачный токен этой привязки, который возвращается в
+// `AcknowledgeClaimedAttendance` после показа экрана.
+export type PendingAttendanceClaim = {
+  meetupId: string;
+  claimToken: string;
+};
+
+export type MeetupAttendanceClaimsResult =
+  | { kind: "ok"; claims: readonly PendingAttendanceClaim[] }
+  | MeetupFailure;
+
+export type MeetupAttendanceAckResult = { kind: "ok" } | MeetupFailure;
+
 export type AddMeetupAttendeeTarget =
   | {
       kind: "bound";
@@ -167,6 +181,16 @@ export type MeetupAttendeesPort = {
     meetupId: string,
     meta?: RpcMetadata,
   ): Promise<MeetupAttendeesResult>;
+  claimPendingAttendance(
+    person: Person,
+    normalizedUsername: string,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendanceClaimsResult>;
+  acknowledgeClaimedAttendance(
+    person: Person,
+    claims: readonly PendingAttendanceClaim[],
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendanceAckResult>;
 };
 
 // `expectedVersion` — версия карточки, которую человек видел, когда начал

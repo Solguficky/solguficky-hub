@@ -121,6 +121,7 @@ import type {
   BroadcastAudience,
   ConsoleSection,
   ConsoleSort,
+  DeepLink,
   ExecuteRequest,
   ExecuteResult,
   FinalAskError,
@@ -188,6 +189,7 @@ import type {
   MeetupSchedule,
   MeetupSnapshot,
   MeetupSummary,
+  PendingAttendanceClaim,
 } from "../meetups/port.js";
 import type { NotificationCategory } from "../notifications/port.js";
 import {
@@ -542,6 +544,7 @@ import {
   outcomeText,
   type Parent,
   pageSize,
+  paginate,
   plural,
   publicationData,
   readableMoment,
@@ -639,6 +642,8 @@ import {
 import {
   askAttendeeSearchData,
   askAttendeeUsernameData,
+  attendanceClaimScreen,
+  attendanceClaimTitleLabel,
   attendeeDeclinedBySelfText,
   attendeeSearchFailedText,
   attendeeSearchInvalidText,
@@ -654,9 +659,11 @@ import {
   attendeeUsernameInvalidText,
   attendeeUsernamePrompt,
   attendeeUsernameRefusalText,
+  declineClaimedAttendanceData,
   declineStaleText,
   filterSearchCandidates,
   normalizeAttendeeInput,
+  normalizeTelegramUsername,
   returnCancelledText,
   returnUnavailableText,
 } from "./screens/meetup-attendees.js";
@@ -1537,6 +1544,9 @@ type UpdateContext = ShellContext & {
   // То же у «Ставок зала» помощника (PER-565).
   liveFloors?: LiveFloors;
   liveFloorShown?: boolean;
+  // Открытые экраны привязки по нику (PER-963): список сходок и переход
+  // страницы на время жизни сообщения в памяти процесса.
+  attendanceClaimScreens?: AttendanceClaimScreens;
 };
 
 type BoundaryOutcome =
@@ -1626,6 +1636,10 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
       token: runtime.token,
       environment: runtime.environment ?? defaultTelegramEnvironment,
     });
+  // Открытые экраны привязки по нику (PER-963): до 500 сообщений, старые
+  // вытесняются; кнопка вытесненного или пережитого рестарт экрана даёт кадр
+  // устаревшего экрана, а не падение.
+  const attendanceClaimScreens: AttendanceClaimScreens = new Map();
   const albums = createSeenAlbums();
   const posts = createPublishedPosts();
   const hintedAlbums = createHintedAlbums();
@@ -1702,6 +1716,7 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
       isCommunitySupergroup(runtime.communityChat.chatId);
     ctx.communityChatId = runtime.communityChat?.chatId;
     ctx.auctionParents = auctionParents;
+    ctx.attendanceClaimScreens = attendanceClaimScreens;
     if (liveCards !== undefined) ctx.liveCards = liveCards;
     if (liveConsoles !== undefined) ctx.liveConsoles = liveConsoles;
     if (liveFloors !== undefined) ctx.liveFloors = liveFloors;
@@ -4701,6 +4716,18 @@ async function handleMessage(
       return;
     }
     const person = identity.person;
+    const claimed = await claimAttendanceOnEntry(
+      ctx,
+      runtime,
+      person,
+      parsed.telegramUsername,
+      startContinueTarget(deepLink),
+      useCase,
+    );
+    if (claimed !== undefined) {
+      outcome = claimed;
+      return;
+    }
     if (deepLink?.kind === "meetup") {
       const result = await runtime.dispatcher.execute({
         identity: person,
@@ -9600,6 +9627,8 @@ type AttendeesAction = Extract<
     kind:
       | "meetup-attendees"
       | "decline-own-attendance"
+      | "decline-claimed-attendance"
+      | "attendance-claim-page"
       | "return-own-attendance"
       | "meetup-attendees-manage"
       | "ask-attendee-search"
@@ -9613,6 +9642,8 @@ type AttendeesAction = Extract<
 const attendeesActionKinds: readonly AttendeesAction["kind"][] = [
   "meetup-attendees",
   "decline-own-attendance",
+  "decline-claimed-attendance",
+  "attendance-claim-page",
   "return-own-attendance",
   "meetup-attendees-manage",
   "ask-attendee-search",
@@ -9628,6 +9659,401 @@ function isAttendeesAction(action: {
   return (attendeesActionKinds as readonly string[]).includes(action.kind);
 }
 
+// Возврат с экрана привязки: его кнопка перехода несёт «‹ <имя>» и данные
+// цели (меню или исходная deep link). Без разметки в нажатии — меню.
+function claimContinueParent(ctx: UpdateContext): Parent {
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (parsed.success) {
+    const last = parsed.data.reply_markup.inline_keyboard.at(-1);
+    if (last !== undefined && last.length === 1) {
+      const button = last[0];
+      if (
+        button !== undefined &&
+        button.callback_data !== undefined &&
+        button.text.startsWith("‹ ") &&
+        button.text.length > 2
+      ) {
+        return { name: button.text.slice(2), data: button.callback_data };
+      }
+    }
+  }
+  return toMenu;
+}
+
+// Листание экрана привязки (PER-963): список сходок и переход страницы лежат
+// в памяти процесса на сообщение; пропавший после рестарта экран честно
+// отвечает кадром устаревшего экрана.
+async function openAttendanceClaimPage(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  page: number,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const record = currentAttendanceClaimRecord(ctx);
+  if (record === undefined) {
+    await showRefusal(ctx, attendanceClaimOutdatedText, exitToMeetups());
+    return {
+      level: "warn",
+      message: "attendance claim screen outdated",
+      result: "error",
+      use_case: useCase,
+      identity_id: person.identityId,
+      error_category: "invariant",
+      error: "attendance_claim_screen_outdated",
+    };
+  }
+  const shown = await showAttendanceClaimRecordPage(
+    ctx,
+    runtime,
+    person,
+    record,
+    page,
+    useCase,
+  );
+  if (shown === "empty") {
+    await showScreen(
+      ctx,
+      attendeesOutcomeScreen({
+        outcome: attendanceClaimEmptyText,
+        parent: record.continueTo,
+      }),
+    );
+  }
+  return {
+    level: "info",
+    message: "attendance claims page shown",
+    result: "ok",
+    use_case: useCase,
+    identity_id: person.identityId,
+  };
+}
+
+// Экран привязки, открытый до рестарта или вытеснения из памяти, теряет
+// список страниц, но его сообщение ещё несёт кнопки текущей страницы: по ним
+// список восстанавливается, чтобы отказ от одной сходки не терял остальные.
+// Нечитаемая сходка — не то же самое, что исчезнувшая: её сбой отличает
+// последующее решение о «Я не был» от устаревшей кнопки.
+type RestoredAttendanceClaimEntry =
+  | { kind: "item"; meetupId: string; title: string }
+  | { kind: "unreadable"; meetupId: string };
+
+async function restoreAttendanceClaimRecord(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  useCase: ProductUseCase,
+): Promise<RestoredAttendanceClaimEntry[]> {
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (!parsed.success) return [];
+  const tokens: string[] = [];
+  for (const row of parsed.data.reply_markup.inline_keyboard) {
+    for (const button of row) {
+      if (button.callback_data === undefined) continue;
+      const action = parseCallback(button.callback_data);
+      if (
+        action.kind === "decline-claimed-attendance" &&
+        !tokens.includes(action.token)
+      ) {
+        tokens.push(action.token);
+      }
+    }
+  }
+  if (tokens.length === 0) return [];
+  const failures: { reason: string; error: string }[] = [];
+  const loaded = await Promise.all(
+    tokens.map(
+      async (token): Promise<RestoredAttendanceClaimEntry | undefined> => {
+        const meetupId = tokenToUuid(token);
+        const result = await runtime.dispatcher.execute({
+          identity: person,
+          intent: "read-meetup",
+          meetupId,
+          ...rpcCall(ctx, useCase),
+        });
+        if (result.kind === "meetup-card") {
+          if (
+            result.meetup.visibility !== "visible" ||
+            result.meetup.lifecycle === "cancelled"
+          ) {
+            return undefined;
+          }
+          return { kind: "item", meetupId, title: result.meetup.title };
+        }
+        if (
+          result.kind === "meetup-not-found" ||
+          (result.kind === "rejected" &&
+            result.reason === "meetups-not-configured")
+        ) {
+          return undefined;
+        }
+        if (result.kind === "dependency-rejected") {
+          failures.push({
+            reason: result.reason,
+            error:
+              result.reason === "invalid"
+                ? errorText(result.cause)
+                : result.reason,
+          });
+        } else {
+          failures.push({
+            reason: "unavailable",
+            error: result.kind === "rejected" ? result.reason : result.kind,
+          });
+        }
+        return { kind: "unreadable", meetupId };
+      },
+    ),
+  );
+  const entries = loaded.filter(
+    (entry): entry is RestoredAttendanceClaimEntry => entry !== undefined,
+  );
+  const firstFailure = failures[0];
+  if (firstFailure !== undefined) {
+    logAttendanceClaimWarning(
+      runtime,
+      "attendance claim revalidation skipped",
+      {
+        useCase,
+        person,
+        outcome: entries.some((entry) => entry.kind === "item")
+          ? "partial"
+          : "unreadable",
+        category: dependencyCategory(firstFailure.reason),
+        error: firstFailure.error,
+      },
+    );
+  }
+  return entries;
+}
+
+// «Я не был» на экране «Тебя отметили на N сходках» (ADR-088, пп. 5–6;
+// решение D-2; PER-963). Повтор при уже стоящей отметке у Meetups —
+// идемпотентный OK, поэтому до команды читаем состояние смотрящего: не
+// `attending` (или сходки уже нет в списке экрана) значит, что кнопка
+// устарела или нажата повторно, и человек видит честный кадр «Тебя уже нет
+// в составе» вместо ложного успеха. Список остальных сходок этой страницы
+// при этом не теряется: он в памяти экрана или восстанавливается по кнопкам
+// сообщения и перерисовывается без устаревшей строки.
+async function declineClaimedAttendance(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  action: Extract<AttendeesAction, { kind: "decline-claimed-attendance" }>,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const meetupId = tokenToUuid(action.token);
+  let record = currentAttendanceClaimRecord(ctx);
+  const restoredEntries =
+    record === undefined
+      ? await restoreAttendanceClaimRecord(ctx, runtime, person, useCase)
+      : undefined;
+  const continueTo = record?.continueTo ?? claimContinueParent(ctx);
+  const pressedRestoreFailed =
+    restoredEntries?.some(
+      (entry) => entry.kind === "unreadable" && entry.meetupId === meetupId,
+    ) ?? false;
+  const before = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup-attendees",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  const wasAttending =
+    before.kind === "meetup-attendees"
+      ? before.attendees.viewerState === "attending"
+      : undefined;
+  if (record === undefined && restoredEntries !== undefined) {
+    const items: AttendanceClaimEntry[] = [];
+    for (const entry of restoredEntries) {
+      if (entry.kind === "item") {
+        items.push({ meetupId: entry.meetupId, title: entry.title });
+        continue;
+      }
+      // Сбой чтения при восстановлении — не отсутствие строки: сходку,
+      // которую сейчас видно в составе, оставляем кнопкой для повтора.
+      if (
+        entry.meetupId === meetupId &&
+        wasAttending === true &&
+        before.kind === "meetup-attendees" &&
+        before.meetup !== undefined &&
+        before.meetup.visibility === "visible" &&
+        before.meetup.lifecycle !== "cancelled"
+      ) {
+        items.push({ meetupId, title: before.meetup.title });
+      }
+    }
+    if (items.length > 0) {
+      record = {
+        items,
+        continueTo,
+        page: 0,
+        ackedTokens: new Set(),
+      };
+      rememberAttendanceClaimScreen(ctx, attendanceClaimScreenKey(ctx), record);
+    }
+  }
+  const recordItem = record?.items.find((item) => item.meetupId === meetupId);
+  const pressedInRecord =
+    record === undefined
+      ? undefined
+      : recordItem !== undefined
+        ? true
+        : pressedRestoreFailed
+          ? undefined
+          : false;
+  const pressedTitle =
+    recordItem?.title ??
+    (before.kind === "meetup-attendees" ? before.meetup?.title : undefined);
+  const shortTitle =
+    pressedTitle === undefined
+      ? undefined
+      : attendanceClaimTitleLabel(pressedTitle);
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "decline-own-attendance",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  const ok = (message: string): BoundaryOutcome => ({
+    level: "info",
+    message,
+    result: "ok",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+  });
+  const rejected = (
+    message: string,
+    category: "visibility" | "invariant",
+    error: string,
+  ): BoundaryOutcome => {
+    countFailure(category);
+    return {
+      level: "warn",
+      message,
+      result: "error",
+      use_case: useCase,
+      meetup_id: meetupId,
+      identity_id: person.identityId,
+      error_category: category,
+      error,
+    };
+  };
+  const leaveRecord = () => {
+    if (record === undefined) return;
+    record.items = record.items.filter((item) => item.meetupId !== meetupId);
+  };
+  const showRecordOrOutcome = async (
+    note: string,
+    outcome: string,
+    subject?: string,
+  ): Promise<void> => {
+    if (record !== undefined) {
+      leaveRecord();
+      const shown = await showAttendanceClaimRecordPage(
+        ctx,
+        runtime,
+        person,
+        record,
+        record.page,
+        useCase,
+        note,
+      );
+      if (shown === "shown") return;
+    }
+    await showScreen(
+      ctx,
+      attendeesOutcomeScreen({
+        outcome,
+        ...(subject === undefined ? {} : { subject }),
+        parent: continueTo,
+      }),
+    );
+  };
+  if (result.kind === "meetup-attendees") {
+    if (wasAttending === false || pressedInRecord === false) {
+      await showRecordOrOutcome(declineStaleText, declineStaleText, shortTitle);
+      return ok("claimed attendance already declined");
+    }
+    await showRecordOrOutcome(
+      shortTitle === undefined
+        ? "Ты отметил «Я не был» на этой сходке."
+        : `Ты отметил «Я не был» на сходке «${shortTitle}».`,
+      "Ты отметил «Я не был» на этой сходке.",
+      shortTitle,
+    );
+    return ok("claimed attendance declined");
+  }
+  if (result.kind === "meetup-not-found") {
+    await showRecordOrOutcome(
+      attendanceClaimMeetupGoneText,
+      attendanceClaimMeetupGoneText,
+      shortTitle,
+    );
+    return rejected(
+      "claimed attendance meetup gone",
+      "visibility",
+      "meetup_not_visible",
+    );
+  }
+  if (
+    result.kind === "dependency-rejected" &&
+    result.reason === "invalid" &&
+    result.precondition === true
+  ) {
+    await showRecordOrOutcome(declineStaleText, declineStaleText, shortTitle);
+    return rejected(
+      "claimed attendance already gone",
+      "invariant",
+      "attendance_claim_precondition",
+    );
+  }
+  if (record !== undefined) {
+    // Сбой команды не прячет подтверждённый список: человек видит его с
+    // заметкой и может повторить нажатие той же кнопкой. Строки страницы
+    // перепроверяются, чтобы скрытая сходка не вернулась на экран.
+    const shown = await showAttendanceClaimRecordPage(
+      ctx,
+      runtime,
+      person,
+      record,
+      record.page,
+      useCase,
+      attendanceClaimDeclineFailedText,
+      true,
+      false,
+    );
+    if (shown === "shown") {
+      return screenBoundary(result, {
+        ok: ["meetup-attendees"],
+        okMessage: "claimed attendance declined",
+        rejectedMessage: "claimed attendance rejected",
+        useCase,
+        meetupId,
+      });
+    }
+  }
+  await showRefusal(
+    ctx,
+    unavailableText,
+    withNav(
+      new InlineKeyboard().text(
+        retryLabel,
+        declineClaimedAttendanceData(action.token),
+      ),
+      toMeetups,
+    ),
+  );
+  return screenBoundary(result, {
+    ok: ["meetup-attendees"],
+    okMessage: "claimed attendance declined",
+    rejectedMessage: "claimed attendance rejected",
+    useCase,
+    meetupId,
+  });
+}
+
 // Состав пришедших на сходку (ADR-088, пп. 2–5; решения D-2 и D-4 эпика
 // PER-898; PER-962). Батч текущих ников у Identity вызывается только при
 // отрисовке экрана «Пришедшие» и деградирует без падения. Правки проверяют
@@ -9640,6 +10066,9 @@ async function handleAttendeesAction(
   action: AttendeesAction,
   useCase: ProductUseCase,
 ): Promise<BoundaryOutcome> {
+  if (action.kind === "attendance-claim-page") {
+    return openAttendanceClaimPage(ctx, runtime, person, action.page, useCase);
+  }
   const meetupId = tokenToUuid(action.token);
   const ok = (message: string): BoundaryOutcome => ({
     level: "info",
@@ -9649,6 +10078,10 @@ async function handleAttendeesAction(
     meetup_id: meetupId,
     identity_id: person.identityId,
   });
+
+  if (action.kind === "decline-claimed-attendance") {
+    return declineClaimedAttendance(ctx, runtime, person, action, useCase);
+  }
 
   if (action.kind === "meetup-attendees") {
     const current = await runtime.dispatcher.execute({
@@ -12371,6 +12804,481 @@ async function openMenu(
   };
 }
 
+// Вход с привязкой отметок по нику (ADR-088, п. 6; PER-963): после допуска
+// бот зовёт ClaimPendingAttendance с нормализованным ником (пустой ник новых
+// строк не привязывает и новые строки не заводит), показывает экран «Тебя
+// отметили на N сходках» и только после успешного показа страницы подтверждает
+// её AcknowledgeClaimedAttendance. Экран листается по восемь сходок; список
+// его страниц живёт в памяти процесса на время жизни сообщения. Сбой Meetups
+// или подтверждения пишется предупреждением в лог, а вход продолжает путь.
+type AttendanceClaimEntry = {
+  meetupId: string;
+  claimToken?: string;
+  title: string;
+};
+
+type AttendanceClaimScreenRecord = {
+  items: AttendanceClaimEntry[];
+  continueTo: Parent;
+  page: number;
+  ackedTokens: Set<string>;
+};
+
+type AttendanceClaimScreens = Map<string, AttendanceClaimScreenRecord>;
+
+type AttendanceClaimLoadResult =
+  | { kind: "ok"; item: AttendanceClaimEntry }
+  | { kind: "skip" }
+  | {
+      kind: "failed";
+      reason: "forbidden" | "invalid" | "conflict" | "timeout" | "unavailable";
+      error: string;
+    };
+
+const attendanceClaimScreenLimit = 500;
+const attendanceClaimOutdatedText = "Экран устарел. Открой /start заново.";
+const attendanceClaimMeetupGoneText =
+  "Сходка больше не видна или её нет. Отметить «Я не был» на ней нельзя.";
+const attendanceClaimEmptyText =
+  "Сходок в списке больше нет. Открой /start заново.";
+const attendanceClaimDeclineFailedText =
+  "Не получилось отметить «Я не был». Это на моей стороне. Попробуй ещё раз через минуту.";
+
+function startContinueTarget(deepLink: DeepLink | undefined): Parent {
+  if (deepLink?.kind === "meetup") {
+    return { name: "Сходка", data: `v1:view:${deepLink.payload.slice(2)}` };
+  }
+  if (deepLink?.kind === "meetups") {
+    return { name: "Сходки", data: "v1:nav:hub" };
+  }
+  if (deepLink?.kind === "events") {
+    return { name: "События", data: "v1:nav:events" };
+  }
+  return toMenu;
+}
+
+function attendanceClaimScreenKey(
+  ctx: UpdateContext,
+  chatId?: number,
+  messageId?: number,
+): string | undefined {
+  const room =
+    chatId ??
+    ctx.chat?.id ??
+    ctx.callbackQuery?.message?.chat.id ??
+    ctx.from?.id;
+  const message = messageId ?? ctx.callbackQuery?.message?.message_id;
+  return room === undefined || message === undefined
+    ? undefined
+    : `${room}:${message}`;
+}
+
+function currentAttendanceClaimRecord(
+  ctx: UpdateContext,
+): AttendanceClaimScreenRecord | undefined {
+  const key = attendanceClaimScreenKey(ctx);
+  return key === undefined ? undefined : ctx.attendanceClaimScreens?.get(key);
+}
+
+function rememberAttendanceClaimScreen(
+  ctx: UpdateContext,
+  key: string | undefined,
+  record: AttendanceClaimScreenRecord,
+): void {
+  const store = ctx.attendanceClaimScreens;
+  if (store === undefined || key === undefined) return;
+  store.delete(key);
+  store.set(key, record);
+  while (store.size > attendanceClaimScreenLimit) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
+}
+
+function logAttendanceClaimWarning(
+  runtime: BotRuntime,
+  message: string,
+  details: {
+    useCase: ProductUseCase;
+    person: Person;
+    outcome: string;
+    category: FailureCategory;
+    error: string;
+  },
+): void {
+  countFailure(details.category);
+  runtime.logger.warn(message, {
+    use_case: details.useCase,
+    identity_id: details.person.identityId,
+    outcome: details.outcome,
+    error_category: details.category,
+    error: details.error,
+  });
+}
+
+async function loadAttendanceClaim(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  claim: PendingAttendanceClaim,
+  useCase: ProductUseCase,
+): Promise<AttendanceClaimLoadResult> {
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "read-meetup",
+    meetupId: claim.meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (result.kind === "meetup-card") {
+    if (
+      result.meetup.visibility !== "visible" ||
+      result.meetup.lifecycle === "cancelled"
+    ) {
+      return { kind: "skip" };
+    }
+    return {
+      kind: "ok",
+      item: {
+        meetupId: claim.meetupId,
+        claimToken: claim.claimToken,
+        title: result.meetup.title,
+      },
+    };
+  }
+  if (result.kind === "meetup-not-found") return { kind: "skip" };
+  if (result.kind === "dependency-rejected") {
+    return {
+      kind: "failed",
+      reason: result.reason,
+      error:
+        result.reason === "invalid" ? errorText(result.cause) : result.reason,
+    };
+  }
+  return {
+    kind: "failed",
+    reason: "unavailable",
+    error: result.kind === "rejected" ? result.reason : result.kind,
+  };
+}
+
+async function acknowledgeAttendanceItems(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  record: AttendanceClaimScreenRecord,
+  items: readonly AttendanceClaimEntry[],
+  useCase: ProductUseCase,
+): Promise<void> {
+  const pending = items.filter(
+    (item) =>
+      item.claimToken !== undefined &&
+      item.claimToken !== "" &&
+      !record.ackedTokens.has(item.claimToken),
+  );
+  if (pending.length === 0) return;
+  const ack = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "acknowledge-claimed-attendance",
+    claims: pending.flatMap(({ meetupId, claimToken }) =>
+      claimToken === undefined ? [] : [{ meetupId, claimToken }],
+    ),
+    ...rpcCall(ctx, useCase),
+  });
+  if (ack.kind === "attendance-claims-acknowledged") {
+    for (const item of pending) {
+      if (item.claimToken !== undefined) {
+        record.ackedTokens.add(item.claimToken);
+      }
+    }
+    return;
+  }
+  if (ack.kind === "rejected" && ack.reason === "meetups-not-configured") {
+    return;
+  }
+  const reason = ack.kind === "dependency-rejected" ? ack.reason : ack.kind;
+  logAttendanceClaimWarning(
+    runtime,
+    "attendance claim acknowledgement skipped",
+    {
+      useCase,
+      person,
+      outcome: reason,
+      category:
+        ack.kind === "dependency-rejected"
+          ? dependencyCategory(ack.reason)
+          : "unexpected",
+      error:
+        ack.kind === "dependency-rejected" && ack.reason === "invalid"
+          ? errorText(ack.cause)
+          : reason,
+    },
+  );
+}
+
+// Перед перерисовкой страницы после действия проверяем, что человек всё ещё
+// привязан к каждой её сходке: ведущий мог убрать его или скрыть сходку.
+// Нечитаемая сходка строку не показывает и не подтверждает: иначе скрытая
+// или отменённая сходка попала бы на экран и получила ACK; её привязка
+// остаётся неподтверждённой до следующего входа.
+async function revalidateAttendanceItems(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  items: readonly AttendanceClaimEntry[],
+  useCase: ProductUseCase,
+): Promise<AttendanceClaimEntry[]> {
+  const failures: { reason: string; error: string }[] = [];
+  const checked = await Promise.all(
+    items.map(async (item) => {
+      const result = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup-attendees",
+        meetupId: item.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (result.kind === "meetup-attendees") {
+        if (result.meetup === undefined) {
+          failures.push({
+            reason: "unavailable",
+            error: "attendance_claim_meetup_unreadable",
+          });
+          return undefined;
+        }
+        return result.meetup.visibility === "visible" &&
+          result.meetup.lifecycle !== "cancelled" &&
+          result.attendees.viewerState === "attending"
+          ? item
+          : undefined;
+      }
+      if (result.kind === "meetup-not-found") return undefined;
+      if (result.kind === "dependency-rejected") {
+        failures.push({
+          reason: result.reason,
+          error:
+            result.reason === "invalid"
+              ? errorText(result.cause)
+              : result.reason,
+        });
+        return undefined;
+      }
+      failures.push({
+        reason: "unavailable",
+        error: result.kind === "rejected" ? result.reason : result.kind,
+      });
+      return undefined;
+    }),
+  );
+  const firstFailure = failures[0];
+  if (firstFailure !== undefined) {
+    logAttendanceClaimWarning(
+      runtime,
+      "attendance claim revalidation skipped",
+      {
+        useCase,
+        person,
+        outcome: failures.length === items.length ? "unreadable" : "partial",
+        category: dependencyCategory(firstFailure.reason),
+        error: firstFailure.error,
+      },
+    );
+  }
+  return checked.filter(
+    (item): item is AttendanceClaimEntry => item !== undefined,
+  );
+}
+
+async function showAttendanceClaimRecordPage(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  record: AttendanceClaimScreenRecord,
+  requestedPage: number,
+  useCase: ProductUseCase,
+  note?: string,
+  validate = true,
+  acknowledge = true,
+): Promise<"empty" | "shown"> {
+  let target = Math.max(0, requestedPage);
+  if (validate) {
+    // Каждый проход сбрасывает хотя бы одну строку страницы, поэтому цикл
+    // конечен; пока страница не проверена целиком, экран не показывается.
+    while (record.items.length > 0) {
+      const page = paginate(record.items, target);
+      const kept = await revalidateAttendanceItems(
+        ctx,
+        runtime,
+        person,
+        page.items,
+        useCase,
+      );
+      if (kept.length === page.items.length) break;
+      const keptIds = new Set(kept.map((item) => item.meetupId));
+      const pageIds = new Set(page.items.map((item) => item.meetupId));
+      record.items = record.items.filter(
+        (item) => !pageIds.has(item.meetupId) || keptIds.has(item.meetupId),
+      );
+      if (record.items.length === 0) return "empty";
+      target = Math.min(
+        target,
+        Math.max(0, Math.ceil(record.items.length / pageSize) - 1),
+      );
+    }
+  }
+  if (record.items.length === 0) return "empty";
+  const page = paginate(record.items, target);
+  record.page = page.page;
+  const sent = await showScreen(
+    ctx,
+    attendanceClaimScreen({
+      items: record.items,
+      page: page.page,
+      continueTo: record.continueTo,
+      ...(note === undefined ? {} : { note }),
+    }),
+  );
+  // Telegram мог отклонить правку, и `showScreen` прислал экран новым
+  // сообщением: состояние страницы переезжает на фактически отправленное,
+  // иначе следующее листание ответило бы «Экран устарел».
+  if (sent !== undefined) {
+    const previousKey = attendanceClaimScreenKey(ctx);
+    const key = attendanceClaimScreenKey(
+      ctx,
+      ctx.chat?.id ?? ctx.callbackQuery?.message?.chat.id,
+      sent.message_id,
+    );
+    if (key !== undefined && key !== previousKey) {
+      if (previousKey !== undefined) {
+        ctx.attendanceClaimScreens?.delete(previousKey);
+      }
+      rememberAttendanceClaimScreen(ctx, key, record);
+    }
+  }
+  if (acknowledge) {
+    await acknowledgeAttendanceItems(
+      ctx,
+      runtime,
+      person,
+      record,
+      page.items,
+      useCase,
+    );
+  }
+  return "shown";
+}
+
+async function claimAttendanceOnEntry(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  telegramUsername: string | undefined,
+  continueTo: Parent,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome | undefined> {
+  const normalizedUsername = normalizeTelegramUsername(telegramUsername);
+  // Пустой ник новых привязок не заводит, но Meetups по нему возвращает уже
+  // привязанные неподтверждённые строки: после удаления ника человек не
+  // теряет повторный показ экрана (ADR-088, п. 6).
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "claim-pending-attendance",
+    normalizedUsername,
+    ...rpcCall(ctx, useCase),
+  });
+  if (result.kind === "rejected") {
+    if (result.reason === "meetups-not-configured") return undefined;
+    logAttendanceClaimWarning(runtime, "attendance claim skipped", {
+      useCase,
+      person,
+      outcome: result.reason,
+      category: "unexpected",
+      error: result.reason,
+    });
+    return undefined;
+  }
+  if (result.kind !== "attendance-claims") {
+    const reason =
+      result.kind === "dependency-rejected" ? result.reason : result.kind;
+    logAttendanceClaimWarning(runtime, "attendance claim skipped", {
+      useCase,
+      person,
+      outcome: reason,
+      category:
+        result.kind === "dependency-rejected"
+          ? dependencyCategory(result.reason)
+          : "unexpected",
+      error:
+        result.kind === "dependency-rejected" && result.reason === "invalid"
+          ? errorText(result.cause)
+          : reason,
+    });
+    return undefined;
+  }
+  if (result.claims.length === 0) return undefined;
+  const loaded = await Promise.all(
+    result.claims.map((claim) =>
+      loadAttendanceClaim(ctx, runtime, person, claim, useCase),
+    ),
+  );
+  const readable: AttendanceClaimEntry[] = [];
+  const failed: { reason: string; error: string }[] = [];
+  for (const item of loaded) {
+    if (item.kind === "ok") readable.push(item.item);
+    else if (item.kind === "failed") {
+      failed.push({ reason: item.reason, error: item.error });
+    }
+  }
+  if (failed.length > 0) {
+    const first = failed[0];
+    logAttendanceClaimWarning(runtime, "attendance claim meetups unreadable", {
+      useCase,
+      person,
+      outcome: readable.length === 0 ? "unreadable" : "partial",
+      category:
+        first === undefined
+          ? "dependency_unavailable"
+          : dependencyCategory(first.reason),
+      error: first?.error ?? "attendance_claim_meetup_unavailable",
+    });
+  }
+  if (readable.length === 0) return undefined;
+  const record: AttendanceClaimScreenRecord = {
+    items: readable,
+    continueTo,
+    page: 0,
+    ackedTokens: new Set(),
+  };
+  const sent = await showScreen(
+    ctx,
+    attendanceClaimScreen({
+      items: record.items,
+      page: 0,
+      continueTo,
+    }),
+  );
+  const key = attendanceClaimScreenKey(
+    ctx,
+    ctx.chat?.id ?? ctx.callbackQuery?.message?.chat.id,
+    sent?.message_id ?? ctx.callbackQuery?.message?.message_id,
+  );
+  rememberAttendanceClaimScreen(ctx, key, record);
+  await acknowledgeAttendanceItems(
+    ctx,
+    runtime,
+    person,
+    record,
+    record.items.slice(0, pageSize),
+    useCase,
+  );
+  return {
+    level: "info",
+    message: "attendance claims shown",
+    result: "ok",
+    use_case: useCase,
+    identity_id: person.identityId,
+  };
+}
+
 // Идущие события расширений (PER-669) — одно чтение с шёпотом `/events`
 // (`current-events.ts`). Отказ Auction меню не роняет: кнопка и строка событий
 // пропадают, а запись границы называет деградацию.
@@ -12507,6 +13415,17 @@ async function applyForHub(
       true,
       sourceCode,
     );
+  }
+  const claimed = await claimAttendanceOnEntry(
+    ctx,
+    runtime,
+    entry.person,
+    from.username,
+    toMenu,
+    useCase,
+  );
+  if (claimed !== undefined) {
+    return claimed;
   }
   return openMenu(ctx, runtime, entry.person, useCase);
 }
@@ -20674,6 +21593,8 @@ function callbackUseCase(
     | "leave-organizers"
     | "meetup-attendees"
     | "decline-own-attendance"
+    | "decline-claimed-attendance"
+    | "attendance-claim-page"
     | "return-own-attendance"
     | "meetup-attendees-manage"
     | "ask-attendee-search"
@@ -20744,6 +21665,8 @@ function callbackUseCase(
     case "ask-leave-organizers":
     case "leave-organizers":
     case "decline-own-attendance":
+    case "decline-claimed-attendance":
+    case "attendance-claim-page":
     case "return-own-attendance":
     case "meetup-attendees-manage":
     case "ask-attendee-search":

@@ -9,12 +9,15 @@ import {
   MeetupVisibility,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
 import {
+  AcknowledgeClaimedAttendanceResponseSchema,
+  ClaimPendingAttendanceResponseSchema,
   ListArchivedMeetupsResponseSchema,
   ListVisibleMeetupsResponseSchema,
   MeetupAttendanceViewerState,
   MeetupAttendeesSchema,
   MeetupSnapshotSchema,
   MeetupSummarySchema,
+  PendingAttendanceClaimSchema,
 } from "../../../../gen/meetups/v1/meetups_service_pb.js";
 import { createMeetupsAdapter } from "./client.js";
 import type { MeetupSnapshot } from "./port.js";
@@ -67,6 +70,8 @@ function rpcWithList(listVisibleMeetups: ListVisibleMeetupsRpc) {
     removeMeetupAttendee: vi.fn(),
     declineOwnAttendance: vi.fn(),
     returnOwnAttendance: vi.fn(),
+    claimPendingAttendance: vi.fn(),
+    acknowledgeClaimedAttendance: vi.fn(),
   };
 }
 
@@ -969,6 +974,88 @@ describe("Meetups client", () => {
     ).resolves.toEqual({ kind: "forbidden" });
     await expect(
       meetups.declineOwnAttendance(person, "meetup-id"),
+    ).resolves.toMatchObject({ kind: "unavailable" });
+  });
+
+  it("claims pending attendance and acknowledges shown claims", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.claimPendingAttendance.mockResolvedValue(
+      create(ClaimPendingAttendanceResponseSchema, {
+        claims: [
+          create(PendingAttendanceClaimSchema, {
+            meetupId: "meetup-1",
+            claimToken: "token-1",
+          }),
+          create(PendingAttendanceClaimSchema, {
+            meetupId: "meetup-2",
+            claimToken: "token-2",
+          }),
+        ],
+      }),
+    );
+    rpc.acknowledgeClaimedAttendance.mockResolvedValue(
+      create(AcknowledgeClaimedAttendanceResponseSchema, {}),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+    const viewer = { identityId: "viewer-id", rights: ["access-hub"] as const };
+
+    await expect(
+      meetups.claimPendingAttendance(viewer, "alice_tg"),
+    ).resolves.toEqual({
+      kind: "ok",
+      claims: [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+        { meetupId: "meetup-2", claimToken: "token-2" },
+      ],
+    });
+    expect(rpc.claimPendingAttendance).toHaveBeenCalledWith(
+      {
+        viewer: {
+          identityId: "viewer-id",
+          rights: [AccessRight.ACCESS_HUB],
+        },
+        normalizedUsername: "alice_tg",
+      },
+      { timeoutMs: 3_000 },
+    );
+
+    await expect(
+      meetups.acknowledgeClaimedAttendance(person, [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+      ]),
+    ).resolves.toEqual({ kind: "ok" });
+    expect(rpc.acknowledgeClaimedAttendance).toHaveBeenCalledWith(
+      {
+        viewer: { identityId: "viewer-id", rights: [] },
+        claims: [{ meetupId: "meetup-1", claimToken: "token-1" }],
+      },
+      { timeoutMs: 3_000 },
+    );
+  });
+
+  it("maps claim and acknowledgement failures without turning them into claims", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.claimPendingAttendance.mockRejectedValueOnce(
+      new ConnectError("no right", Code.PermissionDenied),
+    );
+    rpc.claimPendingAttendance.mockRejectedValueOnce(
+      new ConnectError("invalid nick", Code.InvalidArgument),
+    );
+    rpc.acknowledgeClaimedAttendance.mockRejectedValueOnce(
+      new ConnectError("down", Code.Unavailable),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(
+      meetups.claimPendingAttendance(person, "alice_tg"),
+    ).resolves.toEqual({ kind: "forbidden" });
+    await expect(
+      meetups.claimPendingAttendance(person, "Bad"),
+    ).resolves.toMatchObject({ kind: "invalid" });
+    await expect(
+      meetups.acknowledgeClaimedAttendance(person, [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+      ]),
     ).resolves.toMatchObject({ kind: "unavailable" });
   });
 });
