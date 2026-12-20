@@ -35,6 +35,14 @@ module MethodAccess =
             "CheckMeetupAuthority", set [ Caller.Notifications; Caller.Auction ]
             "GetMeetupStanding", set [ Caller.Auction ]
             "ConfirmMeetupContact", set [ Caller.Identity ]
+            "GetMeetupAttendees", bot
+            "AddMeetupAttendee", bot
+            "RemoveMeetupAttendee", bot
+            "DeclineOwnAttendance", bot
+            "ReturnOwnAttendance", bot
+            "ClaimPendingAttendance", bot
+            "AcknowledgeClaimedAttendance", bot
+            "ConfirmMeetupAttendees", set [ Caller.Identity ]
         ]
         |> Map.ofList
 

@@ -16,7 +16,7 @@ module private Chain =
             Cancellation = context.CancellationToken
         }
 
-/// Транспортная граница всех двадцати двух операций контракта.
+/// Транспортная граница всех тридцати операций контракта.
 ///
 /// ASP.NET Core требует один класс-наследник сгенерированной базы со всеми
 /// операциями сервиса сразу, поэтому разложить его по срезам нельзя: это
@@ -181,4 +181,39 @@ type MeetupsGrpcService() =
         // как у CheckMeetupAuthority: срок и отмена входящего вызова ограничивают и их.
         ConfirmMeetupContact.Api.handle
             (ConfirmMeetupContact.Composition.buildDeps services (Chain.forwarded context))
+            request
+
+    override _.GetMeetupAttendees(request: GetMeetupAttendeesRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        GetMeetupAttendees.Api.handle (GetMeetupAttendees.Composition.buildDeps services) request
+
+    override _.AddMeetupAttendee(request: AddMeetupAttendeeRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        AddMeetupAttendee.Api.handle (AddMeetupAttendee.Composition.buildDeps services) request
+
+    override _.RemoveMeetupAttendee(request: RemoveMeetupAttendeeRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        RemoveMeetupAttendee.Api.handle (RemoveMeetupAttendee.Composition.buildDeps services) request
+
+    override _.DeclineOwnAttendance(request: DeclineOwnAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        DeclineOwnAttendance.Api.handle (DeclineOwnAttendance.Composition.buildDeps services) request
+
+    override _.ReturnOwnAttendance(request: ReturnOwnAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        ReturnOwnAttendance.Api.handle (ReturnOwnAttendance.Composition.buildDeps services) request
+
+    override _.ClaimPendingAttendance(request: ClaimPendingAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        ClaimPendingAttendance.Api.handle (ClaimPendingAttendance.Composition.buildDeps services) request
+
+    override _.AcknowledgeClaimedAttendance(request: AcknowledgeClaimedAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        AcknowledgeClaimedAttendance.Api.handle (AcknowledgeClaimedAttendance.Composition.buildDeps services) request
+
+    override _.ConfirmMeetupAttendees(request: ConfirmMeetupAttendeesRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        ConfirmMeetupAttendees.Api.handle
+            (ConfirmMeetupAttendees.Composition.buildDeps services (Chain.forwarded context))
             request
