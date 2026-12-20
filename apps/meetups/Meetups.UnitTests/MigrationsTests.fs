@@ -80,6 +80,20 @@ let ``The seventh migration admits the publication moment events`` () =
         @>
 
 [<Fact>]
+let ``The twelfth migration creates the attendance and decline tables`` () =
+    let sql = (Meetups.Migrations.list () |> List.item 11).Sql
+
+    test
+        <@
+            sql.Contains("CREATE TABLE IF NOT EXISTS meetup_attendees")
+            && sql.Contains("CREATE TABLE IF NOT EXISTS meetup_attendance_declines")
+            && sql.Contains("meetup_attendees_target_exclusive")
+            && sql.Contains("meetup_attendees_meetup_identity_key")
+            && sql.Contains("meetup_attendees_meetup_username_key")
+            && sql.Contains("meetup_attendees_claim_consistency")
+        @>
+
+[<Fact>]
 let ``A postgres URI becomes a keyword connection string`` () =
     let cs =
         Meetups.Migrations.connectionString "postgres://postgres:secret@127.0.0.1:5432/meetups?sslmode=disable"
