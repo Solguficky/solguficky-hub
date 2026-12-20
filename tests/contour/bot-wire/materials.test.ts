@@ -63,7 +63,7 @@ describe("материалы сходки", () => {
 
     await organizer.presses("✔️ Да, прикрепить");
 
-    expect(organizer.sees()).toContain("1. Программа вечера");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);
@@ -94,7 +94,7 @@ describe("материалы сходки", () => {
     expect(organizer.sees()).toContain("Прикрепить материал?");
     expect(organizer.sees()).toContain("Название: Афиша");
     await organizer.presses("✔️ Да, прикрепить");
-    expect(organizer.sees()).toContain("1. Афиша");
+    expect(organizer.sees()).toContain("1. 🖼 Афиша");
 
     await organizer.presses("‹ Сходка");
 
@@ -115,7 +115,7 @@ describe("материалы сходки", () => {
 
     await organizer.presses("✔️ Да, прикрепить");
 
-    expect(organizer.sees()).toContain("1. Программа вечера");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);

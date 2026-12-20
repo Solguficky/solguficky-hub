@@ -325,37 +325,39 @@ describe("meetupsScreen", () => {
     const last = meetupsScreen(summaries(17), 2, today);
 
     expect(first.text).toContain("<b>Сходки · 1 из 3</b>");
-    // «Сходки» — раздел под меню (PER-592): под сходками листание, затем ряд
-    // действий раздела, последним — «‹ Меню» (PER-900).
+    // «Сходки» — раздел под меню (PER-592, PER-957): первым рядом действия
+    // раздела, затем сходки, листание и последним — «‹ Меню».
     expect(rows(first)).toHaveLength(8 + 3);
-    expect(rows(first).at(-3)).toEqual(["→"]);
-    expect(rows(first).at(-2)).toEqual(["🗂 Архив"]);
+    expect(rows(first)[0]).toEqual(["🗂 Архив"]);
+    expect(rows(first).at(-3)).toEqual(["8 августа · Сходка 8"]);
+    expect(rows(first).at(-2)).toEqual(["→"]);
     expect(rows(first).at(-1)).toEqual(["‹ Меню"]);
-    expect(first.keyboard.inline_keyboard.at(-3)?.[0]).toMatchObject({
+    expect(first.keyboard.inline_keyboard.at(-2)?.[0]).toMatchObject({
       callback_data: "v1:nav:hub:1",
     });
     expect(last.text).toContain("· 3 из 3");
     expect(rows(last)).toEqual([
+      ["🗂 Архив"],
       ["17 августа · Сходка 17"],
       ["←"],
-      ["🗂 Архив"],
       ["‹ Меню"],
     ]);
   });
 
-  // «Создать» и «Архив» не смешиваются со списком (PER-900): одним рядом под
-  // сходками и листанием, перед «‹ Меню»; подпись короче прежней, чтобы пара
-  // не обрезалась на телефоне (PER-907). Данные кнопки создания прежние,
-  // поэтому старая кнопка без знака работает как раньше.
-  it("puts the create and archive buttons into one row above the menu", () => {
+  // «Создать» и «Архив» не смешиваются со списком (PER-900): одним рядом
+  // первым, над сходками (PER-957); подпись короче прежней, чтобы пара не
+  // обрезалась на телефоне (PER-907). Данные кнопки создания прежние, поэтому
+  // старая кнопка без знака работает как раньше.
+  it("puts the create and archive buttons into one row above the list", () => {
     const screen = meetupsScreen(summaries(9), 0, today, "token");
 
-    expect(rows(screen)[0]).toEqual(["1 августа · Сходка 1"]);
-    expect(rows(screen).at(-3)).toEqual(["→"]);
-    expect(screen.keyboard.inline_keyboard.at(-2)).toEqual([
+    expect(rows(screen)[0]).toEqual(["✨ Создать", "🗂 Архив"]);
+    expect(rows(screen)[1]).toEqual(["1 августа · Сходка 1"]);
+    expect(screen.keyboard.inline_keyboard[0]).toEqual([
       { text: "✨ Создать", callback_data: "v1:manage:new:token:s" },
       { text: "🗂 Архив", callback_data: "v1:nav:archive" },
     ]);
+    expect(rows(screen).at(-2)).toEqual(["→"]);
     expect(rows(screen).at(-1)).toEqual(["‹ Меню"]);
     expect(rows(meetupsScreen([], 0, today, "token"))).toEqual([
       ["✨ Создать", "🗂 Архив"],
@@ -365,6 +367,36 @@ describe("meetupsScreen", () => {
       ["🗂 Архив"],
       ["‹ Меню"],
     ]);
+  });
+
+  it("lists dated meetups by date and undated ones below with «Без даты»", () => {
+    const screen = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-000000000003",
+          title: "Без даты",
+          visibility: "visible",
+        },
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-000000000002",
+          title: "Позже",
+          schedule: { year: 2026, month: 8, day: 20 },
+          visibility: "visible",
+        },
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-000000000001",
+          title: "Раньше",
+          schedule: { year: 2026, month: 8, day: 15 },
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+
+    expect(screen.text).toBe(
+      "<b>Сходки</b>\n\n• 15 августа, сб — Раньше\n• 20 августа, чт — Позже\n• Без даты (Без даты)",
+    );
   });
 
   it("opens the last page for a page beyond the list", () => {
@@ -386,7 +418,7 @@ describe("meetupsScreen", () => {
     );
 
     expect(next.text).toContain("• 3 января 2027, вс — Новогодняя");
-    expect(rows(next)[0]).toEqual(["3 января 2027 · Новогодняя"]);
+    expect(rows(next)[1]).toEqual(["3 января 2027 · Новогодняя"]);
   });
 
   it("escapes a title in the text and leaves it as is on the button", () => {
@@ -402,8 +434,8 @@ describe("meetupsScreen", () => {
       today,
     );
 
-    expect(screen.text).toContain("• &lt;b&gt;Жирная&lt;/b&gt;");
-    expect(rows(screen)[0]).toEqual(["<b>Жирная</b>"]);
+    expect(screen.text).toContain("• &lt;b&gt;Жирная&lt;/b&gt; (Без даты)");
+    expect(rows(screen)[1]).toEqual(["<b>Жирная</b>"]);
   });
 });
 
@@ -963,10 +995,9 @@ describe("meetupManageScreen", () => {
     const token = uuidToToken(meetup().id);
 
     expect(rows(screen)).toEqual([
-      ["Редактировать"],
-      ["Статус и публикация"],
-      ["Анонсы", "Рассылка"],
-      ["Организаторы"],
+      ["✏️ Изменить", "📌 Статус"],
+      ["📣 Анонсы", "✉️ Рассылка"],
+      ["👥 Организаторы"],
       ["‹ Сходка"],
     ]);
     expect(screen.id).toBe("meetup-manage");
@@ -1015,27 +1046,21 @@ describe("meetupManageScreen", () => {
 
   it("hides the new announcement and mailing of a hidden meetup", () => {
     expect(rows(manage(meetup({ visibility: "hidden" })))).toEqual([
-      ["Редактировать"],
-      ["Статус и публикация"],
-      ["Организаторы"],
+      ["✏️ Изменить", "📌 Статус"],
+      ["👥 Организаторы"],
       ["‹ Сходка"],
     ]);
     expect(
       rows(manage(meetup({ visibility: "hidden" }), { announce: false })),
-    ).toEqual([
-      ["Редактировать"],
-      ["Статус и публикация"],
-      ["Организаторы"],
-      ["‹ Сходка"],
-    ]);
+    ).toEqual([["✏️ Изменить", "📌 Статус"], ["👥 Организаторы"], ["‹ Сходка"]]);
   });
 
   it("keeps the announcements and mailing of a cancelled meetup without editing", () => {
     const screen = manage(meetup({ lifecycle: "cancelled" }));
 
     expect(rows(screen)).toEqual([
-      ["Анонсы", "Рассылка"],
-      ["Организаторы"],
+      ["📣 Анонсы", "✉️ Рассылка"],
+      ["👥 Организаторы"],
       ["‹ Сходка"],
     ]);
     expect(screen.text).toContain("Отменена");
@@ -1043,10 +1068,9 @@ describe("meetupManageScreen", () => {
 
   it("hides the announcement row without the community chat", () => {
     expect(rows(manage(meetup(), { announce: false }))).toEqual([
-      ["Редактировать"],
-      ["Статус и публикация"],
-      ["Рассылка"],
-      ["Организаторы"],
+      ["✏️ Изменить", "📌 Статус"],
+      ["✉️ Рассылка"],
+      ["👥 Организаторы"],
       ["‹ Сходка"],
     ]);
   });
@@ -1083,13 +1107,12 @@ describe("meetupStatusScreen", () => {
 
     expect(screen.id).toBe("meetup-status");
     expect(rows(screen)).toEqual([
-      ["Скрыть из списка"],
-      ["Отметить состоявшейся"],
-      ["Отменить сходку"],
+      ["🙈 Скрыть"],
+      ["🏁 Состоялась", "🚫 Отменить"],
       ["‹ Управление"],
     ]);
-    expect(screen.text).toContain("Сходка видна в списке.");
-    expect(screen.text).toContain("необратимы");
+    expect(screen.text).toContain("Запланирована · видна в списке");
+    expect(screen.text).not.toContain("необратимы");
   });
 
   it("keeps the publication actions of a planned hidden meetup with a moment", () => {
@@ -1102,11 +1125,9 @@ describe("meetupStatusScreen", () => {
     );
 
     expect(rows(screen)).toEqual([
-      ["Опубликовать"],
-      ["Перенести публикацию"],
-      ["Отменить отложенную публикацию"],
-      ["Отметить состоявшейся"],
-      ["Отменить сходку"],
+      ["🌐 Опубликовать", "⏰ Перенести"],
+      ["✖️ Снять отложенную"],
+      ["🏁 Состоялась", "🚫 Отменить"],
       ["‹ Управление"],
     ]);
     expect(screen.text).toContain(
@@ -1114,11 +1135,18 @@ describe("meetupStatusScreen", () => {
     );
   });
 
+  it("offers to postpone a hidden meetup without a scheduled moment", () => {
+    const screen = meetupStatusScreen(meetup({ visibility: "hidden" }), today);
+
+    expect(rows(screen)[0]).toEqual(["🌐 Опубликовать", "⏰ Отложить"]);
+    expect(screen.text).toContain("Запланирована · скрыта");
+  });
+
   it("leaves only the publication of a held meetup", () => {
     const screen = meetupStatusScreen(meetup({ lifecycle: "held" }), today);
 
-    expect(rows(screen)).toEqual([["Скрыть из списка"], ["‹ Управление"]]);
-    expect(screen.text).toContain("Сходка отмечена состоявшейся.");
+    expect(rows(screen)).toEqual([["🙈 Скрыть"], ["‹ Управление"]]);
+    expect(screen.text).toContain("Состоялась · видна в списке");
   });
 });
 
@@ -1158,14 +1186,17 @@ describe("materialsScreen", () => {
       "card",
     );
 
-    expect(rows(screen)[0]).toEqual(["1 · Открыть", "↑", "↓", "🗑"]);
-    expect(rows(screen)[1]).toEqual(["2 · Открыть", "↑", "↓", "🗑"]);
-    expect(rows(screen)[7]).toEqual(["8 · Открыть", "↑", "↓", "🗑"]);
-    expect(screen.text).toContain("1. Материал 1 (файл)");
+    expect(rows(screen)[0]).toEqual(["1", "↑", "↓", "🗑"]);
+    expect(rows(screen)[1]).toEqual(["2", "↑", "↓", "🗑"]);
+    expect(rows(screen)[7]).toEqual(["8", "↑", "↓", "🗑"]);
+    expect(screen.text).toContain("1. 📄 Материал 1");
     expect(screen.text).toContain(
-      "2. Очень длинное название фотографии со сходки которое не должно резаться в теле экрана (фото)",
+      "2. 🖼 Очень длинное название фотографии со сходки которое не должно резаться в теле экрана",
     );
-    expect(screen.text).toContain("3. Материал 3 (ссылка)");
+    expect(screen.text).toContain("3. 🔗 Материал 3");
+    expect(screen.text).not.toContain("(файл)");
+    expect(screen.text).not.toContain("(фото)");
+    expect(screen.text).not.toContain("(ссылка)");
     expect(rows(screen).slice(-3)).toEqual([
       ["→"],
       ["Прикрепить материал"],
@@ -1173,7 +1204,7 @@ describe("materialsScreen", () => {
     ]);
     expect(
       rows(materialsScreen(meetup({ materials }), true, 1, "card"))[0],
-    ).toEqual(["9 · Открыть", "↑", "↓", "🗑"]);
+    ).toEqual(["9", "↑", "↓", "🗑"]);
   });
 
   it("shows a participant the materials without management", () => {
@@ -1181,7 +1212,7 @@ describe("materialsScreen", () => {
 
     expect(rows(screen)).toEqual([["Материал 9"], ["←"], ["‹ Сходка"]]);
     expect(screen.text).toContain("<b>Материалы · 2 из 2</b>\n<i>Настолки</i>");
-    expect(screen.text).toContain("9. Материал 9 (ссылка)");
+    expect(screen.text).toContain("9. 🔗 Материал 9");
   });
 
   it("hides remove, arrows, and attach on a cancelled meetup", () => {

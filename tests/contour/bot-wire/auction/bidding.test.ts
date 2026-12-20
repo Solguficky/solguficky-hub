@@ -341,8 +341,8 @@ describe("auction through both bots", () => {
     // (PER-606): продаж ещё нет, и число — ноль. «Нет» сходку не отменяет.
     await admin.opensLink(meetupId);
     await admin.presses("🛠 Управление");
-    await admin.presses("Статус и публикация");
-    await admin.presses("Отменить сходку");
+    await admin.presses("📌 Статус");
+    await admin.presses("🚫 Отменить");
     expect(plain(admin.sees())).toContain(
       "У сходки идут торги: аукцион будет отменён, проданные лоты (0) останутся проданными.",
     );

@@ -115,6 +115,25 @@ function isMaterialManageRow(row: readonly Button[]): boolean {
   return row.length - 1 - arrows.length === 1;
 }
 
+// Ряд выбора-номера шёпота `/attach` (PER-957): компактные кнопки-действия
+// с подписью-числом, до пяти в ряду.
+function isNumberedChoicesRow(
+  entry: ScreenEntry,
+  row: readonly Button[],
+): boolean {
+  return (
+    entry.numberedChoices === true &&
+    row.length >= 1 &&
+    row.length <= 5 &&
+    row.every(
+      (button) =>
+        button.url === undefined &&
+        button.callback_data !== undefined &&
+        /^[1-9]\d*$/.test(button.text),
+    )
+  );
+}
+
 // Слова, которые дизайн-код заменил: возврат называет родителя, подтверждение —
 // действие, состояние переключателя пишется словом. «Меню» — имя корня, и
 // кнопка к нему пишется возвратом «‹ Меню», а не голым словом (PER-592).
@@ -329,10 +348,12 @@ function checkRules(
         row.length === 2 &&
         row[0]?.url !== undefined &&
         row[1]?.callback_data !== undefined;
+      const numbered = (row: readonly Button[]): boolean =>
+        isNumberedChoicesRow(entry, row);
       const links = buttons.filter((button) => button.url !== undefined);
       const stray = rows.filter(
         (row) =>
-          (row.length > 1 && !paired(row)) ||
+          (row.length > 1 && !paired(row) && !numbered(row)) ||
           row.some(
             (button) =>
               button.text.startsWith(backSign) ||
@@ -344,7 +365,7 @@ function checkRules(
       if (links.length === 0 || stray.length > 0) {
         found.push([
           "nav",
-          `здесь URL-кнопки без ручной «↗» и действия шёпота по одной в ряд, а пара «ссылка + действие» — только у кадра с pairedContent, без возврата, а пришло ${describeRows(rows)}`,
+          `здесь URL-кнопки без ручной «↗» и действия шёпота по одной в ряд (кроме пары «ссылка + действие» у pairedContent и номерного ряда numberedChoices), без возврата, а пришло ${describeRows(rows)}`,
         ]);
       }
       break;
@@ -395,9 +416,10 @@ function checkRules(
     const hasArrows = row.some(
       (button) => button.text === moveUpLabel || button.text === moveDownLabel,
     );
+    const numberedRow = isNumberedChoicesRow(entry, row);
     if (
       (hasArrows && !materialRow) ||
-      (row.length > (short ? 4 : 2) && !named && !materialRow)
+      (row.length > (short ? 4 : 2) && !named && !materialRow && !numberedRow)
     ) {
       found.push(["rows", `в ряду ${row.length} кнопок: ${describeRow(row)}`]);
       return;
@@ -421,7 +443,9 @@ function checkRules(
       materialRow;
     // Кнопка управления не делит ряд с кнопкой участника (решение владельца
     // 19 октября 2026 года, PER-669). Исключение — действие над строкой
-    // таблицы: «🗑» у своего материала знака управления не несёт.
+    // таблицы: «🗑» у своего материала знака управления не несёт. Внутри
+    // админского экрана знак 🛠 не ставится, а смысловые пиктограммы словаря
+    // (PER-957) правило пропускает: они не adminSign.
     const admin = row.filter((button) => button.text.startsWith(adminSign));
     if (admin.length > 0 && admin.length < row.length) {
       found.push([
