@@ -117,6 +117,19 @@ export function materialsRenameData(
   return materialsData(origin, "rn", token, materialToken, String(version));
 }
 
+/**
+ * Возврат к подтверждению альбома после ошибки правки названий (PER-954);
+ * тот же размер, что у подтверждения, — до 64 байт.
+ */
+export function materialsAlbumConfirmData(
+  origin: MaterialsOrigin,
+  token: string,
+  materialToken: string,
+  version: number,
+): string {
+  return materialsData(origin, "ac", token, materialToken, String(version));
+}
+
 export function materialsConfirmRemoveData(
   origin: MaterialsOrigin,
   token: string,

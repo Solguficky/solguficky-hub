@@ -42,7 +42,8 @@ export const whisperMeetupLimit = 5;
 // пришедших мимо формы, чтобы длинное имя не отняло у человека весь шёпот.
 const whisperTitleLimit = 300;
 
-function whisperTitle(title: string): string {
+/** Полное название строки шёпота в пределах, безопасных для тела сообщения. */
+export function whisperTitle(title: string): string {
   const normalized = title.replace(/\s+/g, " ").trim();
   const symbols = Array.from(normalized);
   return symbols.length <= whisperTitleLimit

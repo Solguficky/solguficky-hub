@@ -596,6 +596,7 @@ import {
 import {
   type MaterialsOrigin,
   materialsAddData,
+  materialsAlbumConfirmData,
   materialsConfirmAttachData,
   materialsConfirmRemoveData,
   materialsDeclineData,
@@ -2325,6 +2326,30 @@ async function handleMessage(
           pending.photoCount,
         );
         if (parsed.kind === "error") {
+          if (
+            materialAlbums.peek(
+              pending.albumToken,
+              pending.meetupId,
+              pending.telegramUserId,
+            ) === undefined
+          ) {
+            await answered();
+            await showRefusal(
+              ctx,
+              "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+              exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+              "new",
+            );
+            outcome = {
+              level: "info",
+              message: "material album expired",
+              result: "ok",
+              use_case: useCase,
+              meetup_id: pending.meetupId,
+              identity_id: identity.person.identityId,
+            };
+            return;
+          }
           await refuseAnswer(ctx, questions, pending, parsed.reason, replyId);
           outcome = {
             level: "info",
@@ -4885,6 +4910,59 @@ async function handleCallback(
       outcome = {
         level: "info",
         message: "material photo title requested",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "material-album-confirm") {
+      const meetupId = tokenToUuid(action.token);
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
+      const album = materialAlbums.peek(
+        action.materialToken,
+        meetupId,
+        ctx.from?.id ?? 0,
+      );
+      if (album === undefined) {
+        await showRefusal(
+          ctx,
+          "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = {
+          level: "info",
+          message: "material album expired",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      await showScreen(ctx, {
+        id: "material-confirm",
+        text: albumConfirmationHtml(album.titles, escapeHtml),
+        keyboard: materialConfirmationKeyboard(
+          album.origin,
+          uuidToToken(meetupId),
+          action.materialToken,
+          album.version,
+          { kind: "file", fileId: "", fileKind: "photo" },
+          "Изменить названия",
+        ),
+        format: "HTML",
+      });
+      outcome = {
+        level: "info",
+        message: "material album confirmation shown",
         result: "ok",
         use_case: useCase,
         meetup_id: meetupId,
@@ -17695,19 +17773,22 @@ async function renderFormResult(
   if (result.kind === "publication-scheduled") {
     // О самом срабатывании бот не рассказывает: уведомление о публикации —
     // блок Notifications. Здесь только подтверждение назначения. Из
-    // «Публикации» исход ведёт в «Управление» (PER-910), с черновика —
-    // прежней карточкой.
+    // «Публикации» исход ведёт в «Управление» (PER-910), а с черновика —
+    // обновлённый черновик с кнопкой «Перенести» (PER-954): карточка сходки
+    // уводила бы из формы создания.
     const scheduled =
       result.meetup.publishAt === undefined
         ? "Публикация назначена."
         : `Публикация назначена на ${formatLocalMoment(result.meetup.publishAt)}. До этого момента сходка остаётся скрытой.`;
     if (origin === "draft") {
-      await renderMeetupCard(
+      await showScreen(
         ctx,
-        cardFrom(result),
-        true,
-        presentation,
-        scheduled,
+        draftScreen({
+          meetup: result.meetup,
+          presentation,
+          today: communityToday(ctx),
+          administrator: result.viewer?.administrator ?? false,
+        }),
       );
     } else {
       await showScreen(ctx, {
@@ -17883,6 +17964,7 @@ function stepOf(pending: PendingBody): QuestionStep {
         origin: pending.origin,
         materialToken: pending.albumToken,
         version: pending.version,
+        album: true,
       };
     case "meetup-announcement-body":
       return {
@@ -18766,8 +18848,21 @@ function answerParent(step: QuestionStep): Parent {
         : { name: "Публикация", data: publicationData(step.token) };
     case "material-source":
     case "material-title":
-    case "material-rename":
       return toMaterials(step.token, step.origin);
+    case "material-rename":
+      // Ошибка правки названий альбома возвращает к подтверждению этого же
+      // альбома, а не сбрасывает его в «Материалы» (PER-954).
+      return step.album === true
+        ? {
+            name: "Альбом",
+            data: materialsAlbumConfirmData(
+              step.origin,
+              step.token,
+              step.materialToken,
+              step.version,
+            ),
+          }
+        : toMaterials(step.token, step.origin);
     case "material-text":
       return toAnnouncements(step.token);
     case "meetup-announcement":
@@ -19282,6 +19377,7 @@ function callbackUseCase(
     | "decline-attach-material"
     | "confirm-attach-material"
     | "rename-pending-material"
+    | "material-album-confirm"
     | "remove-material"
     | "confirm-remove-material"
     | "meetup-organizers"
@@ -19342,6 +19438,7 @@ function callbackUseCase(
     case "decline-attach-material":
     case "confirm-attach-material":
     case "rename-pending-material":
+    case "material-album-confirm":
     case "remove-material":
     case "confirm-remove-material":
     case "meetup-organizers":

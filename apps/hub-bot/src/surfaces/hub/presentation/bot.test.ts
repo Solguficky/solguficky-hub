@@ -1502,9 +1502,18 @@ describe("presentation adapter", () => {
       }
       return { kind: "rejected", reason: "unexpected" };
     });
-    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
-      execute,
-    });
+    let rights: readonly AccessRight[] = ADMIN_RIGHTS;
+    const { bot, calls } = createHarness(
+      {
+        resolve: async () => ({
+          kind: "resolved" as const,
+          identityId: resolvedId,
+          rights,
+          blocked: false,
+        }),
+      },
+      { execute },
+    );
     await bot.init();
 
     await bot.handleUpdate(callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"));
@@ -1541,7 +1550,9 @@ describe("presentation adapter", () => {
     )?.[0];
     expect(renameData).toBeDefined();
 
-    // 1. Неверное число строк -> отказ с «Ввести заново» и возврат в «‹ Материалы» черновика (`md`).
+    // 1. Неверное число строк -> отказ с «Ввести заново» и возврат к
+    // подтверждению этого же альбома (`ac`), а не сброс в «Материалы»
+    // (PER-954).
     await bot.handleUpdate(callbackUpdate(renameData ?? ""));
     await bot.handleUpdate(
       replyUpdate({
@@ -1553,9 +1564,38 @@ describe("presentation adapter", () => {
     );
     const badCount = sentMessages(calls).at(-1);
     expect(sendMessageText(badCount)).toContain("ровно 3");
-    expect(JSON.stringify(badCount?.payload)).toContain("Ввести заново");
-    expect(JSON.stringify(badCount?.payload)).toContain(
-      "v1:md:list:AZLzpLXGfY6fChssPU5fYA",
+    const badCountPayload = JSON.stringify(badCount?.payload);
+    expect(badCountPayload).toContain("Ввести заново");
+    expect(badCountPayload).toContain("‹ Альбом");
+    expect(badCountPayload).toContain(renameData);
+    expect(badCountPayload).not.toContain("v1:md:list:");
+    const albumConfirmData = badCountPayload.match(
+      /v1:md:ac:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(albumConfirmData).toBeDefined();
+    // Право вести сходку отозвали до нажатия «‹ Альбом» — отказ до показа
+    // подтверждения, с возвратом в «‹ Материалы».
+    rights = ["access-hub", "place-bids"];
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const forbiddenPayload = JSON.stringify(calls.at(-1)?.payload);
+    expect(forbiddenPayload).toContain(
+      "Это действие доступно организатору сходки.",
+    );
+    expect(forbiddenPayload).toContain("v1:md:list:AZLzpLXGfY6fChssPU5fYA");
+    expect(forbiddenPayload).not.toContain("Прикрепить альбом?");
+    rights = ADMIN_RIGHTS;
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const restored = calls.at(-1);
+    expect(restored?.method).toBe("editMessageText");
+    const restoredPayload = restored?.payload as {
+      text?: string;
+      reply_markup?: unknown;
+    };
+    expect(restoredPayload.text).toContain("Прикрепить альбом?");
+    expect(restoredPayload.text).toContain("1. Фото 1\n2. Фото 2\n3. Фото 3");
+    expect(JSON.stringify(restoredPayload.reply_markup)).toContain("v1:md:ca:");
+    expect(JSON.stringify(restoredPayload.reply_markup)).toContain(
+      "Изменить названия",
     );
 
     // 2. Одна строка -> общая основа `S (1)`, `S (2)`, `S (3)`.
@@ -1615,6 +1655,14 @@ describe("presentation adapter", () => {
       "Сцена",
       "Бар",
     ]);
+
+    // Устаревший токен альбома (альбом уже прикреплён) даёт отказ с
+    // возвратом в «‹ Материалы» (PER-954).
+    calls.length = 0;
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const stalePayload = JSON.stringify(calls.at(-1)?.payload);
+    expect(stalePayload).toContain("Этот альбом устарел");
+    expect(stalePayload).toContain("v1:md:list:AZLzpLXGfY6fChssPU5fYA");
   }, 15000);
 
   it("returns strictly to Materials of the same origin on card and draft refusals", async () => {
@@ -10459,6 +10507,15 @@ describe("deferred publication frames", () => {
         }),
       );
       expect(calls.at(-1)?.method).toBe("editMessageText");
+      // PER-954: с черновика отложенная публикация возвращает обновлённый
+      // черновик с [Перенести], а не полную карточку сходки.
+      const scheduledDraft = JSON.stringify(calls.at(-1)?.payload);
+      expect(scheduledDraft).toContain("Публикация назначена на");
+      expect(scheduledDraft).toContain(
+        `"text":"Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
+      );
+      expect(scheduledDraft).toContain("v1:manage:draft:");
+      expect(scheduledDraft).not.toContain("v1:manage:open:");
     });
 
     it("turns the day presets into time presets in the same message", async () => {
@@ -11047,6 +11104,9 @@ describe("deferred publication frames", () => {
     });
     expect(sendMessageText(sentMessages(calls).at(-1))).toContain(
       "<b>Публикация назначена на 01.10.2026 19:30</b>",
+    );
+    expect(JSON.stringify(sentMessages(calls).at(-1)?.payload)).toContain(
+      `v1:manage:open:${token}`,
     );
     expectBoundary(records.at(-1), {
       level: "info",

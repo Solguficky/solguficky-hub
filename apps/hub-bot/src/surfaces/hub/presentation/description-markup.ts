@@ -434,6 +434,9 @@ export function richDescription(stored: string): string {
   let pending = 0;
   // У края блока перенос не рисуется: блок и так начинается с новой строки.
   let edge = false;
+  // После закрытого блока его `<p>` уже открыт заново, и пустая строка
+  // перед следующим блоком — переносы в этом абзаце, без краевого переноса.
+  let afterBlock = false;
   const closeInline = () =>
     inline
       .slice()
@@ -452,6 +455,7 @@ export function richDescription(stored: string): string {
     }
     pending = 0;
     edge = false;
+    afterBlock = false;
   };
   for (const token of tokens(stored)) {
     if (token.kind === "text") {
@@ -460,7 +464,10 @@ export function richDescription(stored: string): string {
         continue;
       }
       token.html.split("\n").forEach((line, index) => {
-        if (index > 0 && !edge) pending += 1;
+        if (index > 0) {
+          if (edge) edge = false;
+          else pending += 1;
+        }
         if (line !== "") {
           flush();
           html += line;
@@ -469,17 +476,24 @@ export function richDescription(stored: string): string {
       continue;
     }
     if (token.tag === "pre" || token.tag === "blockquote") {
-      pending = 0;
-      edge = true;
       if (token.kind === "open") {
-        html += `${closeInline()}</p><${token.tag}>`;
+        // Один перенос у края блока не рисуется: блок и так начинается с новой
+        // строки. Оставшиеся переносы — пустые строки перед блоком: без них
+        // rich-карточка теряла бы пустую строку, которую «Управление» хранит.
+        const blankLines = afterBlock ? pending : Math.max(0, pending - 1);
+        const blank = "<br>".repeat(blankLines);
+        html += `${closeInline()}${blank}</p><${token.tag}>`;
         if (token.tag === "blockquote") html += reopenInline();
         block = token.tag;
+        afterBlock = false;
       } else {
         if (token.tag === "blockquote") html += closeInline();
         html += `</${token.tag}><p>${reopenInline()}`;
         block = undefined;
+        afterBlock = true;
       }
+      pending = 0;
+      edge = true;
       continue;
     }
     if (token.kind === "open") {

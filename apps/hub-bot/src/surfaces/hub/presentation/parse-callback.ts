@@ -780,6 +780,15 @@ type PlainAction =
       materialToken: string;
       version: number;
     }
+  // Возврат к подтверждению альбома после ошибки правки его названий (PER-954):
+  // токен альбома и версия снимка те же, что у подтверждения.
+  | {
+      kind: "material-album-confirm";
+      token: string;
+      origin: MaterialsOrigin;
+      materialToken: string;
+      version: number;
+    }
   | {
       kind: "remove-material";
       token: string;
@@ -1044,12 +1053,15 @@ export type QuestionStep =
   | { kind: "material-title"; token: string; origin: MaterialsOrigin }
   // Правка названия фото или альбома до подтверждения (PER-939): «Отмена»
   // кодируется как `mt` (возврат в материалы), а «Ввести заново» — в `rn`.
+  // `album` отличает шаг альбома от одиночного фото: отказ альбома
+  // возвращает к его подтверждению (PER-954).
   | {
       kind: "material-rename";
       token: string;
       origin: MaterialsOrigin;
       materialToken: string;
       version: number;
+      album?: true;
     }
   // Правка текста поста (PER-926, PER-940): текст живёт в сообщении
   // предпросмотра, а кнопка вопроса несёт сходку и материал, чтобы «Отмена»
@@ -2703,7 +2715,10 @@ export function parseCallback(raw: unknown): CallbackAction {
     // разбирается без версии, и экран перечитывает карточку вместо команды.
     if (
       parts.length === 6 &&
-      (parts[2] === "ca" || parts[2] === "cr" || parts[2] === "rn")
+      (parts[2] === "ca" ||
+        parts[2] === "cr" ||
+        parts[2] === "rn" ||
+        parts[2] === "ac")
     ) {
       const version = VersionSchema.safeParse(parts[5]);
       if (!version.success) return { kind: "malformed" };
@@ -2713,7 +2728,9 @@ export function parseCallback(raw: unknown): CallbackAction {
             ? "confirm-attach-material"
             : parts[2] === "cr"
               ? "confirm-remove-material"
-              : "rename-pending-material",
+              : parts[2] === "rn"
+                ? "rename-pending-material"
+                : "material-album-confirm",
         token: meetupToken.data,
         origin: materialsOrigin,
         materialToken: materialToken.data,
