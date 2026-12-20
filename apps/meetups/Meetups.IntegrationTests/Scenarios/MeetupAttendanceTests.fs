@@ -661,3 +661,145 @@ type MeetupAttendanceTests() =
                 && remainingAddedBy = 0L
                 && eventsAfter = eventsBefore
             @>
+
+    [<Fact>]
+    member _.``When ReturnOwnAttendance races with RFC-009 erasure expect zero residual personal data``() =
+        use live = new LiveMeetupsHost(identityPort (set [ adminId ]))
+        let bot = AuthenticatedClient.bot live.Channel
+        let meetupId, titled = createTitled bot (organizer authorId)
+
+        publish bot (organizer authorId) meetupId titled.Version
+        |> ignore
+
+        use dataSource = Meetups.Infrastructure.Db.source live.ConnectionString
+        let eraseDeps = EraseSubjectAttendance.Composition.buildDeps dataSource
+
+        let mutable unexpectedError: exn option = None
+
+        for i in 1..10 do
+            bot.AddMeetupAttendee(
+                AddMeetupAttendeeRequest(Viewer = organizer authorId, MeetupId = meetupId, IdentityId = memberAId)
+            )
+            |> ignore
+
+            bot.DeclineOwnAttendance(DeclineOwnAttendanceRequest(Viewer = hubMember memberAId, MeetupId = meetupId))
+            |> ignore
+
+            let returnTask =
+                System.Threading.Tasks.Task.Run(fun () ->
+                    try
+                        bot.ReturnOwnAttendance(
+                            ReturnOwnAttendanceRequest(Viewer = hubMember memberAId, MeetupId = meetupId)
+                        )
+                        |> ignore
+                    with :? RpcException as ex when ex.StatusCode = StatusCode.FailedPrecondition ->
+                        ()
+                )
+
+            let eraseTask =
+                System.Threading.Tasks.Task.Run(fun () ->
+                    if i % 2 = 1 then
+                        let command: EraseSubjectAttendance.Command =
+                            {
+                                Subject = PersonId(Guid.Parse memberAId)
+                                Usernames = []
+                            }
+
+                        EraseSubjectAttendance.execute eraseDeps command
+                        |> Async.AwaitTask
+                        |> Async.RunSynchronously
+                        |> ignore
+                    else
+                        AttendanceReader.runMaintainerErasureSql live.ConnectionString memberAId ""
+                )
+
+            try
+                System.Threading.Tasks.Task.WaitAll([| returnTask; eraseTask |])
+            with ex ->
+                unexpectedError <- Some ex
+
+            // Повторное стирание после гонки не должно находить «убежавших» строк:
+            // если `Return` прошёл первым, `Erase` уже удалил его строку; если `Erase`
+            // прошёл первым, `Return` не нашёл отметку отказа и вернул FailedPrecondition.
+            let after =
+                bot.GetMeetupAttendees(GetMeetupAttendeesRequest(Viewer = hubMember memberAId, MeetupId = meetupId))
+
+            test
+                <@
+                    unexpectedError.IsNone
+                    && not (Seq.contains memberAId after.IdentityIds)
+                    && after.ViewerState = MeetupAttendanceViewerState.None
+                @>
+
+    [<Fact>]
+    member _.``When bound add with cleanup races with unbound add and claim expect no deadlock``() =
+        use live = new LiveMeetupsHost(identityPort (set [ adminId ]))
+        let bot = AuthenticatedClient.bot live.Channel
+        let meetupId, titled = createTitled bot (organizer authorId)
+
+        publish bot (organizer authorId) meetupId titled.Version
+        |> ignore
+
+        for i in 1..10 do
+            let nick = $"race_user_{i}"
+
+            let boundAddTask =
+                System.Threading.Tasks.Task.Run(fun () ->
+                    bot.AddMeetupAttendee(
+                        AddMeetupAttendeeRequest(
+                            Viewer = organizer authorId,
+                            MeetupId = meetupId,
+                            IdentityId = memberAId,
+                            CurrentNormalizedUsername = nick
+                        )
+                    )
+                    |> ignore
+                )
+
+            let unboundAddTask =
+                System.Threading.Tasks.Task.Run(fun () ->
+                    bot.AddMeetupAttendee(
+                        AddMeetupAttendeeRequest(
+                            Viewer = organizer authorId,
+                            MeetupId = meetupId,
+                            NormalizedUsername = nick
+                        )
+                    )
+                    |> ignore
+                )
+
+            let claimTask =
+                System.Threading.Tasks.Task.Run(fun () ->
+                    bot.ClaimPendingAttendance(
+                        ClaimPendingAttendanceRequest(Viewer = hubMember memberAId, NormalizedUsername = nick)
+                    )
+                    |> ignore
+                )
+
+            System.Threading.Tasks.Task.WaitAll(
+                [|
+                    boundAddTask
+                    unboundAddTask
+                    claimTask
+                |]
+            )
+
+            // Очищаем состав для следующей итерации.
+            bot.RemoveMeetupAttendee(
+                RemoveMeetupAttendeeRequest(Viewer = organizer authorId, MeetupId = meetupId, IdentityId = memberAId)
+            )
+            |> ignore
+
+            bot.RemoveMeetupAttendee(
+                RemoveMeetupAttendeeRequest(Viewer = organizer authorId, MeetupId = meetupId, NormalizedUsername = nick)
+            )
+            |> ignore
+
+        let finalState =
+            bot.GetMeetupAttendees(GetMeetupAttendeesRequest(Viewer = organizer authorId, MeetupId = meetupId))
+
+        test
+            <@
+                finalState.IdentityIds.Count = 0
+                && finalState.NormalizedUsernames.Count = 0
+            @>

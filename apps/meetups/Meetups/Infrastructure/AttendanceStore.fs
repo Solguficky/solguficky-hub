@@ -4,8 +4,11 @@
 ///
 /// Доменные решения и проверки прав передаются из срезов функциями-решениями:
 /// хранилище владеет только SQL, транзакциями и строгим порядком блокировок
-/// (`meetups FOR SHARE` -> непривязанная строка `meetup_attendees FOR UPDATE` ->
-/// `pg_advisory_xact_lock(meetup_id, person_id)`), исключающим взаимные блокировки.
+/// (`lockSubjectShared`/`lockSubjectExclusive` -> `meetups FOR SHARE` ->
+/// `lockUsernamePair(meetup_id, normalized_username)` -> непривязанная строка
+/// `meetup_attendees FOR UPDATE` -> `pg_advisory_xact_lock(meetup_id, person_id)`),
+/// который сериализует стирание субъекта по RFC-009 со всеми переходами его
+/// состояния и исключает взаимные блокировки.
 module Meetups.Infrastructure.AttendanceStore
 
 open System
@@ -23,13 +26,6 @@ type private AttendanceSnapshotRow =
         IdentityId: Nullable<Guid>
         NormalizedUsername: string
         IsViewerDeclined: bool
-    }
-
-[<CLIMutable>]
-type private UnboundClaimCandidateRow =
-    {
-        Id: Guid
-        MeetupId: Guid
     }
 
 [<CLIMutable>]
@@ -121,6 +117,18 @@ let private SelectVisibleMeetupForShareSql = SelectVisibleMeetupSql + "\nFOR SHA
 [<Literal>]
 let private ExistsMeetupByIdSql =
     "SELECT EXISTS (SELECT 1 FROM meetups WHERE id = @id)"
+
+[<Literal>]
+let private LockSubjectSharedSql =
+    "SELECT pg_advisory_xact_lock_shared(hashtextextended('meetup_attendance_subject:' || @identity_id::text, 0))"
+
+[<Literal>]
+let private LockSubjectExclusiveSql =
+    "SELECT pg_advisory_xact_lock(hashtextextended('meetup_attendance_subject:' || @subject_id::text, 0))"
+
+[<Literal>]
+let private LockUsernamePairSql =
+    "SELECT pg_advisory_xact_lock(hashtextextended('meetup_attendance_username:' || @meetup_id::text || ':' || @normalized_username, 0))"
 
 [<Literal>]
 let private LockAttendancePairSql =
@@ -231,19 +239,26 @@ let private DeleteDeclineSql =
     """
 
 [<Literal>]
-let private SelectClaimCandidatesSql =
+let private SelectClaimCandidateMeetupsSql =
     """
-    SELECT
-        a.id AS Id,
-        a.meetup_id AS MeetupId
+    SELECT DISTINCT a.meetup_id
     FROM meetup_attendees a
     INNER JOIN meetups m ON m.id = a.meetup_id
     WHERE a.normalized_username = @normalized_username
       AND m.visibility = 'visible'
       AND m.lifecycle <> 'cancelled'
-    ORDER BY a.meetup_id, a.id
-    FOR UPDATE OF a
-    FOR SHARE OF m
+    ORDER BY a.meetup_id
+    """
+
+[<Literal>]
+let private LockClaimableMeetupForShareSql =
+    """
+    SELECT id
+    FROM meetups
+    WHERE id = @id
+      AND visibility = 'visible'
+      AND lifecycle <> 'cancelled'
+    FOR SHARE
     """
 
 [<Literal>]
@@ -323,6 +338,54 @@ let private parseStoredClaimToken (raw: string) : ClaimToken =
     match ClaimToken.create raw with
     | Ok token -> token
     | Error _ -> invalidOp "stored meetup_attendees.claim_token is empty"
+
+let private lockSubjectShared (connection: NpgsqlConnection) (transaction: NpgsqlTransaction) (personId: Guid) =
+    task {
+        let! _ =
+            connection.ExecuteScalarAsync(
+                LockSubjectSharedSql,
+                {|
+                    identity_id = personId
+                |},
+                transaction
+            )
+
+        return ()
+    }
+
+let private lockSubjectExclusive (connection: NpgsqlConnection) (transaction: NpgsqlTransaction) (subjectId: Guid) =
+    task {
+        let! _ =
+            connection.ExecuteScalarAsync(
+                LockSubjectExclusiveSql,
+                {|
+                    subject_id = subjectId
+                |},
+                transaction
+            )
+
+        return ()
+    }
+
+let private lockUsernamePair
+    (connection: NpgsqlConnection)
+    (transaction: NpgsqlTransaction)
+    (meetupId: Guid)
+    (username: NormalizedUsername)
+    =
+    task {
+        let! _ =
+            connection.ExecuteScalarAsync(
+                LockUsernamePairSql,
+                {|
+                    meetup_id = meetupId
+                    normalized_username = NormalizedUsername.value username
+                |},
+                transaction
+            )
+
+        return ()
+    }
 
 let private lockPair (connection: NpgsqlConnection) (transaction: NpgsqlTransaction) (meetupId: Guid) (personId: Guid) =
     task {
@@ -474,9 +537,52 @@ let readForVisibleMeetup
             return Ok attendance
     }
 
-/// Транзакция добавления в состав: порядок блокировок `meetups FOR SHARE` ->
-/// непривязанная строка очистки `FOR UPDATE` -> `lockPair(meetup_id, person_id)`
-/// совпадает с `claimPending` и исключает AB-BA deadlock.
+/// Атомарная проверка видимости сходки и подтверждение подмножества `identity_id`
+/// в одной `RepeatableRead`-транзакции: исключает TOCTOU между проверкой видимости
+/// и чтением привязанного состава (ADR-088, п. 4).
+let confirmForVisibleMeetup
+    (source: NpgsqlDataSource)
+    (viewer: Viewer)
+    (meetupId: MeetupId)
+    (people: PersonId list)
+    : Task<Result<PersonId list, VisibilityLookupError>> =
+    task {
+        use! connection = source.OpenConnectionAsync()
+        use! transaction = connection.BeginTransactionAsync(IsolationLevel.RepeatableRead)
+
+        match! loadVisibleMeetupInTransaction connection transaction SelectVisibleMeetupSql viewer meetupId with
+        | Error visibilityError ->
+            do! transaction.CommitAsync()
+            return Error visibilityError
+        | Ok _ ->
+            if List.isEmpty people then
+                do! transaction.CommitAsync()
+                return Ok []
+            else
+                let (MeetupId meetupGuid) = meetupId
+
+                let ids =
+                    people
+                    |> List.map (fun (PersonId id) -> id)
+                    |> List.toArray
+
+                let! confirmed =
+                    connection.QueryAsync<Guid>(
+                        SelectConfirmedAttendeesSql,
+                        {|
+                            meetup_id = meetupGuid
+                            identity_ids = ids
+                        |},
+                        transaction
+                    )
+
+                do! transaction.CommitAsync()
+                return Ok(confirmed |> Seq.map PersonId |> List.ofSeq)
+    }
+
+/// Транзакция добавления в состав: порядок блокировок `lockSubjectShared` (для Bound) ->
+/// `meetups FOR SHARE` -> `lockUsernamePair(meetup_id, username)` ->
+/// `lockPair(meetup_id, person_id)` совпадает с `claimPending` и `eraseSubject`.
 let runAddTransaction<'Error>
     (source: NpgsqlDataSource)
     (viewer: Viewer)
@@ -490,6 +596,10 @@ let runAddTransaction<'Error>
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+
+        match target with
+        | AddAttendeeTarget.Bound(PersonId personGuid, _) -> do! lockSubjectShared connection transaction personGuid
+        | AddAttendeeTarget.Unbound _ -> ()
 
         let! row =
             connection.QuerySingleOrDefaultAsync<MeetupRow.MeetupRow>(
@@ -514,21 +624,11 @@ let runAddTransaction<'Error>
 
             match target with
             | AddAttendeeTarget.Bound(PersonId personGuid, cleanupUsername) ->
-                // Блокируем возможную непривязанную строку очистки ДО `lockPair`,
-                // чтобы сохранить единый порядок блокировок с `claimPending`.
+                // Блокируем ключ `(meetup_id, username)` ДО `lockPair`, даже если
+                // непривязанной строки ещё нет: так параллельные `Add(Unbound)` и
+                // `claimPending` не вклинятся между `lockPair` и `DELETE` очистки.
                 match cleanupUsername with
-                | Some username ->
-                    let! _ =
-                        connection.QueryAsync<Guid>(
-                            LockUnboundAttendeeSql,
-                            {|
-                                meetup_id = meetupId
-                                normalized_username = NormalizedUsername.value username
-                            |},
-                            transaction
-                        )
-
-                    ()
+                | Some username -> do! lockUsernamePair connection transaction meetupId username
                 | None -> ()
 
                 do! lockPair connection transaction meetupId personGuid
@@ -580,6 +680,8 @@ let runAddTransaction<'Error>
                     do! transaction.CommitAsync()
                     return Ok attendance
             | AddAttendeeTarget.Unbound username ->
+                do! lockUsernamePair connection transaction meetupId username
+
                 let! _ =
                     connection.ExecuteAsync(
                         InsertUnboundAttendeeSql,
@@ -608,6 +710,10 @@ let runRemoveTransaction<'Error>
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+
+        match target with
+        | RemoveAttendeeTarget.Bound(PersonId personGuid) -> do! lockSubjectShared connection transaction personGuid
+        | RemoveAttendeeTarget.Unbound _ -> ()
 
         let! row =
             connection.QuerySingleOrDefaultAsync<MeetupRow.MeetupRow>(
@@ -641,6 +747,8 @@ let runRemoveTransaction<'Error>
 
                 ()
             | RemoveAttendeeTarget.Unbound username ->
+                do! lockUsernamePair connection transaction meetupId username
+
                 let! _ =
                     connection.ExecuteAsync(
                         DeleteUnboundAttendeeSql,
@@ -669,6 +777,8 @@ let runDeclineTransaction<'Error>
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+        let (PersonId viewerGuid) = viewer.IdentityId
+        do! lockSubjectShared connection transaction viewerGuid
 
         match! loadVisibleMeetupInTransaction connection transaction SelectVisibleMeetupForShareSql viewer meetupId with
         | Error visibilityError ->
@@ -676,7 +786,6 @@ let runDeclineTransaction<'Error>
             return Error(onNotFound visibilityError)
         | Ok _ ->
             let (MeetupId meetupGuid) = meetupId
-            let (PersonId viewerGuid) = viewer.IdentityId
             let! currentState = readViewerStateLocked connection transaction meetupGuid viewer.IdentityId
 
             match decide currentState with
@@ -726,6 +835,8 @@ let runReturnTransaction<'Error>
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+        let (PersonId viewerGuid) = viewer.IdentityId
+        do! lockSubjectShared connection transaction viewerGuid
 
         match! loadVisibleMeetupInTransaction connection transaction SelectVisibleMeetupForShareSql viewer meetupId with
         | Error visibilityError ->
@@ -733,7 +844,6 @@ let runReturnTransaction<'Error>
             return Error(onNotFound visibilityError)
         | Ok snapshot ->
             let (MeetupId meetupGuid) = meetupId
-            let (PersonId viewerGuid) = viewer.IdentityId
             let! currentState = readViewerStateLocked connection transaction meetupGuid viewer.IdentityId
 
             match decide snapshot.Lifecycle currentState with
@@ -783,68 +893,92 @@ let claimPending
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+        do! lockSubjectShared connection transaction viewerGuid
 
         match username with
         | Some normalized ->
-            let! candidates =
-                connection.QueryAsync<UnboundClaimCandidateRow>(
-                    SelectClaimCandidatesSql,
+            let! candidateMeetups =
+                connection.QueryAsync<Guid>(
+                    SelectClaimCandidateMeetupsSql,
                     {|
                         normalized_username = NormalizedUsername.value normalized
                     |},
                     transaction
                 )
 
-            for candidate in candidates do
-                do! lockPair connection transaction candidate.MeetupId viewerGuid
-
-                let! hasBound =
-                    connection.ExecuteScalarAsync<bool>(
-                        ExistsBoundAttendeeSql,
+            for candidateMeetupId in candidateMeetups do
+                let! lockedMeetups =
+                    connection.QueryAsync<Guid>(
+                        LockClaimableMeetupForShareSql,
                         {|
-                            meetup_id = candidate.MeetupId
-                            identity_id = viewerGuid
+                            id = candidateMeetupId
                         |},
                         transaction
                     )
 
-                let! hasDecline =
-                    connection.ExecuteScalarAsync<bool>(
-                        ExistsDeclineSql,
-                        {|
-                            meetup_id = candidate.MeetupId
-                            identity_id = viewerGuid
-                        |},
-                        transaction
-                    )
+                if not (Seq.isEmpty lockedMeetups) then
+                    do! lockUsernamePair connection transaction candidateMeetupId normalized
 
-                if hasBound || hasDecline then
-                    let! _ =
-                        connection.ExecuteAsync(
-                            DeleteAttendeeByIdSql,
+                    let! unboundRowIds =
+                        connection.QueryAsync<Guid>(
+                            LockUnboundAttendeeSql,
                             {|
-                                id = candidate.Id
+                                meetup_id = candidateMeetupId
+                                normalized_username = NormalizedUsername.value normalized
                             |},
                             transaction
                         )
 
-                    ()
-                else
-                    let token = newClaimToken ()
+                    for unboundRowId in unboundRowIds do
+                        do! lockPair connection transaction candidateMeetupId viewerGuid
 
-                    let! _ =
-                        connection.ExecuteAsync(
-                            ClaimAttendeeByIdSql,
-                            {|
-                                id = candidate.Id
-                                identity_id = viewerGuid
-                                claimed_at = now
-                                claim_token = ClaimToken.value token
-                            |},
-                            transaction
-                        )
+                        let! hasBound =
+                            connection.ExecuteScalarAsync<bool>(
+                                ExistsBoundAttendeeSql,
+                                {|
+                                    meetup_id = candidateMeetupId
+                                    identity_id = viewerGuid
+                                |},
+                                transaction
+                            )
 
-                    ()
+                        let! hasDecline =
+                            connection.ExecuteScalarAsync<bool>(
+                                ExistsDeclineSql,
+                                {|
+                                    meetup_id = candidateMeetupId
+                                    identity_id = viewerGuid
+                                |},
+                                transaction
+                            )
+
+                        if hasBound || hasDecline then
+                            let! _ =
+                                connection.ExecuteAsync(
+                                    DeleteAttendeeByIdSql,
+                                    {|
+                                        id = unboundRowId
+                                    |},
+                                    transaction
+                                )
+
+                            ()
+                        else
+                            let token = newClaimToken ()
+
+                            let! _ =
+                                connection.ExecuteAsync(
+                                    ClaimAttendeeByIdSql,
+                                    {|
+                                        id = unboundRowId
+                                        identity_id = viewerGuid
+                                        claimed_at = now
+                                        claim_token = ClaimToken.value token
+                                    |},
+                                    transaction
+                                )
+
+                            ()
         | None -> ()
 
         let! claimRows =
@@ -890,6 +1024,7 @@ let acknowledgeClaims
         if not (List.isEmpty ordered) then
             use! connection = source.OpenConnectionAsync()
             use! transaction = connection.BeginTransactionAsync()
+            do! lockSubjectShared connection transaction viewerGuid
 
             for claim in ordered do
                 let (MeetupId meetupGuid) = claim.MeetupId
@@ -911,36 +1046,13 @@ let acknowledgeClaims
             do! transaction.CommitAsync()
     }
 
-let confirmAttendees (source: NpgsqlDataSource) (MeetupId meetupGuid) (people: PersonId list) : Task<PersonId list> =
-    task {
-        if List.isEmpty people then
-            return []
-        else
-            let ids =
-                people
-                |> List.map (fun (PersonId id) -> id)
-                |> List.toArray
-
-            use! connection = source.OpenConnectionAsync()
-
-            let! confirmed =
-                connection.QueryAsync<Guid>(
-                    SelectConfirmedAttendeesSql,
-                    {|
-                        meetup_id = meetupGuid
-                        identity_ids = ids
-                    |}
-                )
-
-            return confirmed |> Seq.map PersonId |> List.ofSeq
-    }
-
 /// Стирание субъекта по RFC-009 (ADR-088, п. 7; решение D-3 плана эпика PER-898):
-/// одной транзакцией удаляет непривязанные строки по явно названным в запросе никам
-/// ДО привязанных (чтобы параллельный `claimPending` не перевёл строку в привязанную
-/// после удаления привязанных), затем привязанные строки субъекта и его отметки
-/// «Я не был», а в чужих строках состава обнуляет `added_by`. Неизменяемый журнал
-/// `meetup_events` не затрагивается.
+/// берёт эксклюзивную субъектную advisory-блокировку (`lockSubjectExclusive`),
+/// сериализующую стирание со всеми переходами состояния субъекта (`add`, `remove`,
+/// `decline`, `return`, `claim`, `acknowledge`), затем одной транзакцией удаляет
+/// непривязанные строки по явно названным никам, привязанные строки субъекта и
+/// его отметки «Я не был», а в чужих строках состава обнуляет `added_by`.
+/// Неизменяемый журнал `meetup_events` не затрагивается.
 let eraseSubject
     (source: NpgsqlDataSource)
     (PersonId subjectGuid)
@@ -949,6 +1061,7 @@ let eraseSubject
     task {
         use! connection = source.OpenConnectionAsync()
         use! transaction = connection.BeginTransactionAsync()
+        do! lockSubjectExclusive connection transaction subjectGuid
 
         let! unboundDeleted =
             task {

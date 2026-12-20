@@ -34,51 +34,43 @@ type ConfirmMeetupAttendeesError =
 type Deps =
     {
         AskRight: AskRight option
-        LoadMeetup: MeetupId -> Task<MeetupSnapshot option>
-        LoadConfirmedAttendees: MeetupId -> PersonId list -> Task<PersonId list>
+        ConfirmForVisibleMeetup:
+            Viewer -> MeetupId -> PersonId list -> Task<Result<PersonId list, AttendanceStore.VisibilityLookupError>>
     }
-
-let private seenWithoutRight (viewer: PersonId) (meetup: MeetupSnapshot) : bool =
-    Access.canView
-        {
-            IdentityId = viewer
-            Rights = Set.empty
-        }
-        meetup
 
 let execute (deps: Deps) (query: Query) : Task<Result<PersonId list, ConfirmMeetupAttendeesError>> =
     task {
-        let! stored = deps.LoadMeetup query.MeetupId
-
-        let seen =
-            stored
-            |> Option.exists (seenWithoutRight query.Viewer)
-
-        let! viewerSees =
-            task {
-                if seen then
-                    return Ok true
-                else
-                    match deps.AskRight with
-                    | None -> return Error(ConfirmMeetupAttendeesError.IdentityUnavailable "identity is not configured")
-                    | Some ask ->
-                        match! ask query.Viewer ManageMeetups with
-                        | Ok granted -> return Ok granted
-                        | Error(IdentityFailure.Unavailable reason) ->
-                            return Error(ConfirmMeetupAttendeesError.IdentityUnavailable reason)
-                        | Error(IdentityFailure.Failed reason) ->
-                            return Error(ConfirmMeetupAttendeesError.IdentityFailed reason)
+        let baseViewer: Viewer =
+            {
+                IdentityId = query.Viewer
+                Rights = Set.empty
             }
 
-        match viewerSees, stored with
-        | Error error, _ -> return Error error
-        | Ok true, Some _ ->
-            if List.isEmpty query.People then
-                return Ok []
-            else
-                let! confirmed = deps.LoadConfirmedAttendees query.MeetupId query.People
-                return Ok(confirmed |> List.distinct)
-        | Ok _, _ -> return Error ConfirmMeetupAttendeesError.NotFound
+        match! deps.ConfirmForVisibleMeetup baseViewer query.MeetupId query.People with
+        | Ok confirmed -> return Ok(confirmed |> List.distinct)
+        | Error AttendanceStore.VisibilityLookupError.Missing
+        | Error AttendanceStore.VisibilityLookupError.NotVisible ->
+            match deps.AskRight with
+            | None -> return Error(ConfirmMeetupAttendeesError.IdentityUnavailable "identity is not configured")
+            | Some ask ->
+                match! ask query.Viewer ManageMeetups with
+                | Error(IdentityFailure.Unavailable reason) ->
+                    return Error(ConfirmMeetupAttendeesError.IdentityUnavailable reason)
+                | Error(IdentityFailure.Failed reason) ->
+                    return Error(ConfirmMeetupAttendeesError.IdentityFailed reason)
+                | Ok false -> return Error ConfirmMeetupAttendeesError.NotFound
+                | Ok true ->
+                    let managerViewer: Viewer =
+                        {
+                            IdentityId = query.Viewer
+                            Rights = Set.singleton ManageMeetups
+                        }
+
+                    match! deps.ConfirmForVisibleMeetup managerViewer query.MeetupId query.People with
+                    | Ok confirmed -> return Ok(confirmed |> List.distinct)
+                    | Error AttendanceStore.VisibilityLookupError.Missing
+                    | Error AttendanceStore.VisibilityLookupError.NotVisible ->
+                        return Error ConfirmMeetupAttendeesError.NotFound
     }
 
 module Composition =
@@ -92,10 +84,13 @@ module Composition =
                 match services.GetRequiredService<Port>() with
                 | Port.Unconfigured -> None
                 | Port.Connected connect -> Some(connect forwarded)
-            LoadMeetup = fun id -> MeetupStore.load (services.GetRequiredService<NpgsqlDataSource>()) id
-            LoadConfirmedAttendees =
-                fun meetupId people ->
-                    AttendanceStore.confirmAttendees (services.GetRequiredService<NpgsqlDataSource>()) meetupId people
+            ConfirmForVisibleMeetup =
+                fun viewer meetupId people ->
+                    AttendanceStore.confirmForVisibleMeetup
+                        (services.GetRequiredService<NpgsqlDataSource>())
+                        viewer
+                        meetupId
+                        people
         }
 
 module Api =

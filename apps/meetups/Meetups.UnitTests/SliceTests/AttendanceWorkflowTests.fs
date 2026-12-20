@@ -540,21 +540,19 @@ type private FakeIdentity(answer: AccessRight -> Result<bool, IdentityFailure>) 
 let ``When ConfirmMeetupAttendees checks hidden and missing meetups for stranger expect identical NOT_FOUND and queries``
     ()
     =
-    let hidden = Meetup.toSnapshot Sample.withCoOrganizer
     let foreignIdentity = FakeIdentity(fun _ -> Ok false)
     let missingIdentity = FakeIdentity(fun _ -> Ok false)
 
-    let run stored (identity: FakeIdentity) =
-        let loads = ResizeArray<MeetupId>()
+    let run visibilityError (identity: FakeIdentity) =
+        let calls = ResizeArray<Viewer * MeetupId>()
 
         let deps: ConfirmMeetupAttendees.Deps =
             {
                 AskRight = Some identity.Ask
-                LoadMeetup =
-                    fun id ->
-                        loads.Add id
-                        Task.FromResult stored
-                LoadConfirmedAttendees = fun _ _ -> failwith "LoadConfirmedAttendees must not run when refused"
+                ConfirmForVisibleMeetup =
+                    fun viewer id _ ->
+                        calls.Add(viewer, id)
+                        Error visibilityError |> Task.FromResult
             }
 
         let query: ConfirmMeetupAttendees.Query =
@@ -569,10 +567,13 @@ let ``When ConfirmMeetupAttendees checks hidden and missing meetups for stranger
             |> Async.AwaitTask
             |> Async.RunSynchronously
 
-        result, List.ofSeq loads
+        result, List.ofSeq calls
 
-    let foreignResult, foreignLoads = run (Some hidden) foreignIdentity
-    let missingResult, missingLoads = run None missingIdentity
+    let foreignResult, foreignCalls =
+        run AttendanceStore.VisibilityLookupError.NotVisible foreignIdentity
+
+    let missingResult, missingCalls =
+        run AttendanceStore.VisibilityLookupError.Missing missingIdentity
 
     test
         <@
@@ -580,7 +581,7 @@ let ``When ConfirmMeetupAttendees checks hidden and missing meetups for stranger
             && foreignResult = missingResult
             && foreignIdentity.Asked = [ unrelatedId, ManageMeetups ]
             && foreignIdentity.Asked = missingIdentity.Asked
-            && foreignLoads = missingLoads
+            && foreignCalls = missingCalls
         @>
 
 [<Fact>]
@@ -591,12 +592,7 @@ let ``When ConfirmMeetupAttendees runs on visible meetup expect confirmed subset
     let deps: ConfirmMeetupAttendees.Deps =
         {
             AskRight = Some identity.Ask
-            LoadMeetup =
-                fun _ ->
-                    Meetup.toSnapshot Sample.published
-                    |> Some
-                    |> Task.FromResult
-            LoadConfirmedAttendees = fun _ _ -> [ Sample.authorId ] |> Task.FromResult
+            ConfirmForVisibleMeetup = fun _ _ _ -> Ok [ Sample.authorId ] |> Task.FromResult
         }
 
     let request =
@@ -618,18 +614,16 @@ let ``When ConfirmMeetupAttendees runs on visible meetup expect confirmed subset
         @>
 
 [<Fact>]
-let ``When ConfirmMeetupAttendees receives empty identity list on visible meetup expect empty OK without attendance query``
-    ()
-    =
+let ``When ConfirmMeetupAttendees receives empty identity list on visible meetup expect empty OK in one snapshot`` () =
+    let mutable requestedPeople: PersonId list option = None
+
     let deps: ConfirmMeetupAttendees.Deps =
         {
             AskRight = None
-            LoadMeetup =
-                fun _ ->
-                    Meetup.toSnapshot Sample.published
-                    |> Some
-                    |> Task.FromResult
-            LoadConfirmedAttendees = fun _ _ -> failwith "LoadConfirmedAttendees is not expected for empty request"
+            ConfirmForVisibleMeetup =
+                fun _ _ people ->
+                    requestedPeople <- Some people
+                    Ok [] |> Task.FromResult
         }
 
     let request =
@@ -640,12 +634,14 @@ let ``When ConfirmMeetupAttendees receives empty identity list on visible meetup
         |> Async.AwaitTask
         |> Async.RunSynchronously
 
-    test <@ response.IdentityIds.Count = 0 @>
+    test
+        <@
+            response.IdentityIds.Count = 0
+            && requestedPeople = Some []
+        @>
 
 [<Fact>]
 let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect exact gRPC status codes`` () =
-    let hidden = Some(Meetup.toSnapshot Sample.withCoOrganizer)
-
     let req =
         Meetups.V1.ConfirmMeetupAttendeesRequest(MeetupId = meetupUuid, ViewerIdentityId = unrelatedUuid)
 
@@ -656,8 +652,10 @@ let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect
             ConfirmMeetupAttendees.Api.handle
                 {
                     AskRight = None
-                    LoadMeetup = fun _ -> Task.FromResult hidden
-                    LoadConfirmedAttendees = fun _ _ -> failwith "not expected"
+                    ConfirmForVisibleMeetup =
+                        fun _ _ _ ->
+                            Error AttendanceStore.VisibilityLookupError.NotVisible
+                            |> Task.FromResult
                 }
                 req
         )
@@ -667,8 +665,10 @@ let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect
             ConfirmMeetupAttendees.Api.handle
                 {
                     AskRight = Some (FakeIdentity(fun _ -> Error(IdentityFailure.Unavailable "down"))).Ask
-                    LoadMeetup = fun _ -> Task.FromResult hidden
-                    LoadConfirmedAttendees = fun _ _ -> failwith "not expected"
+                    ConfirmForVisibleMeetup =
+                        fun _ _ _ ->
+                            Error AttendanceStore.VisibilityLookupError.NotVisible
+                            |> Task.FromResult
                 }
                 req
         )
@@ -678,11 +678,37 @@ let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect
             ConfirmMeetupAttendees.Api.handle
                 {
                     AskRight = Some (FakeIdentity(fun _ -> Error(IdentityFailure.Failed "broken"))).Ask
-                    LoadMeetup = fun _ -> Task.FromResult None
-                    LoadConfirmedAttendees = fun _ _ -> failwith "not expected"
+                    ConfirmForVisibleMeetup =
+                        fun _ _ _ ->
+                            Error AttendanceStore.VisibilityLookupError.Missing
+                            |> Task.FromResult
                 }
                 req
         )
+
+    let managerRetry =
+        let calls = ResizeArray<Set<AccessRight>>()
+
+        let deps: ConfirmMeetupAttendees.Deps =
+            {
+                AskRight = Some (FakeIdentity(fun _ -> Ok true)).Ask
+                ConfirmForVisibleMeetup =
+                    fun viewer _ _ ->
+                        calls.Add viewer.Rights
+
+                        if Set.contains ManageMeetups viewer.Rights then
+                            Ok [ Sample.authorId ] |> Task.FromResult
+                        else
+                            Error AttendanceStore.VisibilityLookupError.NotVisible
+                            |> Task.FromResult
+            }
+
+        let response =
+            ConfirmMeetupAttendees.Api.handle deps req
+            |> Async.AwaitTask
+            |> Async.RunSynchronously
+
+        List.ofSeq response.IdentityIds, List.ofSeq calls
 
     let badReq =
         Meetups.V1.ConfirmMeetupAttendeesRequest(MeetupId = meetupUuid, ViewerIdentityId = unrelatedUuid)
@@ -694,8 +720,7 @@ let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect
             ConfirmMeetupAttendees.Api.handle
                 {
                     AskRight = Some (FakeIdentity(fun _ -> failwith "must not ask")).Ask
-                    LoadMeetup = notExpected "LoadMeetup"
-                    LoadConfirmedAttendees = fun _ _ -> failwith "must not load"
+                    ConfirmForVisibleMeetup = fun _ _ _ -> failwith "must not query"
                 }
                 badReq
         )
@@ -705,6 +730,11 @@ let ``When ConfirmMeetupAttendees hits Identity errors or malformed input expect
             unconfigured = Some StatusCode.Unavailable
             && unavailable = Some StatusCode.Unavailable
             && failed = Some StatusCode.Internal
+            && managerRetry = ([ authorUuid ],
+                               [
+                                   Set.empty
+                                   Set.singleton ManageMeetups
+                               ])
             && malformed = Some StatusCode.InvalidArgument
         @>
 

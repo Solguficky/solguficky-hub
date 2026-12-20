@@ -566,7 +566,7 @@ meetups-build:
 # --fail-skips, а не он: --minimum-expected-tests считает пропущенный тест
 # выполненным.
 MEETUPS_UNIT_TEST_THRESHOLD := "737"
-MEETUPS_INTEGRATION_TEST_THRESHOLD := "165"
+MEETUPS_INTEGRATION_TEST_THRESHOLD := "167"
 
 # Unit-тесты (L0): Docker и PostgreSQL не нужны. Уровень выбирается проектом,
 # а не пропуском: проекты решения названы по уровню.
