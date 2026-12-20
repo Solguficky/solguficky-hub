@@ -10,7 +10,10 @@ import {
   MeetupVisibility,
   type Schedule,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
-import { MeetupsService } from "../../../../gen/meetups/v1/meetups_service_pb.js";
+import {
+  MeetupsService,
+  MeetupAttendanceViewerState as WireAttendanceViewerState,
+} from "../../../../gen/meetups/v1/meetups_service_pb.js";
 import { wireViewer } from "../../../core/identity/access.js";
 import {
   callHeaders,
@@ -24,6 +27,10 @@ import { communityLocalTime } from "../community-time.js";
 import type {
   ArchivedMeetupListResult,
   ArchivedMeetupSummary,
+  MeetupAttendanceViewerState,
+  MeetupAttendeesPort,
+  MeetupAttendeesResult,
+  MeetupAttendeesSnapshot,
   MeetupCalendarDate,
   MeetupListResult,
   MeetupMaterial,
@@ -54,9 +61,14 @@ type MeetupsRpc = Pick<
   | "getMeetup"
   | "listVisibleMeetups"
   | "listArchivedMeetups"
+  | "getMeetupAttendees"
+  | "addMeetupAttendee"
+  | "removeMeetupAttendee"
+  | "declineOwnAttendance"
+  | "returnOwnAttendance"
 >;
 
-export type MeetupsClient = Meetups & { close(): void };
+export type MeetupsClient = Meetups & MeetupAttendeesPort & { close(): void };
 
 export function createMeetupsClient(
   baseUrl: string,
@@ -88,7 +100,7 @@ export function createMeetupsAdapter(
   rpc: MeetupsRpc,
   timeoutMs = 3_000,
   communityTimeZone = "UTC",
-): Meetups {
+): Meetups & MeetupAttendeesPort {
   const snapshot = (value: Parameters<typeof toSnapshot>[0]) =>
     toSnapshot(value, communityTimeZone);
   const call = async (
@@ -125,6 +137,42 @@ export function createMeetupsAdapter(
       // команда собрана верно, но показанный снимок устарел (PER-78).
       if (cause instanceof ConnectError && cause.code === Code.Aborted) {
         return { kind: "conflict" };
+      }
+      return { kind: "unavailable", cause };
+    }
+  };
+  const callAttendees = async (
+    operation: () => Promise<MeetupAttendeesSnapshot>,
+  ): Promise<MeetupAttendeesResult> => {
+    try {
+      return { kind: "ok", attendees: await operation() };
+    } catch (cause) {
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.DeadlineExceeded
+      ) {
+        return { kind: "timeout", cause };
+      }
+      if (cause instanceof ConnectError && cause.code === Code.NotFound) {
+        return { kind: "not-found" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.PermissionDenied
+      ) {
+        return { kind: "forbidden" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.InvalidArgument
+      ) {
+        return { kind: "invalid", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.FailedPrecondition
+      ) {
+        return { kind: "invalid", cause, precondition: true };
       }
       return { kind: "unavailable", cause };
     }
@@ -467,6 +515,78 @@ export function createMeetupsAdapter(
           ),
         ),
       ),
+    getAttendees: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.getMeetupAttendees(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
+    addAttendee: (person, meetupId, target, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.addMeetupAttendee(
+            target.kind === "bound"
+              ? {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: target.identityId,
+                  normalizedUsername: "",
+                  currentNormalizedUsername:
+                    target.currentNormalizedUsername ?? "",
+                }
+              : {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: "",
+                  normalizedUsername: target.normalizedUsername,
+                  currentNormalizedUsername: "",
+                },
+            options(meta),
+          ),
+        ),
+      ),
+    removeAttendee: (person, meetupId, target, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.removeMeetupAttendee(
+            target.kind === "bound"
+              ? {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: target.identityId,
+                  normalizedUsername: "",
+                }
+              : {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: "",
+                  normalizedUsername: target.normalizedUsername,
+                },
+            options(meta),
+          ),
+        ),
+      ),
+    declineOwnAttendance: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.declineOwnAttendance(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
+    returnOwnAttendance: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.returnOwnAttendance(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
   };
 }
 
@@ -642,5 +762,32 @@ function toVisibility(
       return "visible";
     default:
       throw new Error(`Meetups returned unsupported visibility ${value}`);
+  }
+}
+
+function toAttendees(
+  value: Awaited<ReturnType<MeetupsRpc["getMeetupAttendees"]>>,
+): MeetupAttendeesSnapshot {
+  return {
+    identityIds: [...value.identityIds],
+    normalizedUsernames: [...value.normalizedUsernames],
+    viewerState: toAttendanceViewerState(value.viewerState),
+  };
+}
+
+function toAttendanceViewerState(
+  value: WireAttendanceViewerState,
+): MeetupAttendanceViewerState {
+  switch (value) {
+    case WireAttendanceViewerState.NONE:
+      return "none";
+    case WireAttendanceViewerState.ATTENDING:
+      return "attending";
+    case WireAttendanceViewerState.DECLINED:
+      return "declined";
+    default:
+      throw new Error(
+        `Meetups returned unsupported attendance viewer state ${value}`,
+      );
   }
 }

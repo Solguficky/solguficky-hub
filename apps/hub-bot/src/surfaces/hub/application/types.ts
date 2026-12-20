@@ -12,11 +12,15 @@ import type {
 } from "../../../core/notifications/outbid.js";
 import type { CommunityDay } from "../community-time.js";
 import type {
+  AddMeetupAttendeeTarget,
   ArchivedMeetupSummary,
+  MeetupAttendanceViewerState,
+  MeetupAttendeesSnapshot,
   MeetupMaterial,
   MeetupSchedule,
   MeetupSnapshot,
   MeetupSummary,
+  RemoveMeetupAttendeeTarget,
 } from "../meetups/port.js";
 import type {
   CategoryState,
@@ -66,6 +70,14 @@ export type RosterEntry = { identityId: string; contact?: MeetupContact };
 export type MeetupViewer = {
   manages: boolean;
   administrator: boolean;
+};
+
+// Сводка состава пришедших на карточке сходки (решение D-4 эпика PER-898):
+// на карточке только число и состояние смотрящего (для показа кнопки «Пришедшие»
+// при `declined` даже на пустом списке); батч Identity на карточке не зовётся.
+export type MeetupAttendeesSummary = {
+  count: number;
+  viewerState: MeetupAttendanceViewerState;
 };
 // Аукцион сходки в её меню «Расширения» (PER-605) и строке карточки
 // (PER-594). `none` — ответ Auction «аукциона нет», а не отказ: только тогда
@@ -448,6 +460,48 @@ export type ExecuteRequest =
       intent: "change-meetup-organizers";
       meetupId: string;
       change: OrganizerChange;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "view-meetup-attendees";
+      meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "add-meetup-attendee";
+      meetupId: string;
+      target: AddMeetupAttendeeTarget;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "remove-meetup-attendee";
+      meetupId: string;
+      target: RemoveMeetupAttendeeTarget;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "decline-own-attendance";
+      meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "return-own-attendance";
+      meetupId: string;
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -1898,6 +1952,14 @@ export type ExecuteResult =
       viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
       cancelConsequence?: AuctionCancelConsequence;
+      attendees?: MeetupAttendeesSummary;
+    }
+  | {
+      kind: "meetup-attendees";
+      // При успехе мутации последующее чтение сходки может не ответить;
+      // тогда `meetup` не приходит, но сама запись остаётся успешной.
+      meetup?: MeetupSnapshot;
+      attendees: MeetupAttendeesSnapshot;
     }
   // Аукцион включён. `alreadyExisted` — аукцион у сходки уже был, и второго
   // не родилось.
@@ -2499,6 +2561,7 @@ export type ExecuteResult =
       people?: MeetupPeople;
       viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
+      attendees?: MeetupAttendeesSummary;
     }
   | {
       kind: "ask-publish-moment";
@@ -2540,6 +2603,7 @@ export type ExecuteResult =
       people?: MeetupPeople;
       viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
+      attendees?: MeetupAttendeesSummary;
     }
   | {
       kind: "meetup-state-unchanged";

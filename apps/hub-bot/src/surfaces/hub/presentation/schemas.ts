@@ -41,3 +41,16 @@ export const RepliedKeyboardSchema = z.object({
     ),
   }),
 });
+
+export const CallbackKeyboardSchema = z.object({
+  reply_markup: z.object({
+    inline_keyboard: z.array(
+      z.array(
+        z.object({
+          text: z.string(),
+          callback_data: z.string().optional(),
+        }),
+      ),
+    ),
+  }),
+});

@@ -193,6 +193,10 @@ const VersionSchema = z
 // символов ника не бывает. Экран сверяется с тем же выражением, что и разбор:
 // кнопка, которую разбор потом назовёт сломанной, рисоваться не должна.
 export const removableUsernamePattern = /^[A-Za-z0-9_]{1,32}$/;
+// Ник непривязанного пришедшего в `callback_data` (ADR-088, п. 1; PER-959):
+// строгий нижний регистр без `@`, до 32 символов.
+export const normalizedUsernamePattern = /^[a-z0-9_]{1,32}$/;
+const NormalizedUsernameSchema = z.string().regex(normalizedUsernamePattern);
 
 // Место в списке состава (PER-547): фильтр и страница. Карточка человека и
 // действия с неё несут его, чтобы «‹ Состав» вернул на ту же страницу.
@@ -330,6 +334,20 @@ type PlainAction =
   | { kind: "dismiss-organizer"; token: string; person: string }
   | { kind: "ask-leave-organizers"; token: string }
   | { kind: "leave-organizers"; token: string }
+  // Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962): домен `at`.
+  // `v` — просмотр со страницы карточки, `d` — «Я не был», `r` — «Вернуться в
+  // состав», `m` — правка из «Управления», `s` — вопрос поиска участников,
+  // `n` — вопрос добавления по нику, `ab` — добавить найденного участника,
+  // `rb` — убрать привязанного, `u` — убрать непривязанного по нику.
+  | { kind: "meetup-attendees"; token: string; page: number }
+  | { kind: "decline-own-attendance"; token: string }
+  | { kind: "return-own-attendance"; token: string }
+  | { kind: "meetup-attendees-manage"; token: string; page: number }
+  | { kind: "ask-attendee-search"; token: string }
+  | { kind: "ask-attendee-username"; token: string }
+  | { kind: "add-attendee-bound"; token: string; person: string }
+  | { kind: "remove-attendee-bound"; token: string; person: string }
+  | { kind: "remove-attendee-unbound"; token: string; username: string }
   // Отказанные: токен — заявки, а не человека; страница — куда вернуть список.
   // Очередь называет домен кнопки: `cm` — сообщество, `aq` — аукцион.
   | { kind: "refused-applications"; queue: ApplicationQueue; page: number }
@@ -1083,6 +1101,8 @@ export type QuestionStep =
   | { kind: "administrator" }
   // Ник назначаемого организатора сходки (PER-749): токен сходки.
   | { kind: "organizer"; token: string }
+  | { kind: "attendee-search"; token: string }
+  | { kind: "attendee-username"; token: string }
   // Код канала в 64 байта рядом с префиксом не помещается, поэтому подпись,
   // как название материала, принимается только по карте вопросов в памяти.
   | { kind: "channel-code" }
@@ -2460,6 +2480,10 @@ function stepData(step: QuestionStep): string {
       return "v1:q:an";
     case "organizer":
       return `v1:q:og:${step.token}`;
+    case "attendee-search":
+      return `v1:q:at:${step.token}`;
+    case "attendee-username":
+      return `v1:q:au:${step.token}`;
     case "channel-code":
       return "v1:q:cc";
     case "channel-label":
@@ -2806,6 +2830,9 @@ export function parseCallback(raw: unknown): CallbackAction {
   }
   if (parts[1] === "mo") {
     return parseOrganizers(parts);
+  }
+  if (parts[1] === "at") {
+    return parseAttendees(parts);
   }
   if (parts[1] === "aq") {
     return parseApplicationQueue(parts, "auction");
@@ -4010,6 +4037,10 @@ function parseQuestionStep(parts: readonly string[]): QuestionStep | undefined {
         return { kind: "console-section", auction: token.data };
       case "og":
         return { kind: "organizer", token: token.data };
+      case "at":
+        return { kind: "attendee-search", token: token.data };
+      case "au":
+        return { kind: "attendee-username", token: token.data };
       case "pm":
         return {
           kind: "publish-moment",
@@ -4276,6 +4307,63 @@ function parseOrganizers(parts: readonly string[]): CallbackAction {
       return { kind: "ask-leave-organizers", token: token.data };
     case "ly":
       return { kind: "leave-organizers", token: token.data };
+    default:
+      return malformed;
+  }
+}
+
+// Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962):
+// `v` — просмотр с карточки (опциональная страница), `d` — «Я не был»,
+// `r` — «Вернуться в состав», `m` — экран правки (опциональная страница),
+// `s` — вопрос поиска участников, `n` — вопрос ввода ника,
+// `ab` — добавить привязанного, `rb` — убрать привязанного,
+// `u` — убрать непривязанного по нормализованному нику (до 63 байт).
+function parseAttendees(parts: readonly string[]): CallbackAction {
+  const malformed = { kind: "malformed" } as const;
+  const [, , verb, first, second, ...rest] = parts;
+  if (rest.length > 0) return malformed;
+  const token = TokenSchema.safeParse(first);
+  if (!token.success) return malformed;
+  if (verb === "v" || verb === "m") {
+    const page =
+      second === undefined
+        ? { success: true as const, data: 0 }
+        : PageSchema.safeParse(second);
+    if (!page.success) return malformed;
+    return verb === "v"
+      ? { kind: "meetup-attendees", token: token.data, page: page.data }
+      : { kind: "meetup-attendees-manage", token: token.data, page: page.data };
+  }
+  if (verb === "ab" || verb === "rb") {
+    const person = TokenSchema.safeParse(second);
+    if (!person.success) return malformed;
+    return verb === "ab"
+      ? { kind: "add-attendee-bound", token: token.data, person: person.data }
+      : {
+          kind: "remove-attendee-bound",
+          token: token.data,
+          person: person.data,
+        };
+  }
+  if (verb === "u") {
+    const username = NormalizedUsernameSchema.safeParse(second);
+    if (!username.success) return malformed;
+    return {
+      kind: "remove-attendee-unbound",
+      token: token.data,
+      username: username.data,
+    };
+  }
+  if (second !== undefined) return malformed;
+  switch (verb) {
+    case "d":
+      return { kind: "decline-own-attendance", token: token.data };
+    case "r":
+      return { kind: "return-own-attendance", token: token.data };
+    case "s":
+      return { kind: "ask-attendee-search", token: token.data };
+    case "n":
+      return { kind: "ask-attendee-username", token: token.data };
     default:
       return malformed;
   }

@@ -10,6 +10,7 @@ import {
 } from "../../../../core/pictograms.js";
 import type {
   AuctionCancelConsequence,
+  MeetupAttendeesSummary,
   MeetupContact,
   MeetupPeople,
   MeetupStateAction,
@@ -37,6 +38,8 @@ import {
 } from "../parse-callback.js";
 import { auctionCancelConsequence, auctionStateLine } from "./auction-stage.js";
 import {
+  attendeesManageData,
+  attendeesViewData,
   buttonText,
   cancelLabel,
   confirmKeyboard,
@@ -396,6 +399,7 @@ function cardLines(
    * публикации у него стоят строкой подменю, и второй раз их нет (PER-937).
    */
   includeStatus = true,
+  attendeesCount?: number,
 ): string[] {
   const lifecycle =
     meetup.lifecycle === "cancelled"
@@ -419,8 +423,11 @@ function cardLines(
               ]),
         ]
       : []),
-    // Люди стоят под статусом: организаторы, затем автор.
+    // Люди стоят под статусом: организаторы, затем автор и счётчик пришедших (D-4).
     ...peopleLines(people),
+    ...(attendeesCount !== undefined && attendeesCount > 0
+      ? [`Были: ${attendeesCount}`]
+      : []),
     "",
     marked(
       pictogram.when,
@@ -575,6 +582,12 @@ export type CardView = {
   auction?: AuctionSummaryView;
   /** Пояс сообщества: в нём строка аукциона называет срок торгов. */
   timeZone?: string;
+  /**
+   * Сводка состава пришедших (D-4; PER-962): на карточке строка «Были: N» при
+   * непустом составе и кнопка перехода на экран «Пришедшие» (также при отметке
+   * «Я не был», чтобы человек мог вернуться в состав даже на пустом списке).
+   */
+  attendees?: MeetupAttendeesSummary;
 };
 
 // Без подписки карточка объясняет, что она даёт: кнопка настроек сходки
@@ -630,6 +643,23 @@ export function cardScreen(view: CardView): ShownScreen {
   // Auction убирает только её.
   keyboard.text(extensionsLabel, extensionsData(token));
   nextRow(keyboard);
+  // Дочерний экран «Пришедшие» (D-4; PER-962): показывается при непустом
+  // составе или когда у смотрящего стоит отметка «Я не был» (иначе после
+  // выхода последнего человека вернуться было бы неоткуда). Карточка держит
+  // потолок в пять рядов.
+  if (
+    view.attendees !== undefined &&
+    (view.attendees.count > 0 || view.attendees.viewerState === "declined")
+  ) {
+    keyboard
+      .text(
+        view.attendees.count > 0
+          ? `Пришедшие (${view.attendees.count})`
+          : "Пришедшие",
+        attendeesViewData(token),
+      )
+      .row();
+  }
   // Кнопка подписки рисуется только тогда, когда Notifications ответил:
   // состояние на ней — факт, а не заглушка. Настройки сходки решают, что
   // присылать по подписке, поэтому без подписки их входа нет. Когда
@@ -674,6 +704,8 @@ export function cardScreen(view: CardView): ShownScreen {
     manageable,
     presentation,
     auctionLines(view),
+    true,
+    view.attendees?.count,
   );
   const posterText = posterBlock(photos);
   // Описание до 3000 знаков и двадцать названий материалов вместе перевалили
@@ -848,6 +880,8 @@ export type ManageView = {
   timeZone?: string | undefined;
   /** Чат сообщества задан: вход «Анонсы» есть у опубликованной и отменённой. */
   announce: boolean;
+  /** Сводка состава пришедших для строки «Были: N» в теле управления (D-4). */
+  attendees?: MeetupAttendeesSummary;
 };
 
 export function meetupManageScreen(view: ManageView): ShownScreen {
@@ -885,6 +919,10 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   // фильтрует. Состав отменённой сходки тоже открыт: снятие и выход Meetups
   // принимает и у неё.
   keyboard.text(organizersLabel, organizersData(token)).row();
+  // Правка состава пришедших (ADR-088, п. 2; PER-962): доступна организатору и
+  // администратору на Planned, Held, скрытой и Cancelled (на отменённой —
+  // удаление строк без добавления).
+  keyboard.text("Пришедшие", attendeesManageData(token)).row();
   const state = [
     manageStateLine(meetup),
     ...(meetup.publishAt === undefined
@@ -900,6 +938,7 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
     "plain",
     auctionLines(view),
     false,
+    view.attendees?.count,
   );
   while (facts[0] === "") facts.shift();
   // «Управление» показывает полное описание и материалы, но не выходит за

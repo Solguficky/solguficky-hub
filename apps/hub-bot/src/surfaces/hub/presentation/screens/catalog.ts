@@ -336,6 +336,35 @@ export const screenCatalog = {
     parent: "meetup-manage",
     backName: "Организаторы",
   },
+  // Состав пришедших на сходку для просмотра (ADR-088, п. 4–5; D-4; PER-962):
+  // открывается с карточки сходки, показывает привязанных (батч Identity) и
+  // непривязанных по нику, а самому участнику — «Я не был» / «Вернуться в состав».
+  "meetup-attendees": {
+    class: "screen",
+    nav: "tree",
+    title: "Пришедшие",
+    subject: true,
+    parent: "card",
+    backName: "Пришедшие",
+  },
+  // Правка состава пришедших в «Управлении» сходкой (ADR-088, п. 2–3; PER-962):
+  // поиск участников сообщества, добавление по нику и удаление строк.
+  "meetup-attendees-manage": {
+    class: "screen",
+    nav: "tree",
+    title: "Пришедшие",
+    subject: true,
+    parent: "meetup-manage",
+    backName: "Пришедшие",
+  },
+  // Результаты поиска участников сообщества для добавления в состав (PER-962).
+  "meetup-attendees-search": {
+    class: "screen",
+    nav: "tree",
+    title: "Выбор участника",
+    subject: true,
+    parent: "meetup-attendees-manage",
+  },
   // Меню «Расширения» сходки (PER-605): включённый аукцион открывает свой
   // корень, держателю права управлять сходкой у невключённого — «Включить
   // аукцион».
