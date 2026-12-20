@@ -34,3 +34,5 @@ type Viewer =
 module Viewer =
 
     let canManageMeetups (viewer: Viewer) : bool = Set.contains ManageMeetups viewer.Rights
+
+    let canAccessHub (viewer: Viewer) : bool = Set.contains AccessHub viewer.Rights

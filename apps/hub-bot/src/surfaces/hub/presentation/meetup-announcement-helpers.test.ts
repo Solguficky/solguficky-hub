@@ -3,12 +3,16 @@ import { describe, expect, it } from "vitest";
 import {
   announcementBodyCheck,
   announcementFits,
+  announcementFooter,
   announcementHtml,
   announcementKey,
   announcementMaterialId,
+  announcementMaterialTitle,
   announcementPostText,
+  announcementPreview,
   announcementPrint,
   announcementPrintOfMessage,
+  announcementUpdatedLabel,
   communityMessageLink,
   communityRightsError,
   createAnnouncementPosts,
@@ -56,10 +60,76 @@ describe("анонс сходки в чат сообщества", () => {
     expect(announcementMaterialId("other", "key000000001")).not.toBe(first);
   });
 
-  it("пост несёт подпись организатора, а тело уже HTML", () => {
+  it("пост несёт подпись организатора курсивным футером снизу, а тело уже HTML", () => {
     expect(
       announcementPostText("Иван <Иванов>", "Сходка &amp; &lt;друзья&gt;"),
-    ).toBe("<b>Иван &lt;Иванов&gt;:</b>\n\nСходка &amp; &lt;друзья&gt;");
+    ).toBe("Сходка &amp; &lt;друзья&gt;\n\n<i>— Иван &lt;Иванов&gt;</i>");
+    expect(announcementFooter("Анна")).toEqual({
+      html: "<i>— Анна</i>",
+      visible: "— Анна",
+    });
+  });
+
+  it("футер после правки добавляет дату и время в поясе сообщества", () => {
+    const editedAt = Date.UTC(2026, 11, 11, 11, 30);
+    const today = { year: 2026, month: 12, day: 11 };
+    expect(
+      announcementPostText("Анна", "Сходка", {
+        editedAt,
+        timeZone: "Europe/Moscow",
+        today,
+      }),
+    ).toBe("Сходка\n\n<i>— Анна · обновлено 11 декабря, 14:30</i>");
+    expect(announcementUpdatedLabel(editedAt, "Europe/Moscow", today)).toBe(
+      "11 декабря, 14:30",
+    );
+    expect(
+      announcementUpdatedLabel(editedAt, "Europe/Moscow", {
+        year: 2027,
+        month: 1,
+        day: 1,
+      }),
+    ).toBe("11 декабря 2026, 14:30");
+    expect(
+      announcementFits("Анна", "Сходка", {
+        editedAt,
+        timeZone: "Europe/Moscow",
+        today,
+      }),
+    ).toBe(true);
+  });
+
+  it("превью берёт первую непустую строку до 45 знаков и скрывает спойлер", () => {
+    expect(announcementPreview("<b>Первая</b> строка\nВторая строка")).toBe(
+      "Первая строка",
+    );
+    expect(announcementPreview("\n  \n  Вторая  ")).toBe("Вторая");
+    expect(announcementPreview("   \n ")).toBeUndefined();
+    expect(announcementPreview("а".repeat(45))).toBe("а".repeat(45));
+    expect(announcementPreview("а".repeat(60))).toBe(`${"а".repeat(45)}…`);
+    expect(
+      announcementPreview("<b>Ответ:</b> <tg-spoiler>Вася</tg-spoiler> и ещё"),
+    ).toBe("Ответ: … и ещё");
+  });
+
+  it("название материала собирает дату, превью и фолбэк без превью", () => {
+    const publishedAt = Date.UTC(2026, 11, 11, 9, 0);
+    const today = { year: 2026, month: 12, day: 11 };
+    expect(
+      announcementMaterialTitle({
+        publishedAt,
+        preview: "Начало анонса",
+        timeZone: "Europe/Moscow",
+        today,
+      }),
+    ).toBe("Анонс от 11 декабря · «Начало анонса»");
+    expect(
+      announcementMaterialTitle({
+        publishedAt,
+        timeZone: "Europe/Moscow",
+        today,
+      }),
+    ).toBe("Анонс от 11 декабря");
   });
 
   it("предел считается по видимому тексту, а не по длине HTML", () => {
@@ -126,6 +196,12 @@ describe("анонс сходки в чат сообщества", () => {
     expect(posts.posted("a")).toBe(55);
     expect(posts.unknown("a")).toBeUndefined();
     posts.markUnknown("b", "другой", 1);
+    posts.markUnknown("c", "третий", 2, 123);
+    expect(posts.unknown("c")).toEqual({
+      body: "третий",
+      version: 2,
+      publishedAt: 123,
+    });
     posts.forget("b");
     expect(posts.unknown("b")).toBeUndefined();
   });
@@ -133,8 +209,13 @@ describe("анонс сходки в чат сообщества", () => {
   it("память поста хранит номер по ключу и имеет предел", () => {
     const posts = createAnnouncementPosts(2);
     expect(posts.posted("a")).toBeUndefined();
-    posts.remember("a", 101);
+    posts.remember("a", 101, { publishedAt: 99, preview: "Начало" });
     expect(posts.posted("a")).toBe(101);
+    expect(posts.postedEntry("a")).toEqual({
+      messageId: 101,
+      publishedAt: 99,
+      preview: "Начало",
+    });
     posts.remember("a", 102);
     expect(posts.posted("a")).toBe(102);
     posts.remember("b", 103);

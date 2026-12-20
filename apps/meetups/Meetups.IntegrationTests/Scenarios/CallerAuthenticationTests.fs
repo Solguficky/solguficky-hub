@@ -84,6 +84,60 @@ type CallerAuthenticationTests(host: MeetupsHostFixture) =
         test <@ others = List.replicate 4 (Some StatusCode.Unauthenticated) @>
 
     [<Fact>]
+    member _.``When Identity confirms attendees expect the slice to answer and every other caller UNAUTHENTICATED``() =
+        let status (client: MeetupsService.MeetupsServiceClient) =
+            Rpc.codeOf (fun () ->
+                client.ConfirmMeetupAttendees(ConfirmMeetupAttendeesRequest())
+                |> ignore
+            )
+
+        let others =
+            [
+                MeetupsService.MeetupsServiceClient host.Channel
+                AuthenticatedClient.bot host.Channel
+                AuthenticatedClient.notifications host.Channel
+                AuthenticatedClient.auction host.Channel
+            ]
+            |> List.map status
+
+        test <@ status (AuthenticatedClient.identity host.Channel) = Some StatusCode.InvalidArgument @>
+        test <@ others = List.replicate 4 (Some StatusCode.Unauthenticated) @>
+
+    [<Fact>]
+    member _.``When HubBot calls attendance methods expect substantive replies and other callers UNAUTHENTICATED``() =
+        let invokeAll (client: MeetupsService.MeetupsServiceClient) =
+            [
+                fun () ->
+                    client.GetMeetupAttendees(GetMeetupAttendeesRequest())
+                    |> ignore
+                fun () ->
+                    client.AddMeetupAttendee(AddMeetupAttendeeRequest())
+                    |> ignore
+                fun () ->
+                    client.RemoveMeetupAttendee(RemoveMeetupAttendeeRequest())
+                    |> ignore
+                fun () ->
+                    client.DeclineOwnAttendance(DeclineOwnAttendanceRequest())
+                    |> ignore
+                fun () ->
+                    client.ReturnOwnAttendance(ReturnOwnAttendanceRequest())
+                    |> ignore
+                fun () ->
+                    client.ClaimPendingAttendance(ClaimPendingAttendanceRequest())
+                    |> ignore
+                fun () ->
+                    client.AcknowledgeClaimedAttendance(AcknowledgeClaimedAttendanceRequest())
+                    |> ignore
+            ]
+            |> List.map Rpc.codeOf
+
+        let botStatuses = invokeAll (AuthenticatedClient.bot host.Channel)
+        let identityStatuses = invokeAll (AuthenticatedClient.identity host.Channel)
+
+        test <@ botStatuses = List.replicate 7 (Some StatusCode.InvalidArgument) @>
+        test <@ identityStatuses = List.replicate 7 (Some StatusCode.Unauthenticated) @>
+
+    [<Fact>]
     member _.``When Identity asks any other method expect UNAUTHENTICATED``() =
         let identity = AuthenticatedClient.identity host.Channel
 

@@ -64,8 +64,8 @@ async function meetupOfMember() {
   await author.says("/meetups");
   await author.presses(listedAs(title));
   await author.presses("🛠 Управление");
-  await author.presses("Статус и публикация");
-  await author.presses("Опубликовать");
+  await author.presses("📌 Статус");
+  await author.presses("🌐 Опубликовать");
   await author.presses("Опубликовать и оповестить");
   const meetupId = meetupIdFromStartLink(author.sees());
 
@@ -86,8 +86,8 @@ async function meetupOfMember() {
 async function cancels(admin: Person, meetupId: string) {
   await admin.opensLink(meetupId);
   await admin.presses("🛠 Управление");
-  await admin.presses("Статус и публикация");
-  await admin.presses("Отменить сходку");
+  await admin.presses("📌 Статус");
+  await admin.presses("🚫 Отменить");
   await admin.presses("✔️ Да, отменить сходку");
 }
 
@@ -108,7 +108,7 @@ async function withMeetup(
 async function appoints(organizer: Person, meetupId: string, nick: string) {
   await organizer.opensLink(meetupId);
   await organizer.presses("🛠 Управление");
-  await organizer.presses("Организаторы");
+  await organizer.presses("👥 Организаторы");
   await organizer.presses("Добавить");
   await organizer.says(`@${nick}`);
   await organizer.presses("✔️ Да, назначить");
@@ -119,7 +119,7 @@ async function appoints(organizer: Person, meetupId: string, nick: string) {
 async function roster(person: Person, meetupId: string) {
   await person.opensLink(meetupId);
   await person.presses("🛠 Управление");
-  await person.presses("Организаторы");
+  await person.presses("👥 Организаторы");
 }
 
 describe("meetup organizers over the wire", () => {

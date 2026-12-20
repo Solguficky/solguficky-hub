@@ -131,11 +131,16 @@ const hubNamedPairs: ReadonlySet<string> = new Set([
   // помещалось рядом с «Отписаться» в четырёх рядах карточки.
   `${marked(pictogram.off, "Отписаться")}|${marked(pictogram.settings, "Уведомления")}`,
   `${marked(pictogram.materials, "Материалы (#)")}|${extensionsLabel}`,
-  // Ряды черновика и «Управления» (PER-937): пары полей, публикация с
-  // отложенной, анонсы с рассылкой.
+  // Ряды черновика и «Управления» (PER-937, PER-957): пары полей, публикация
+  // с отложенной, анонсы с рассылкой; в «Управлении» и статусе подписи
+  // короткие и со смысловыми пиктограммами словаря (PER-957).
   "Опубликовать|Отложить",
   "Опубликовать|Перенести",
-  "Анонсы|Рассылка",
+  `${marked(pictogram.edit, "Изменить")}|${marked(pictogram.status, "Статус")}`,
+  `${marked(pictogram.announcements, "Анонсы")}|${marked(pictogram.mailing, "Рассылка")}`,
+  `${marked(pictogram.publish, "Опубликовать")}|${marked(pictogram.postpone, "Отложить")}`,
+  `${marked(pictogram.publish, "Опубликовать")}|${marked(pictogram.postpone, "Перенести")}`,
+  `${marked(pictogram.meetupHeld, "Состоялась")}|${marked(pictogram.cancel, "Отменить")}`,
   // Ряд действий «Сходок» (PER-900): создание и архив — действия раздела над
   // списком, одним рядом под листанием, чтобы не смешиваться со сходками.
   `${createMeetupLabel}|${marked(pictogram.history, "Архив")}`,

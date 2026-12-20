@@ -65,6 +65,7 @@ import {
   toMeetupManage,
   toMeetups,
   toMenu,
+  truncateWellFormed,
   withNav,
   withPager,
 } from "./kit.js";
@@ -134,10 +135,12 @@ function meetupButton(
 function listLine(
   meetup: MeetupSummary,
   today: CommunityDay,
-  mark?: string,
+  marks?: string | readonly string[],
 ): string {
   const title = escapeHtml(meetupTitleLabel(meetup.title));
-  const tail = mark === undefined ? "" : ` (${mark})`;
+  const list =
+    marks === undefined ? [] : typeof marks === "string" ? [marks] : marks;
+  const tail = list.length === 0 ? "" : ` (${list.join(", ")})`;
   return meetup.schedule === undefined
     ? `• ${title}${tail}`
     : `• ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
@@ -146,8 +149,8 @@ function listLine(
 function listRows(
   page: Page<MeetupSummary>,
   today: CommunityDay,
+  keyboard = new InlineKeyboard(),
 ): InlineKeyboard {
-  const keyboard = new InlineKeyboard();
   for (const meetup of page.items) {
     keyboard.text(...meetupButton(meetup, today)).row();
   }
@@ -165,12 +168,12 @@ function listKeyboard(
 
 /**
  * «Сходки» — основной раздел (прежде «Ближайшие сходки»), ребёнок корневого
- * меню (PER-592), последний ряд — «‹ Меню». Над ним, ниже сходок и листания,
- * — ряд действий раздела: «Архив», его дочерний экран, а держателю права
- * заводить сходки слева от него «✨ Создать» (PER-900; прежде она стояла
- * первым рядом, а «Архив» — над листанием, и обе смешивались со списком;
- * подпись сокращена по прогону 20.11 — PER-907, прежняя обрезалась):
- * `newMeetupToken` — id будущей сходки, рождённый при отрисовке.
+ * меню (PER-592), последний ряд — «‹ Меню». Первым рядом, над списком, —
+ * действия раздела: «🗂 Архив», его дочерний экран, а держателю права заводить
+ * сходки слева от него «✨ Создать» (PER-900, PER-957; подпись сокращена по
+ * прогону 20.11 — PER-907). Список один, без секций: датированные по
+ * возрастанию, ниже без даты с пометкой «Без даты». `newMeetupToken` — id
+ * будущей сходки, рождённый при отрисовке.
  */
 export function meetupsScreen(
   meetups: readonly MeetupSummary[],
@@ -179,28 +182,33 @@ export function meetupsScreen(
   newMeetupToken?: string,
 ): ShownScreen {
   const title = "Сходки";
-  // Сходки с датой идут первыми, и страница режется по этому порядку: секции
-  // на странице называют только то, что на ней есть.
+  // Датированные идут первыми по возрастанию даты, без даты — ниже, в
+  // порядке Meetups; страница режется по этому порядку.
+  const dated = meetups.filter(
+    (meetup): meetup is MeetupSummary & { schedule: CommunityDay } =>
+      meetup.schedule !== undefined,
+  );
   const ordered = [
-    ...meetups.filter((meetup) => meetup.schedule !== undefined),
+    ...dated.sort((left, right) =>
+      isBeforeDay(left.schedule, right.schedule)
+        ? -1
+        : isBeforeDay(right.schedule, left.schedule)
+          ? 1
+          : 0,
+    ),
     ...meetups.filter((meetup) => meetup.schedule === undefined),
   ];
   const page = paginate(ordered, requestedPage);
   // Скрытую сходку видят только автор, люди из состава и администратор
   // (ADR-022, ADR-076, п. 9); без пометки она читалась бы в общем списке как
-  // опубликованная.
-  const lines = (dated: boolean) =>
-    page.items
-      .filter((meetup) => (meetup.schedule !== undefined) === dated)
-      .map((meetup) =>
-        listLine(
-          meetup,
-          today,
-          meetup.visibility === "hidden" ? "скрыта" : undefined,
-        ),
-      );
-  const section = (name: string, rows: readonly string[]) =>
-    rows.length === 0 ? undefined : `${name}\n${rows.join("\n")}`;
+  // опубликованная. Пометка «Без даты» отличает сходки без даты внутри
+  // единого списка (PER-957).
+  const lines = page.items.map((meetup) =>
+    listLine(meetup, today, [
+      ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
+      ...(meetup.schedule === undefined ? ["Без даты"] : []),
+    ]),
+  );
   return {
     id: "meetups",
     text:
@@ -210,17 +218,18 @@ export function meetupsScreen(
             "Пока ни одной запланированной сходки нет.",
             newMeetupToken === undefined
               ? "Когда организатор создаст новую, она появится здесь."
-              : "Новую создаёт кнопка ниже: сначала это черновик, участники увидят сходку после публикации.",
+              : `Новую создаёт кнопка «${createMeetupLabel}»: сначала это черновик, участники увидят сходку после публикации.`,
           )
-        : screenText(
-            pagedTitle(title, page),
-            section("С датой", lines(true)),
-            section("Без даты", lines(false)),
-          ),
+        : screenText(pagedTitle(title, page), lines.join("\n")),
     keyboard: withNav(
-      sectionActions(
-        withPager(listRows(page, today), page, (to) => `v1:nav:hub:${to}`),
-        newMeetupToken,
+      withPager(
+        listRows(
+          page,
+          today,
+          sectionActions(new InlineKeyboard(), newMeetupToken),
+        ),
+        page,
+        (to) => `v1:nav:hub:${to}`,
       ),
       toMenu,
     ),
@@ -228,23 +237,20 @@ export function meetupsScreen(
   };
 }
 
-// Ряд действий «Сходок» одним рядом: «✨ Создать» и «🗂 Архив» — пара
-// дизайн-кода. Подпись создания короче прежней «➕ Создать сходку»: та
-// обрезалась на телефоне, а порядок рядов раздела границы PER-907 не трогают.
-// Данные кнопки создания прежние, поэтому старая кнопка без знака в уже
-// отправленных сообщениях работает как раньше.
+// Ряд действий «Сходок» одним рядом первым, над списком: «✨ Создать» и
+// «🗂 Архив» — пара дизайн-кода (PER-957). Подпись создания короче прежней
+// «➕ Создать сходку»: та обрезалась на телефоне (PER-907). Данные кнопки
+// создания прежние, поэтому старая кнопка без знака работает как раньше.
 function sectionActions(
   keyboard: InlineKeyboard,
   newMeetupToken: string | undefined,
 ): InlineKeyboard {
-  nextRow(keyboard);
   if (newMeetupToken !== undefined) {
     keyboard.text(createMeetupLabel, `v1:manage:new:${newMeetupToken}:s`);
   }
-  return keyboard.text(
-    marked(pictogram.history, toArchive.name),
-    toArchive.data,
-  );
+  return keyboard
+    .text(marked(pictogram.history, toArchive.name), toArchive.data)
+    .row();
 }
 
 const archiveStatusLabels: Record<ArchivedMeetupSummary["status"], string> = {
@@ -333,7 +339,7 @@ function displayMaterialTitle(material: MeetupMaterial, index: number): string {
   const title = materialTitle(material, index);
   return title.length <= materialDisplayTitleLimit
     ? title
-    : `${title.slice(0, materialDisplayTitleLimit - 1)}…`;
+    : `${truncateWellFormed(title, materialDisplayTitleLimit - 1)}…`;
 }
 
 // Строки людей карточки (ADR-076, п. 10): организаторы из состава в порядке
@@ -584,11 +590,12 @@ const unsubscribedHint =
 const manageLabel = adminLabel("Управление");
 const materialsLabel = (count: number) =>
   marked(pictogram.materials, `Материалы (${count})`);
-// Внутри «Управления» весь экран админский, и знака у его кнопок нет
-// (PER-910): «Рассылка» и «Организаторы» — его ряды. «Написать подписчикам»
-// осталось подписью действия в вопросе и подтверждении рассылки (PER-937).
-const broadcastLabel = "Рассылка";
-const organizersLabel = "Организаторы";
+// Внутри «Управления» знака 🛠 у кнопок нет (PER-910), но смысловые
+// пиктограммы словаря у действий есть (PER-957): «✉️ Рассылка» и
+// «👥 Организаторы» — его ряды. «Написать подписчикам» осталось подписью
+// действия в вопросе и подтверждении рассылки (PER-937).
+const broadcastLabel = marked(pictogram.mailing, "Рассылка");
+const organizersLabel = marked(pictogram.organizers, "Организаторы");
 export const subscribeLabel = marked(pictogram.on, "Подписаться на сходку");
 export const unsubscribeLabel = marked(pictogram.off, "Отписаться");
 export const meetupNotificationsLabel = marked(
@@ -851,9 +858,8 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   // примет, а честнее не показывать входы в отказ.
   if (meetup.lifecycle !== "cancelled") {
     keyboard
-      .text("Редактировать", `v1:manage:fields:${token}`)
-      .row()
-      .text("Статус и публикация", publicationData(token))
+      .text(marked(pictogram.edit, "Изменить"), `v1:manage:fields:${token}`)
+      .text(marked(pictogram.status, "Статус"), publicationData(token))
       .row();
   }
   // Анонс и рассылка — один ряд. У скрытой сходки нет ни нового анонса
@@ -865,7 +871,10 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
     meetup.lifecycle === "cancelled" || meetup.visibility === "visible";
   if (announce && broadcastAvailable) {
     keyboard
-      .text("Анонсы", announceMeetupData(token))
+      .text(
+        marked(pictogram.announcements, "Анонсы"),
+        announceMeetupData(token),
+      )
       .text(broadcastLabel, `v1:bc:m:${token}`)
       .row();
   } else if (broadcastAvailable) {
@@ -935,49 +944,74 @@ export type AnnouncementEntry = {
   preview?: string | undefined;
 };
 
-function announcementDayOf(
+type AnnouncementMoment = CommunityDay & { hours: number; minutes: number };
+
+function announcementMomentOf(
   publishedAt: number,
   timeZone: string,
-): CommunityDay | undefined {
+): AnnouncementMoment | undefined {
   try {
     const local = communityLocalTime(
       new Date(publishedAt).toISOString(),
       timeZone,
     );
-    return { year: local.year, month: local.month, day: local.day };
+    return {
+      year: local.year,
+      month: local.month,
+      day: local.day,
+      hours: local.hours,
+      minutes: local.minutes,
+    };
   } catch {
     return undefined;
   }
 }
 
+function announcementDayKey(day: CommunityDay): string {
+  return `${day.year}-${day.month}-${day.day}`;
+}
+
+function announcementTimeLabel(moment: AnnouncementMoment): string {
+  const pad = (part: number) => String(part).padStart(2, "0");
+  return `${pad(moment.hours)}:${pad(moment.minutes)}`;
+}
+
 /**
- * Подпись строки списка — кнопка на всю ширину: «1. 9 декабря · «превью»».
- * Старые записи без даты и превью называются «Анонс #N»; отсутствие одного из
- * полей не прячет второе.
+ * Подпись строки списка — кнопка на всю ширину: «9 декабря · «превью»», а
+ * если в этот день у сходки больше одного анонса, добавляется время:
+ * «9 декабря, 14:30 · «превью»» (PER-958). Ведущего номера нет — порядок
+ * задают дата и листание; старые записи без даты и превью называются
+ * «Анонс #N», отсутствие одного из полей не прячет второе.
  */
 function announcementLabel(
   entry: AnnouncementEntry,
   number: number,
   today: CommunityDay,
   timeZone: string,
+  dayCounts: ReadonlyMap<string, number>,
 ): string {
-  const day =
+  const moment =
     entry.publishedAt === undefined
       ? undefined
-      : announcementDayOf(entry.publishedAt, timeZone);
-  const date = day === undefined ? undefined : dayLabel(day, today);
+      : announcementMomentOf(entry.publishedAt, timeZone);
+  const withTime =
+    moment !== undefined &&
+    (dayCounts.get(announcementDayKey(moment)) ?? 0) > 1;
+  const date =
+    moment === undefined
+      ? undefined
+      : withTime
+        ? `${dayLabel(moment, today)}, ${announcementTimeLabel(moment)}`
+        : dayLabel(moment, today);
   const preview =
     entry.preview === undefined || entry.preview.trim() === ""
       ? undefined
       : `«${entry.preview.trim()}»`;
   if (date === undefined && preview === undefined) return `Анонс #${number}`;
   return buttonText(
-    [
-      String(number),
-      [date, preview]
-        .filter((part): part is string => part !== undefined)
-        .join(" · "),
-    ].join(". "),
+    [date, preview]
+      .filter((part): part is string => part !== undefined)
+      .join(" · "),
   );
 }
 
@@ -999,11 +1033,19 @@ export function meetupAnnouncementsScreen(view: {
   const token = uuidToToken(meetup.id);
   const page = paginate(entries, view.requestedPage);
   const first = page.page * pageSize;
+  const dayCounts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.publishedAt === undefined) continue;
+    const moment = announcementMomentOf(entry.publishedAt, timeZone);
+    if (moment === undefined) continue;
+    const key = announcementDayKey(moment);
+    dayCounts.set(key, (dayCounts.get(key) ?? 0) + 1);
+  }
   const keyboard = new InlineKeyboard();
   for (const [index, entry] of page.items.entries()) {
     keyboard
       .text(
-        announcementLabel(entry, first + index + 1, today, timeZone),
+        announcementLabel(entry, first + index + 1, today, timeZone, dayCounts),
         announcementItemData(token, entry.materialToken),
       )
       .row();
@@ -1045,7 +1087,7 @@ export function meetupAnnouncementScreen(view: {
   const day =
     entry.publishedAt === undefined
       ? undefined
-      : announcementDayOf(entry.publishedAt, timeZone);
+      : announcementMomentOf(entry.publishedAt, timeZone);
   const date = day === undefined ? undefined : dayLabel(day, today);
   const preview =
     entry.preview === undefined || entry.preview.trim() === ""
@@ -1121,20 +1163,20 @@ export const stateActionCopy: Record<
 > = {
   unpublish: {
     question: "Скрыть сходку из общего списка?",
-    label: "Скрыть из списка",
+    label: marked(pictogram.hide, "Скрыть"),
     yes: "Да, скрыть из списка",
     confirmAction: "confirm-unpublish",
   },
   cancel: {
     question: "Отменить сходку?",
-    label: "Отменить сходку",
+    label: marked(pictogram.cancel, "Отменить"),
     yes: "Да, отменить сходку",
     confirmAction: "confirm-cancel",
     irreversible: "Отменить нельзя: отменённая сходка в план не возвращается.",
   },
   hold: {
     question: "Отметить сходку состоявшейся?",
-    label: "Отметить состоявшейся",
+    label: marked(pictogram.meetupHeld, "Состоялась"),
     yes: "Да, отметить состоявшейся",
     confirmAction: "confirm-hold",
     irreversible:
@@ -1142,7 +1184,7 @@ export const stateActionCopy: Record<
   },
   unschedule: {
     question: "Отменить отложенную публикацию?",
-    label: "Отменить отложенную публикацию",
+    label: marked(pictogram.no, "Снять отложенную"),
     yes: "Да, отменить публикацию",
     confirmAction: "confirm-unschedule",
   },
@@ -1180,15 +1222,19 @@ export function meetupStatusScreen(
       .text(stateActionCopy.unpublish.label, `v1:manage:unpublish:${token}`)
       .row();
   } else {
-    keyboard.text("Опубликовать", `v1:manage:republish:${token}`).row();
     // Отложенность — выбор момента внутри публикации, а не отдельный сценарий
     // (ADR-024): кнопка стоит рядом с «Опубликовать», а назначенный момент
     // меняется тем же вопросом.
     keyboard
       .text(
-        meetup.publishAt === undefined
-          ? "Опубликовать позже"
-          : "Перенести публикацию",
+        marked(pictogram.publish, "Опубликовать"),
+        `v1:manage:republish:${token}`,
+      )
+      .text(
+        marked(
+          pictogram.postpone,
+          meetup.publishAt === undefined ? "Отложить" : "Перенести",
+        ),
         `v1:manage:publish-later:${token}`,
       )
       .row();
@@ -1207,7 +1253,6 @@ export function meetupStatusScreen(
   if (meetup.lifecycle === "planned") {
     keyboard
       .text(stateActionCopy.hold.label, `v1:manage:hold:${token}`)
-      .row()
       .text(stateActionCopy.cancel.label, `v1:manage:cancel:${token}`)
       .row();
   }
@@ -1216,15 +1261,10 @@ export function meetupStatusScreen(
     text: submenuText(
       "Статус и публикация",
       meetupTitleLabel(meetup.title),
-      meetup.visibility === "visible"
-        ? "Сходка видна в списке."
-        : "Сходка скрыта из списка.",
+      manageStateLine(meetup),
       meetup.publishAt === undefined
         ? undefined
         : `Публикация назначена на ${readableMoment(meetup.publishAt, today)}`,
-      meetup.lifecycle === "planned"
-        ? "Завершение и отмена необратимы: сходка в план не возвращается."
-        : "Сходка отмечена состоявшейся.",
     ),
     keyboard: withNav(keyboard, toMeetupManage(token)),
     format: "HTML",
@@ -1327,9 +1367,11 @@ export function stateConfirmScreen(confirm: {
   };
 }
 
-function materialKindLabel(material: MeetupMaterial): string {
-  if (material.source.kind === "message-link") return "ссылка";
-  return material.source.fileKind === "photo" ? "фото" : "файл";
+function materialKindSign(material: MeetupMaterial): string {
+  if (material.source.kind === "message-link") return pictogram.link;
+  return material.source.fileKind === "photo"
+    ? pictogram.photo
+    : pictogram.file;
 }
 
 export function materialsScreen(
@@ -1350,7 +1392,7 @@ export function materialsScreen(
     const number = first + index + 1;
     const materialToken = uuidToToken(material.id);
     const openLabel = canEdit
-      ? `${number} · Открыть`
+      ? String(number)
       : buttonText(displayMaterialTitle(material, number));
     if (material.source.kind === "message-link") {
       // С PER-940 правки текста поста здесь нет: она переехала в «Анонсы».
@@ -1409,7 +1451,7 @@ export function materialsScreen(
         : page.items
             .map(
               (material, index) =>
-                `${first + index + 1}. ${escapeHtml(materialTitle(material, first + index + 1))} (${materialKindLabel(material)})`,
+                `${first + index + 1}. ${materialKindSign(material)} ${escapeHtml(materialTitle(material, first + index + 1))}`,
             )
             .join("\n"),
     ),

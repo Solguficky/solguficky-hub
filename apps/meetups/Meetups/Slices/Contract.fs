@@ -14,7 +14,9 @@
 module Meetups.Slices.Contract
 
 open System
+open Grpc.Core
 open Meetups.Domain
+open Meetups.Infrastructure
 
 /// Отказ разбора запроса. Общим типом ошибок приложения не является: он называет
 /// неуспех одной функции перевода — так же, как MeetupStore.VersionConflict называет
@@ -36,6 +38,30 @@ let invalid (field: string) (problem: string) : InvalidRequest =
         Field = field
         Problem = problem
     }
+
+/// Причина отказа `NOT_FOUND` для чтения и самообслуживания сходки: наружу уходит
+/// один `StatusCode.NotFound`, а настоящая причина кладётся в `meetups.denial_reason`
+/// для записи границы (ADR-022). Вынесено в общий модуль срезов, когда потребителей
+/// стало больше одного.
+[<RequireQualifiedAccess>]
+type VisibilityNotFoundReason =
+    | Missing
+    | NotVisible
+
+let ofVisibilityLookup (reason: AttendanceStore.VisibilityLookupError) : VisibilityNotFoundReason =
+    match reason with
+    | AttendanceStore.VisibilityLookupError.Missing -> VisibilityNotFoundReason.Missing
+    | AttendanceStore.VisibilityLookupError.NotVisible -> VisibilityNotFoundReason.NotVisible
+
+let notFoundException (reason: VisibilityNotFoundReason) : RpcException =
+    let declined = RpcException(Status(StatusCode.NotFound, "meetup not found"))
+
+    declined.Data["meetups.denial_reason"] <-
+        match reason with
+        | VisibilityNotFoundReason.Missing -> "missing"
+        | VisibilityNotFoundReason.NotVisible -> "not_visible"
+
+    declined
 
 module Inbound =
 
@@ -61,10 +87,46 @@ module Inbound =
 
     let meetupId (value: string) : Result<MeetupId, InvalidRequest> = uuidV7 "id" value |> Result.map MeetupId
 
+    /// Идентификатор сходки с явным именем поля: новые методы состава пришедших
+    /// называют поле `meetup_id`, а не `id`.
+    let meetupIdField (field: string) (value: string) : Result<MeetupId, InvalidRequest> =
+        uuidV7 field value |> Result.map MeetupId
+
     /// Человек, о котором спрашивает другой сервис, приходит одним идентификатором —
     /// без прав: их Meetups спрашивает у Identity сам (ADR-051).
     let identityId (value: string) : Result<PersonId, InvalidRequest> =
         uuidV7 "identity_id" value |> Result.map PersonId
+
+    /// Список идентификаторов людей для батч-подтверждения: каждый элемент обязан
+    /// быть каноническим UUIDv7; дубли схлопываются после проверки всех элементов.
+    let identityIds (values: string seq) : Result<PersonId list, InvalidRequest> =
+        let rec loop acc remaining =
+            match remaining with
+            | [] -> Ok(List.rev acc |> List.distinct)
+            | head :: tail ->
+                match uuidV7 "identity_ids" head with
+                | Ok parsed -> loop (PersonId parsed :: acc) tail
+                | Error invalid -> Error invalid
+
+        loop [] (List.ofSeq values)
+
+    /// Нормализованный Telegram-ник без `@` в нижнем регистре `^[a-z0-9_]{1,32}$`.
+    let normalizedUsername (field: string) (value: string) : Result<NormalizedUsername, InvalidRequest> =
+        match NormalizedUsername.create value with
+        | Ok username -> Ok username
+        | Error NormalizedUsernameError.InvalidFormat ->
+            Error(invalid field "must be a normalized lowercase Telegram username without @")
+
+    /// Опциональный нормализованный ник: пустая строка означает отсутствие значения,
+    /// непустая обязана соответствовать нормализованной форме.
+    let optionalNormalizedUsername (field: string) (value: string) : Result<NormalizedUsername option, InvalidRequest> =
+        if String.IsNullOrEmpty value then Ok None else normalizedUsername field value |> Result.map Some
+
+    /// Непрозрачный непустой токен автопривязки.
+    let claimToken (field: string) (value: string) : Result<ClaimToken, InvalidRequest> =
+        match ClaimToken.create value with
+        | Ok token -> Ok token
+        | Error ClaimTokenError.Empty -> Error(invalid field "must not be empty")
 
     /// Смотрящий, который приходит одним идентификатором, а не значением `Viewer`:
     /// права у него нет, и Meetups спрашивает их у Identity сам (ADR-076, п. 10).
@@ -481,3 +543,32 @@ module Outbound =
         | None -> ()
 
         contract
+
+    let attendanceViewerState (value: AttendanceViewerState) : Meetups.V1.MeetupAttendanceViewerState =
+        match value with
+        | AttendanceViewerState.None -> Meetups.V1.MeetupAttendanceViewerState.None
+        | AttendanceViewerState.Attending -> Meetups.V1.MeetupAttendanceViewerState.Attending
+        | AttendanceViewerState.Declined -> Meetups.V1.MeetupAttendanceViewerState.Declined
+
+    let meetupAttendees (value: MeetupAttendance) : Meetups.V1.MeetupAttendees =
+        let contract =
+            Meetups.V1.MeetupAttendees(ViewerState = attendanceViewerState value.ViewerState)
+
+        contract.IdentityIds.AddRange(
+            value.Bound
+            |> Seq.distinct
+            |> Seq.map (fun (PersonId id) -> id.ToString "D")
+        )
+
+        contract.NormalizedUsernames.AddRange(
+            value.Unbound
+            |> Seq.distinct
+            |> Seq.map NormalizedUsername.value
+        )
+
+        contract
+
+    let pendingClaim (value: PendingClaim) : Meetups.V1.PendingAttendanceClaim =
+        let (MeetupId id) = value.MeetupId
+
+        Meetups.V1.PendingAttendanceClaim(MeetupId = id.ToString "D", ClaimToken = ClaimToken.value value.ClaimToken)

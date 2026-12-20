@@ -39,6 +39,7 @@
     <Compile Include="DomainTests/MeetupApplyTests.fs" />
     <Compile Include="DomainTests/MeetupTargetReachedTests.fs" />
     <Compile Include="DomainTests/MeetupRehydrateTests.fs" />
+    <Compile Include="DomainTests/AttendanceTests.fs" />
     <Compile Include="InfrastructureTests/MeetupRowTests.fs" />
     <Compile Include="InfrastructureTests/MeetupEventPayloadTests.fs" />
     <Compile Include="InfrastructureTests/MeetupReadingTests.fs" />
@@ -65,6 +66,8 @@
     <Compile Include="SliceTests/CheckMeetupAuthorityTests.fs" />
     <Compile Include="SliceTests/GetMeetupStandingTests.fs" />
     <Compile Include="SliceTests/ConfirmMeetupContactTests.fs" />
+    <Compile Include="SliceTests/AttendanceContractTests.fs" />
+    <Compile Include="SliceTests/AttendanceWorkflowTests.fs" />
     <Compile Include="SliceTests/DispatchMeetupEventsTests.fs" />
     <Compile Include="SliceTests/PublishDueMeetupsTests.fs" />
     <Compile Include="ContractSurfaceTests.fs" />

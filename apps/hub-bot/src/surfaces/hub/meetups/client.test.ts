@@ -300,6 +300,68 @@ describe("Meetups client", () => {
     });
   });
 
+  it("keeps the calendar date of a snapshot without time in scheduleDate", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.getMeetup
+      .mockResolvedValueOnce(
+        create(MeetupSnapshotSchema, {
+          id: "meetup-day",
+          lifecycle: MeetupLifecycle.PLANNED,
+          visibility: MeetupVisibility.VISIBLE,
+          version: 1n,
+          schedule: {
+            form: {
+              case: "fixed",
+              value: {
+                precision: {
+                  case: "day",
+                  value: { year: 2026, month: 12, day: 21 },
+                },
+              },
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        create(MeetupSnapshotSchema, {
+          id: "meetup-day-start",
+          lifecycle: MeetupLifecycle.PLANNED,
+          visibility: MeetupVisibility.VISIBLE,
+          version: 1n,
+          schedule: {
+            form: {
+              case: "tentative",
+              value: {
+                precision: {
+                  case: "dayStart",
+                  value: { date: { year: 2026, month: 12, day: 22 } },
+                },
+              },
+            },
+          },
+        }),
+      );
+    const meetups = createMeetupsAdapter(rpc);
+
+    const day = await meetups.get(person, "meetup-day");
+    const dayStart = await meetups.get(person, "meetup-day-start");
+
+    expect(day).toMatchObject({
+      kind: "ok",
+      meetup: {
+        scheduleDate: { year: 2026, month: 12, day: 21 },
+      },
+    });
+    expect(day.kind === "ok" && day.meetup.schedule).toBeUndefined();
+    expect(dayStart).toMatchObject({
+      kind: "ok",
+      meetup: {
+        scheduleDate: { year: 2026, month: 12, day: 22 },
+      },
+    });
+    expect(dayStart.kind === "ok" && dayStart.meetup.schedule).toBeUndefined();
+  });
+
   it("keeps a version conflict distinct from an unavailable response", async () => {
     const rpc = rpcWithList(vi.fn());
     rpc.setMeetupSchedule.mockRejectedValue(

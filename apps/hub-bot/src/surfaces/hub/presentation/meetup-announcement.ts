@@ -3,13 +3,15 @@ import { GrammyError } from "grammy";
 import { uuidV7Of } from "../../../core/uuid-v7.js";
 import { checkBroadcastBody } from "../application/broadcasts.js";
 import { fingerprint } from "../application/fingerprint.js";
+import { type CommunityDay, communityLocalTime } from "../community-time.js";
 import {
   descriptionHtml,
+  previewDescription,
   type TelegramMarkupEntity,
   visibleDescription,
 } from "./description-markup.js";
 import { telegramTextLimit } from "./notification-message.js";
-import { escapeHtml } from "./screens/kit.js";
+import { dayLabel, escapeHtml } from "./screens/kit.js";
 
 // Анонс сходки (PER-925, ADR-087): пост бота-участника в чате сообщества и
 // материал сходки источником `message-link`. Telegram не идемпотентен, а пост
@@ -176,42 +178,137 @@ export function communityPostRef(
   return Number.isSafeInteger(messageId) ? { chatId, messageId } : undefined;
 }
 
+export type AnnouncementFooterOptions = {
+  /** Момент подтверждённой правки; нет — пост ещё не правили. */
+  editedAt?: number | undefined;
+  timeZone?: string | undefined;
+  today?: CommunityDay | undefined;
+};
+
+function padWithZero(part: number): string {
+  return String(part).padStart(2, "0");
+}
+
 /**
- * Пост от бота: подпись организатора и свободный текст, разметка HTML.
- * Подпись экранируется, тело уже пришло HTML из `announcementHtml`.
+ * Местные дата и время правки для пометки в футере: дата словом и время
+ * ЧЧ:ММ в поясе сообщества (PER-958). Непонятный пояс или момент — пометки
+ * нет, а не сбой публикации.
  */
-export function announcementPostText(organizer: string, html: string): string {
-  return `<b>${escapeHtml(organizer)}:</b>\n\n${html}`;
+export function announcementUpdatedLabel(
+  editedAt: number,
+  timeZone: string,
+  today?: CommunityDay,
+): string | undefined {
+  try {
+    const local = communityLocalTime(
+      new Date(editedAt).toISOString(),
+      timeZone,
+    );
+    const day = { year: local.year, month: local.month, day: local.day };
+    return `${dayLabel(day, today ?? day)}, ${padWithZero(local.hours)}:${padWithZero(local.minutes)}`;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Футер поста (PER-958): автор курсивом через пустую строку от текста; после
+ * правки в тот же футер добавляется пометка обновления без имени редактора.
+ * Автор экранируется, видимый текст совпадает с HTML после разбора entities.
+ */
+export function announcementFooter(
+  organizer: string,
+  options: AnnouncementFooterOptions = {},
+): { html: string; visible: string } {
+  const updated =
+    options.editedAt === undefined
+      ? undefined
+      : announcementUpdatedLabel(
+          options.editedAt,
+          options.timeZone ?? "UTC",
+          options.today,
+        );
+  const visible = `— ${organizer}${updated === undefined ? "" : ` · обновлено ${updated}`}`;
+  return { html: `<i>${escapeHtml(visible)}</i>`, visible };
+}
+
+/**
+ * Пост от бота: свободный текст и футер с автором (PER-958). Автор в футере
+ * экранируется, тело уже пришло HTML из `announcementHtml`.
+ */
+export function announcementPostText(
+  organizer: string,
+  html: string,
+  options: AnnouncementFooterOptions = {},
+): string {
+  return `${html}\n\n${announcementFooter(organizer, options).html}`;
 }
 
 /**
  * Telegram считает предел по тексту после разбора entities, а не по длине
  * HTML-строки: `<b>` и `&amp;` в счёт не идут, идёт видимый текст. Поэтому
- * проверяем `${organizer}:\n\n${visible}`, а разметка остаётся в посте.
+ * проверяем видимый текст с футером и пометкой правки, а разметка остаётся в
+ * посте.
  */
-export function announcementFits(organizer: string, html: string): boolean {
+export function announcementFits(
+  organizer: string,
+  html: string,
+  options: AnnouncementFooterOptions = {},
+): boolean {
+  const footer = announcementFooter(organizer, options).visible;
   return (
-    `${organizer}:\n\n${visibleDescription(withoutCustomEmoji(html))}`.length <=
+    `${visibleDescription(withoutCustomEmoji(html))}\n\n${footer}`.length <=
     telegramTextLimit
   );
 }
 
 /**
- * Превью анонса для списка «Анонсы» (PER-940): около 50 знаков видимого
- * текста без разметки. Хранится в записи реестра рядом с моментом публикации
- * и обновляется при правке; старые записи его не несут.
+ * Превью анонса (PER-940, PER-958): первая непустая строка видимого текста
+ * без разметки, около 45 знаков. Хранится в записи реестра рядом с моментом
+ * публикации, попадает в название материала и список «Анонсы»; обновляется
+ * при правке, старые записи его не несут.
  */
-export const announcementPreviewLimit = 50;
+export const announcementPreviewLimit = 45;
 
 export function announcementPreview(html: string): string | undefined {
-  const visible = visibleDescription(withoutCustomEmoji(html))
-    .replace(/\s+/g, " ")
-    .trim();
-  if (visible === "") return undefined;
-  const characters = Array.from(visible);
+  const line = previewDescription(withoutCustomEmoji(html))
+    .split(/\r?\n/)
+    .map((each) => each.replace(/\s+/g, " ").trim())
+    .find((each) => each !== "");
+  if (line === undefined) return undefined;
+  const characters = Array.from(line);
   return characters.length <= announcementPreviewLimit
-    ? visible
+    ? line
     : `${characters.slice(0, announcementPreviewLimit).join("").trimEnd()}…`;
+}
+
+/**
+ * Название авто-прикрепляемого материала анонса (PER-958): «Анонс от <дата> ·
+ * «<превью…>»»; дата — в поясе сообщества, название самой сходки не входит.
+ * Без превью — «Анонс от <дата>».
+ */
+export function announcementMaterialTitle(input: {
+  publishedAt: number;
+  preview?: string | undefined;
+  timeZone: string;
+  today: CommunityDay;
+}): string {
+  let date: string | undefined;
+  try {
+    const local = communityLocalTime(
+      new Date(input.publishedAt).toISOString(),
+      input.timeZone,
+    );
+    const day = { year: local.year, month: local.month, day: local.day };
+    date = dayLabel(day, input.today);
+  } catch {
+    date = undefined;
+  }
+  const base = date === undefined ? "Анонс" : `Анонс от ${date}`;
+  const preview = input.preview?.trim();
+  return preview === undefined || preview === ""
+    ? base
+    : `${base} · «${preview}»`;
 }
 
 /** Пост старше предела Telegram: это Permanent-отказ, повтор его не исправит. */
@@ -273,19 +370,53 @@ export function communityRightsError(cause: unknown): boolean {
  * (ADR-030): запись живёт до рестарта или вытеснения по лимиту.
  */
 type AnnouncementRecord =
-  | { kind: "posted"; messageId: number }
-  | { kind: "unknown"; body: string; version: number; nonce?: string };
+  | {
+      kind: "posted";
+      messageId: number;
+      publishedAt?: number;
+      preview?: string;
+    }
+  | {
+      kind: "unknown";
+      body: string;
+      version: number;
+      publishedAt?: number;
+      nonce?: string;
+    };
 
 export type UnknownAnnouncement = {
   body: string;
   version: number;
+  publishedAt?: number;
   nonce?: string;
 };
 
+export type PostedAnnouncement = {
+  messageId: number;
+  publishedAt?: number;
+  preview?: string;
+};
+
+export type AnnouncementPostDetails = {
+  publishedAt?: number;
+  preview?: string;
+};
+
 export type AnnouncementPosts = {
-  remember(key: string, messageId: number): void;
+  remember(
+    key: string,
+    messageId: number,
+    details?: AnnouncementPostDetails,
+  ): void;
   posted(key: string): number | undefined;
-  markUnknown(key: string, body: string, version: number): void;
+  /** Снимок поста с моментом публикации и превью для названия материала. */
+  postedEntry(key: string): PostedAnnouncement | undefined;
+  markUnknown(
+    key: string,
+    body: string,
+    version: number,
+    publishedAt?: number,
+  ): void;
   unknown(key: string): UnknownAnnouncement | undefined;
   setResendNonce(key: string, nonce: string): void;
   forget(key: string): void;
@@ -303,15 +434,38 @@ export function createAnnouncementPosts(limit = 1_000): AnnouncementPosts {
     }
   };
   return {
-    remember(key, messageId) {
-      put(key, { kind: "posted", messageId });
+    remember(key, messageId, details = {}) {
+      put(key, {
+        kind: "posted",
+        messageId,
+        ...(details.publishedAt === undefined
+          ? {}
+          : { publishedAt: details.publishedAt }),
+        ...(details.preview === undefined ? {} : { preview: details.preview }),
+      });
     },
     posted(key) {
       const record = records.get(key);
       return record?.kind === "posted" ? record.messageId : undefined;
     },
-    markUnknown(key, body, version) {
-      put(key, { kind: "unknown", body, version });
+    postedEntry(key) {
+      const record = records.get(key);
+      if (record?.kind !== "posted") return undefined;
+      return {
+        messageId: record.messageId,
+        ...(record.publishedAt === undefined
+          ? {}
+          : { publishedAt: record.publishedAt }),
+        ...(record.preview === undefined ? {} : { preview: record.preview }),
+      };
+    },
+    markUnknown(key, body, version, publishedAt) {
+      put(key, {
+        kind: "unknown",
+        body,
+        version,
+        ...(publishedAt === undefined ? {} : { publishedAt }),
+      });
     },
     unknown(key) {
       const record = records.get(key);
@@ -319,6 +473,9 @@ export function createAnnouncementPosts(limit = 1_000): AnnouncementPosts {
         ? {
             body: record.body,
             version: record.version,
+            ...(record.publishedAt === undefined
+              ? {}
+              : { publishedAt: record.publishedAt }),
             ...(record.nonce === undefined ? {} : { nonce: record.nonce }),
           }
         : undefined;

@@ -67,6 +67,7 @@ type SetupOptions = {
   records?: readonly AnnouncementPostRecord[];
   now?: () => number;
   today?: () => { year: number; month: number; day: number };
+  communityTimeZone?: string;
 };
 
 function setup(options: SetupOptions = {}) {
@@ -123,6 +124,9 @@ function setup(options: SetupOptions = {}) {
     {
       ...(options.withChat === false ? {} : { communityChat: chat }),
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.communityTimeZone === undefined
+        ? {}
+        : { communityTimeZone: options.communityTimeZone }),
       announcementPostsRegistry: {
         async remember(record) {
           if (options.registryUnavailable === true) {
@@ -301,6 +305,20 @@ function lastQuestionId(calls: readonly RecordedCall[]): number {
   return 100 + index + 1;
 }
 
+function wellFormed(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = value.charCodeAt(index + 1);
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return false;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function startNewAnnouncement(harness: ReturnType<typeof setup>) {
   await harness.bot.handleUpdate(
     callbackUpdate(announceMeetupData(harness.token)),
@@ -471,16 +489,22 @@ describe("анонс сходки в чате сообщества", () => {
     const list = lastScreenWith(h.calls, "Выбери анонс");
     const listButtons = screenButtons(list);
     expect(listButtons.map((button) => button.text)).toContain(
-      "1. 8 декабря · «Первый анонс»",
+      "8 декабря · «Первый анонс»",
     );
     expect(listButtons.map((button) => button.text)).toContain(
-      "2. 9 декабря · «Второй анонс»",
+      "9 декабря · «Второй анонс»",
     );
+    // Дублирующего списка в теле нет: только короткая подсказка (PER-958).
+    const listText = String((list.payload as { text?: string }).text ?? "");
+    expect(listText).not.toContain("Первый анонс");
+    expect(listText).not.toContain("Второй анонс");
     expect(listButtons.some((button) => button.text === "Новый анонс")).toBe(
       true,
     );
 
-    const first = listButtons.find((button) => button.text.startsWith("1. "));
+    const first = listButtons.find(
+      (button) => button.text === "8 декабря · «Первый анонс»",
+    );
     expect(first?.callback_data).toBe(
       `v1:ma:it:${h.token}:${uuidToToken(firstMaterialId)}`,
     );
@@ -548,28 +572,95 @@ describe("анонс сходки в чате сообщества", () => {
       button.callback_data?.startsWith("v1:ma:it:"),
     );
     expect(items).toHaveLength(1);
-    expect(items[0]?.text).toBe("1. 8 декабря · «Первый анонс»");
+    expect(items[0]?.text).toBe("8 декабря · «Первый анонс»");
+  });
+
+  it("добавляет время в кнопку, только если в один день больше одного анонса", async () => {
+    const h = setup({
+      initial: twoPosts(),
+      today,
+      communityTimeZone: "Europe/Moscow",
+      records: [
+        recordOf(firstPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 10),
+          preview: "Первый анонс",
+        }),
+        recordOf(secondPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 15),
+          preview: "Второй анонс",
+        }),
+      ],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const labels = screenButtons(list).map((button) => button.text);
+    expect(labels).toContain("8 декабря, 13:00 · «Первый анонс»");
+    expect(labels).toContain("8 декабря, 18:00 · «Второй анонс»");
+  });
+
+  it("обрезает длинную кнопку списка по границе Unicode-символа", async () => {
+    const h = setup({
+      initial: meetupOf({
+        materials: [
+          {
+            id: firstMaterialId,
+            title: "Анонс 1",
+            source: { kind: "message-link", url: firstPostUrl },
+          },
+        ],
+      }),
+      today,
+      records: [
+        recordOf(firstPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 12),
+          preview: "🎲".repeat(26),
+        }),
+      ],
+    });
+    await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
+
+    const list = lastScreenWith(h.calls, "Выбери анонс");
+    const item = screenButtons(list).find((button) =>
+      button.callback_data?.startsWith("v1:ma:it:"),
+    );
+    expect(item?.text).toBeDefined();
+    const label = item?.text ?? "";
+    expect(label.length).toBeLessThanOrEqual(64);
+    expect(label.endsWith("…")).toBe(true);
+    expect(wellFormed(label)).toBe(true);
   });
 
   it("у отменённой сходки «Нового анонса» нет, а существующий пост открывается", async () => {
     const h = setup({
       initial: twoPosts({ lifecycle: "cancelled" }),
       today,
-      records: [recordOf(firstPostId, { preview: "Первый анонс" })],
+      records: [
+        recordOf(firstPostId, {
+          publishedAt: Date.UTC(2026, 11, 8, 12),
+          preview: "Первый анонс",
+        }),
+      ],
     });
     await h.bot.handleUpdate(callbackUpdate(announceMeetupData(h.token)));
 
     const list = lastScreenWith(h.calls, "Выбери анонс");
     const buttons = screenButtons(list);
     expect(buttons.some((button) => button.text === "Новый анонс")).toBe(false);
-    expect(buttons.some((button) => button.text.startsWith("1. "))).toBe(true);
+    expect(
+      buttons.some((button) => button.text === "8 декабря · «Первый анонс»"),
+    ).toBe(true);
     expect(String((list.payload as { text?: string }).text ?? "")).toContain(
       "Новый анонс отменённой сходки опубликовать нельзя",
     );
   });
 
-  it("пост уходит от бота с подписью и кнопкой в бот, материал ведёт на него", async () => {
-    const h = setup();
+  it("пост уходит от бота с футером и кнопкой в бот, материал ведёт на него", async () => {
+    const h = setup({
+      now: () => Date.UTC(2026, 11, 11, 9),
+      today: () => ({ year: 2026, month: 12, day: 11 }),
+      communityTimeZone: "Europe/Moscow",
+    });
     const confirm = await openConfirmation(h);
     await h.bot.handleUpdate(callbackUpdate(confirm, previewMessage()));
 
@@ -583,8 +674,7 @@ describe("анонс сходки в чате сообщества", () => {
       text?: string;
       reply_markup?: { inline_keyboard: { text: string; url?: string }[][] };
     };
-    expect(payload.text).toContain("tester");
-    expect(payload.text).toContain(body);
+    expect(payload.text).toBe(`${body}\n\n<i>— tester</i>`);
     expect(payload.reply_markup?.inline_keyboard.flat()[0]?.url).toContain(
       "?start=m_",
     );
@@ -592,6 +682,9 @@ describe("анонс сходки в чате сообщества", () => {
     const request = h.attachRequests[0];
     if (request?.intent !== "attach-material")
       throw new Error("no attach request");
+    expect(request.material.title).toBe(
+      "Анонс от 11 декабря · «Сходка в пятницу!»",
+    );
     expect(request.material.source).toEqual({
       kind: "message-link",
       url: expect.stringMatching(/^https:\/\/t\.me\/c\/1234567890\/[1-9]\d*$/),
@@ -607,6 +700,31 @@ describe("анонс сходки в чате сообщества", () => {
       ),
     ).toBe(true);
     expect(h.provenance).toHaveLength(1);
+  });
+
+  it("название материала берёт первую непустую строку текста и не повторяет название сходки", async () => {
+    const h = setup({
+      now: () => Date.UTC(2026, 11, 11, 9),
+      today: () => ({ year: 2026, month: 12, day: 11 }),
+      communityTimeZone: "Europe/Moscow",
+    });
+    await startNewAnnouncement(h);
+    const questionId = lastQuestionId(h.calls);
+    await h.bot.handleUpdate(
+      replyUpdate("\n  Первая строка анонса\nВторая строка", questionId),
+    );
+    const confirm = findData(h.calls, "v1:ma:cf:");
+    await h.bot.handleUpdate(
+      callbackUpdate(
+        confirm,
+        previewMessage("Первая строка анонса\nВторая строка"),
+      ),
+    );
+    expect(
+      h.attachRequests[0]?.intent === "attach-material" &&
+        h.attachRequests[0].material.title,
+    ).toBe("Анонс от 11 декабря · «Первая строка анонса»");
+    expect(h.provenance[0]?.preview).toBe("Первая строка анонса");
   });
 
   it("оформление автора проходит предпросмотр и публикацию", async () => {
@@ -649,7 +767,7 @@ describe("анонс сходки в чате сообщества", () => {
     );
     expect(post).toBeDefined();
     const postPayload = post?.payload as { text?: string };
-    expect(postPayload.text).toBe(`<b>tester:</b>\n\n${html}`);
+    expect(postPayload.text).toBe(`${html}\n\n<i>— tester</i>`);
     expect(h.attachRequests).toHaveLength(1);
   });
 
@@ -716,7 +834,7 @@ describe("анонс сходки в чате сообщества", () => {
     );
     expect(post).toBeDefined();
     const postPayload = post?.payload as { text?: string };
-    expect(postPayload.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(postPayload.text).toBe("<b>Игры</b> 🎲\n\n<i>— tester</i>");
     expect(h.attachRequests).toHaveLength(1);
   });
 
@@ -765,7 +883,7 @@ describe("анонс сходки в чате сообщества", () => {
     );
     expect(post).toBeDefined();
     const postPayload = post?.payload as { text?: string };
-    expect(postPayload.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(postPayload.text).toBe("<b>Игры</b> 🎲\n\n<i>— tester</i>");
     expect(h.attachRequests).toHaveLength(1);
   });
 
@@ -810,7 +928,7 @@ describe("анонс сходки в чате сообщества", () => {
     const firstPost = posts[0]?.payload as { text?: string };
     const secondPost = posts[1]?.payload as { text?: string };
     expect(firstPost.text).toContain('<tg-emoji emoji-id="1">🎲</tg-emoji>');
-    expect(secondPost.text).toBe("<b>tester:</b>\n\n<b>Игры</b> 🎲");
+    expect(secondPost.text).toBe("<b>Игры</b> 🎲\n\n<i>— tester</i>");
     expect(h.attachRequests).toHaveLength(1);
   });
 
@@ -1153,9 +1271,17 @@ describe("анонс сходки в чате сообщества", () => {
   });
 
   it("пост прикрепляется по ссылке с проверкой источника без новой публикации", async () => {
-    const h = setup(networkLoss());
+    let now = Date.UTC(2026, 11, 11, 9);
+    const h = setup({
+      ...networkLoss(),
+      now: () => now,
+      today: () => ({ year: 2026, month: 12, day: 11 }),
+      communityTimeZone: "Europe/Moscow",
+    });
     const confirm = await openConfirmation(h);
     await h.bot.handleUpdate(callbackUpdate(confirm, previewMessage()));
+    // Ссылку присылают на следующий день, а материал получает дату публикации.
+    now = Date.UTC(2026, 11, 12, 10);
     const key = confirm.split(":")[5] ?? "";
     const linkButton = findLastData(h.calls, "v1:ma:lk:");
     expect(linkButton?.data).toBe(announcementLinkData(h.token, key));
@@ -1165,6 +1291,10 @@ describe("анонс сходки в чате сообщества", () => {
       replyUpdate("https://t.me/c/1234567890/42", questionId),
     );
     expect(h.attachRequests).toHaveLength(1);
+    expect(
+      h.attachRequests[0]?.intent === "attach-material" &&
+        h.attachRequests[0].material.title,
+    ).toBe("Анонс от 11 декабря · «Сходка в пятницу!»");
     expect(
       h.attachRequests[0]?.intent === "attach-material" &&
         h.attachRequests[0].material.source,
@@ -1373,9 +1503,17 @@ describe("анонс сходки в чате сообщества", () => {
   });
 
   it("does not declare provenance lost when the registry read fails temporarily", async () => {
-    const h = setup({ failAttach: "once", registryReadUnavailable: true });
+    let now = Date.UTC(2026, 11, 11, 9);
+    const h = setup({
+      failAttach: "once",
+      registryReadUnavailable: true,
+      now: () => now,
+      today: () => ({ year: 2026, month: 12, day: 11 }),
+      communityTimeZone: "Europe/Moscow",
+    });
     const confirm = await openConfirmation(h);
     await h.bot.handleUpdate(callbackUpdate(confirm, previewMessage()));
+    now = Date.UTC(2026, 11, 12, 10);
     const retry = findLastData(h.calls, "v1:ma:cf:");
     await h.bot.handleUpdate(
       callbackUpdateAs(retry?.data ?? "", "Борис", {
@@ -1387,5 +1525,14 @@ describe("анонс сходки в чате сообщества", () => {
         JSON.stringify(call.payload).includes("Попробуй позже"),
       ),
     ).toBe(true);
+    expect(h.attachRequests).toHaveLength(2);
+    expect(
+      h.attachRequests[0]?.intent === "attach-material" &&
+        h.attachRequests[0].material.title,
+    ).toBe("Анонс от 11 декабря · «Сходка в пятницу!»");
+    expect(
+      h.attachRequests[1]?.intent === "attach-material" &&
+        h.attachRequests[1].material.title,
+    ).toBe("Анонс от 11 декабря · «Сходка в пятницу!»");
   });
 });

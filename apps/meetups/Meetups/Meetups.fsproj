@@ -26,6 +26,7 @@
     <Compile Include="Domain/Access.fs" />
     <Compile Include="Domain/Archive.fs" />
     <Compile Include="Domain/Meetup.fs" />
+    <Compile Include="Domain/Attendance.fs" />
     <Compile Include="RequestId.fs" />
     <Compile Include="Migrations.fs" />
     <Compile Include="Infrastructure/Db.fs" />
@@ -35,6 +36,7 @@
     <Compile Include="Infrastructure/MeetupEventPayload.fs" />
     <Compile Include="Infrastructure/MeetupStore.fs" />
     <Compile Include="Infrastructure/MeetupReading.fs" />
+    <Compile Include="Infrastructure/AttendanceStore.fs" />
     <Compile Include="Infrastructure/DuePublicationStore.fs" />
     <Compile Include="Infrastructure/DispatchStore.fs" />
     <Compile Include="Slices/Contract.fs" />
@@ -58,6 +60,15 @@
     <Compile Include="Slices/CheckMeetupAuthority.fs" />
     <Compile Include="Slices/GetMeetupStanding.fs" />
     <Compile Include="Slices/ConfirmMeetupContact.fs" />
+    <Compile Include="Slices/GetMeetupAttendees.fs" />
+    <Compile Include="Slices/AddMeetupAttendee.fs" />
+    <Compile Include="Slices/RemoveMeetupAttendee.fs" />
+    <Compile Include="Slices/DeclineOwnAttendance.fs" />
+    <Compile Include="Slices/ReturnOwnAttendance.fs" />
+    <Compile Include="Slices/ClaimPendingAttendance.fs" />
+    <Compile Include="Slices/AcknowledgeClaimedAttendance.fs" />
+    <Compile Include="Slices/ConfirmMeetupAttendees.fs" />
+    <Compile Include="Slices/EraseSubjectAttendance.fs" />
     <Compile Include="Slices/AppointMeetupOrganizer.fs" />
     <Compile Include="Slices/DismissMeetupOrganizer.fs" />
     <Compile Include="Slices/LeaveMeetupOrganizers.fs" />

@@ -32,6 +32,8 @@ const otherPostId = 29;
 const body = "Новый текст анонса";
 const recordedSignature = "Анна";
 const editorName = "Борис";
+const editNow = Date.UTC(2026, 11, 11, 11, 30);
+const editFooter = `<i>— ${recordedSignature} · обновлено 11 декабря, 14:30</i>`;
 const recordedKeyboard = {
   text: "Открыть сходку",
   url: "https://t.me/test_bot?start=m_original",
@@ -139,6 +141,9 @@ type SetupOptions = {
   initial?: MeetupSnapshot;
   respond?: (method: string, payload: unknown) => unknown;
   registry?: AnnouncementPostRegistry;
+  now?: () => number;
+  today?: () => { year: number; month: number; day: number };
+  communityTimeZone?: string;
 };
 
 function setup(options: SetupOptions = {}) {
@@ -168,11 +173,13 @@ function setup(options: SetupOptions = {}) {
     [],
     noopTracing(),
     undefined,
-    undefined,
+    options.today ?? (() => ({ year: 2026, month: 12, day: 11 })),
     {
       ...(options.withChat === false ? {} : { communityChat: chat }),
       announcementPostsRegistry: options.registry ?? createRegistry(),
       ...(options.respond === undefined ? {} : { respond: options.respond }),
+      now: options.now ?? (() => editNow),
+      communityTimeZone: options.communityTimeZone ?? "Europe/Moscow",
     },
   );
   return {
@@ -376,14 +383,31 @@ describe("meetup announcement text edit (PER-926)", () => {
   });
 
   // PER-940: правка обновляет превью в записи реестра, не трогая момент
-  // публикации, — список «Анонсы» показывает свежее начало.
-  it("updates the stored preview on a confirmed edit", async () => {
+  // публикации, — список «Анонсы» показывает свежее начало. PER-958: момент
+  // правки ложится в необязательное поле editedAt и в футер поста.
+  it("updates the stored preview and edit moment on a confirmed edit", async () => {
     const registry = createRegistry();
-    const h = setup({ registry });
+    const h = setup({ registry, now: () => editNow });
     const confirm = await openConfirmation(h, "Свежий текст анонса");
     await h.bot.handleUpdate(confirm("Свежий текст анонса"));
     expect(registry.commits.at(-1)?.preview).toBe("Свежий текст анонса");
+    expect(registry.commits.at(-1)?.editedAt).toBe(editNow);
     expect(registry.commits.at(-1)?.publishedAt).toBeUndefined();
+  });
+
+  it("stamps the confirmation moment in the footer and records it in the registry", async () => {
+    let now = editNow;
+    const registry = createRegistry();
+    const h = setup({ registry, now: () => now });
+    const confirm = await openConfirmation(h);
+    now = Date.UTC(2026, 11, 11, 12, 45);
+    await h.bot.handleUpdate(confirm());
+    expect(editCalls(h.calls)[0]?.payload).toMatchObject({
+      text: `${body}\n\n<i>— ${recordedSignature} · обновлено 11 декабря, 15:45</i>`,
+    });
+    expect(registry.commits.at(-1)?.editedAt).toBe(
+      Date.UTC(2026, 11, 11, 12, 45),
+    );
   });
 
   it("uses the recorded signature and keyboard, not the editor's name or current meetup", async () => {
@@ -395,7 +419,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(edits[0]?.payload).toMatchObject({
       chat_id: communityChatId,
       message_id: postId,
-      text: `<b>${recordedSignature}:</b>\n\n${body}`,
+      text: `${body}\n\n${editFooter}`,
       parse_mode: "HTML",
     });
     const editPayload = edits[0]?.payload;
@@ -445,7 +469,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const edits = editCalls(h.calls);
     expect(edits).toHaveLength(1);
     const editPayload = edits[0]?.payload as { text?: string };
-    expect(editPayload.text).toBe(`<b>${recordedSignature}:</b>\n\n${html}`);
+    expect(editPayload.text).toBe(`${html}\n\n${editFooter}`);
   });
 
   it("carries custom emoji through preview and edit", async () => {
@@ -469,7 +493,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     await h.bot.handleUpdate(confirm());
     const editPayload = editCalls(h.calls)[0]?.payload as { text?: string };
     expect(editPayload.text).toBe(
-      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>`,
+      `<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>\n\n${editFooter}`,
     );
   });
 
@@ -512,9 +536,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const edits = editCalls(h.calls);
     expect(edits).toHaveLength(1);
     const editPayload = edits[0]?.payload as { text?: string };
-    expect(editPayload.text).toBe(
-      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
-    );
+    expect(editPayload.text).toBe(`<b>Игры</b> 🎲\n\n${editFooter}`);
     expect(
       h.records.some(
         (record) => record.message === "material text edit confirmed",
@@ -559,9 +581,7 @@ describe("meetup announcement text edit (PER-926)", () => {
     const firstEdit = edits[0]?.payload as { text?: string };
     const secondEdit = edits[1]?.payload as { text?: string };
     expect(firstEdit.text).toContain("<tg-emoji");
-    expect(secondEdit.text).toBe(
-      `<b>${recordedSignature}:</b>\n\n<b>Игры</b> 🎲`,
-    );
+    expect(secondEdit.text).toBe(`<b>Игры</b> 🎲\n\n${editFooter}`);
     expect(
       h.records.some(
         (record) => record.message === "material text edit confirmed",
@@ -1006,6 +1026,57 @@ describe("meetup announcement text edit (PER-926)", () => {
       h.records.some((r) => r.message === "material text edit confirmed"),
     ).toBe(true);
     expect(registry.seq).toBe(2);
+    expect(registry.commits.at(-1)?.editedAt).toBe(editNow);
+    // Повтор несёт тот же футер с тем же моментом правки.
+    expect(
+      editCalls(h.calls).every(
+        (call) =>
+          (call.payload as { text?: string }).text ===
+          `${body}\n\n${editFooter}`,
+      ),
+    ).toBe(true);
+  });
+
+  it("keeps the first attempt's footer on retry across New Year and retires the original confirmation", async () => {
+    let now = Date.UTC(2026, 11, 31, 20, 59);
+    let today = { year: 2026, month: 12, day: 31 };
+    let failed = false;
+    const registry = createRegistry();
+    const h = setup({
+      registry,
+      now: () => now,
+      today: () => today,
+      respond: (method, payload) => {
+        if (
+          method === "editMessageText" &&
+          (payload as { chat_id?: number }).chat_id === communityChatId &&
+          !failed
+        ) {
+          failed = true;
+          throw new Error("timeout");
+        }
+        return undefined;
+      },
+    });
+    const confirm = await openConfirmation(h);
+    const original = confirm();
+    await h.bot.handleUpdate(original);
+    const firstText = editCalls(h.calls)[0]?.payload as { text?: string };
+    expect(firstText.text).toContain(
+      `<i>— ${recordedSignature} · обновлено 31 декабря, 23:59</i>`,
+    );
+
+    now = Date.UTC(2026, 11, 31, 21, 1);
+    today = { year: 2027, month: 1, day: 1 };
+    await h.bot.handleUpdate(original);
+    expect(editCalls(h.calls)).toHaveLength(1);
+    await pressRetry(h);
+    expect(editCalls(h.calls)).toHaveLength(2);
+    const retryText = editCalls(h.calls)[1]?.payload as { text?: string };
+    expect(retryText.text).toBe(firstText.text);
+    expect(registry.commits.at(-1)?.editedAt).toBe(
+      Date.UTC(2026, 11, 31, 20, 59),
+    );
   });
 
   it("treats not modified on retry as a confirmed success", async () => {

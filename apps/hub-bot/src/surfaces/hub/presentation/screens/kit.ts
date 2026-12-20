@@ -434,9 +434,20 @@ export function notificationToggleLabel(
   );
 }
 
+/**
+ * Обрезка до `limit` единиц UTF-16 без разрыва суррогатной пары на конце
+ * (PER-958): иначе непарный суррогат попадает в подпись кнопки или текста.
+ */
+export function truncateWellFormed(value: string, limit: number): string {
+  if (value.length <= limit) return value;
+  const cut = value.slice(0, limit);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 /** Подпись кнопки не длиннее того, что Telegram покажет без обрыва на байтах. */
 export function buttonText(value: string): string {
-  return value.length <= 64 ? value : `${value.slice(0, 61)}…`;
+  return value.length <= 64 ? value : `${truncateWellFormed(value, 61)}…`;
 }
 
 /** Число со словом в нужной форме: «1 лот», «3 лота», «5 лотов». */

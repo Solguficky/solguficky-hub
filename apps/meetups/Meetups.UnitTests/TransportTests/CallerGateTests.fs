@@ -85,30 +85,12 @@ let private interceptWithOutcome method authorization outcome =
 
 let private intercept method authorization = interceptWithOutcome method authorization StatusCode.OK
 
-/// Методы, которые контракт объявил раньше реализации (PER-959, ADR-088, пп. 1–6):
-/// схема и каталог идут листом PER-959, обработчики и таблица допуска вызывающих —
-/// листом PER-960. Лист реализации удаляет набор, и тест снова сверяет контракт с
-/// таблицей целиком.
-let private declaredBeforeImplementation =
-    set
-        [
-            "GetMeetupAttendees"
-            "AddMeetupAttendee"
-            "RemoveMeetupAttendee"
-            "DeclineOwnAttendance"
-            "ReturnOwnAttendance"
-            "ClaimPendingAttendance"
-            "AcknowledgeClaimedAttendance"
-            "ConfirmMeetupAttendees"
-        ]
-
 [<Fact>]
 let ``Method access should cover the contract and admit only its declared callers`` () =
     let contract =
         MeetupsService.Descriptor.Methods
         |> Seq.map _.Name
         |> Set.ofSeq
-        |> Set.filter (fun name -> not (declaredBeforeImplementation.Contains name))
 
     let configured = MethodAccess.byMethod |> Map.keys |> Set.ofSeq
 
@@ -121,7 +103,8 @@ let ``Method access should cover the contract and admit only its declared caller
             | "ListMeetupStates" -> Set.empty
             | "CheckMeetupAuthority" -> set [ Caller.Notifications; Caller.Auction ]
             | "GetMeetupStanding" -> set [ Caller.Auction ]
-            | "ConfirmMeetupContact" -> set [ Caller.Identity ]
+            | "ConfirmMeetupContact"
+            | "ConfirmMeetupAttendees" -> set [ Caller.Identity ]
             | _ -> Set.singleton Caller.HubBot
 
         test <@ callers = expected @>
@@ -180,6 +163,18 @@ let ``Caller gate should refuse known callers on methods that do not declare the
                 Caller.Notifications
             && CallerGate.decide table (path "ConfirmMeetupContact") "Bearer auction-secret" = GateDecision.NotDeclared
                 Caller.Auction
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer identity-secret" = GateDecision.Admitted
+                Caller.Identity
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer bot-secret" = GateDecision.NotDeclared
+                Caller.HubBot
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer notifications-secret" = GateDecision.NotDeclared
+                Caller.Notifications
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer auction-secret" = GateDecision.NotDeclared
+                Caller.Auction
+            && CallerGate.decide table (path "GetMeetupAttendees") "Bearer bot-secret" = GateDecision.Admitted
+                Caller.HubBot
+            && CallerGate.decide table (path "GetMeetupAttendees") "Bearer identity-secret" = GateDecision.NotDeclared
+                Caller.Identity
             && CallerGate.decide table (path "GetMeetup") "Bearer identity-secret" = GateDecision.NotDeclared
                 Caller.Identity
             && CallerGate.decide table (path "CheckMeetupAuthority") "Bearer identity-secret" = GateDecision.NotDeclared

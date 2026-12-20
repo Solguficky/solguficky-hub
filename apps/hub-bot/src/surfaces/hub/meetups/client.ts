@@ -8,6 +8,7 @@ import {
   MeetupLifecycle,
   MeetupMaterialFileKind,
   MeetupVisibility,
+  type Schedule,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
 import { MeetupsService } from "../../../../gen/meetups/v1/meetups_service_pb.js";
 import { wireViewer } from "../../../core/identity/access.js";
@@ -23,6 +24,7 @@ import { communityLocalTime } from "../community-time.js";
 import type {
   ArchivedMeetupListResult,
   ArchivedMeetupSummary,
+  MeetupCalendarDate,
   MeetupListResult,
   MeetupMaterial,
   MeetupMaterialSource,
@@ -513,10 +515,8 @@ function toArchivedSummary(
 }
 
 function scheduleDate(
-  schedule: Awaited<
-    ReturnType<MeetupsRpc["listVisibleMeetups"]>
-  >["meetups"][number]["schedule"],
-): MeetupSummary["schedule"] {
+  schedule: Schedule | undefined,
+): MeetupCalendarDate | undefined {
   const form = schedule?.form;
   if (form?.case !== "fixed" && form?.case !== "tentative") {
     return undefined;
@@ -538,11 +538,7 @@ function scheduleDate(
   return undefined;
 }
 
-function calendarDate(value: {
-  year: number;
-  month: number;
-  day: number;
-}): NonNullable<MeetupSummary["schedule"]> {
+function calendarDate(value: MeetupCalendarDate): MeetupCalendarDate {
   return { year: value.year, month: value.month, day: value.day };
 }
 
@@ -568,6 +564,10 @@ function toSnapshot(
     materials: value.materials.map(toMaterial),
     organizers: [...value.organizers],
   };
+  const scheduleDay = scheduleDate(value.schedule);
+  if (scheduleDay !== undefined) {
+    snapshot.scheduleDate = scheduleDay;
+  }
   const fixed =
     value.schedule?.form.case === "fixed"
       ? value.schedule.form.value.precision

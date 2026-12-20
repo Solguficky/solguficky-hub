@@ -275,6 +275,7 @@ import {
   announcementFits,
   announcementKey,
   announcementMaterialId,
+  announcementMaterialTitle,
   announcementPostText,
   announcementPreview,
   announcementPrintOfMessage,
@@ -1095,8 +1096,11 @@ type PendingEditTextRetry = {
   materialId: string;
   chatId: number;
   messageId: number;
-  signature: string;
   body: string;
+  /** Готовый HTML поста с футером: повтор не пересобирает его заново. */
+  postHtml: string;
+  /** Момент правки: тот же во всех повторах одного действия (PER-958). */
+  editedAt: number;
   keyboard: { text: string; url: string };
   print: string;
   version: number;
@@ -2634,10 +2638,17 @@ async function handleMessage(
         ctx.message?.entities ?? [],
       );
       // Предел считается по исходной подписи из реестра, а не по имени того,
-      // кто сейчас правит текст (PER-926, ревью координатора).
+      // кто сейчас правит текст (PER-926, ревью координатора), и с пометкой
+      // обновления в футере (PER-958). Итоговый момент правки фиксируется на
+      // подтверждении, а здесь проверяется тот же предел.
+      const footerOptions = {
+        editedAt: (runtime.now ?? Date.now)(),
+        timeZone: runtime.communityTimeZone ?? "UTC",
+        today: communityToday(ctx),
+      };
       const fits =
         checked.kind === "ok" &&
-        announcementFits(target.record.signature, checked.html);
+        announcementFits(target.record.signature, checked.html, footerOptions);
       if (checked.kind !== "ok" || !fits) {
         const reason = checked.kind === "ok" ? "too-long" : checked.kind;
         await refuseAnswer(
@@ -2842,7 +2853,12 @@ async function handleMessage(
         meetupId: pending.meetupId,
         material: {
           id: materialId,
-          title: `Анонс сходки «${meetupTitleLabel(current.meetup.title)}»`,
+          title: announcementMaterialTitle({
+            publishedAt: stored.publishedAt ?? (runtime.now ?? Date.now)(),
+            preview: announcementPreview(stored.body),
+            timeZone: runtime.communityTimeZone ?? "UTC",
+            today: communityToday(ctx),
+          }),
           source: {
             kind: "message-link",
             url: communityMessageLink(chat.chatId, messageId),
@@ -5506,7 +5522,7 @@ async function handleCallback(
             origin: action.origin,
             telegramUserId: ctx.from?.id ?? 0,
           },
-          `Перешли сообщение из канала, пришли ссылку на сообщение чата или отправь фотографию либо документ для сходки «${current.meetup.title}». Фото можно прислать без названия, а альбом — целиком. Название можно написать подписью к фото, документу или пересланному сообщению. Я не читаю чат целиком: связь появится только после твоего подтверждения.`,
+          "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
         );
       } else {
         const materialId = tokenToUuid(action.materialToken);
@@ -6891,7 +6907,7 @@ async function handleCallback(
         let editError: unknown;
         try {
           await withCustomEmojiFallback(
-            announcementPostText(pending.signature, pending.body),
+            pending.postHtml,
             (html) =>
               ctx.api.editMessageText(pending.chatId, pending.messageId, html, {
                 ...screenMark("meetup-announcement-post"),
@@ -6911,7 +6927,7 @@ async function handleCallback(
           // (PER-940): список «Анонсы» показывает свежее начало.
           const committed =
             (await runtime.announcementPostsRegistry?.commitEdit(
-              withUpdatedPreview(target.record, pending.body),
+              withUpdatedPost(target.record, pending.body, pending.editedAt),
               target.seq,
             )) ?? false;
           announcementEditFrames.delete(
@@ -7123,11 +7139,44 @@ async function handleCallback(
         }
         // Подпись и клавиатура — из постоянного реестра: Bot API не возвращает
         // текст поста, а менять их при правке нельзя (PER-926). Чтение ревизии,
-        // вызов и CAS уже идут в общей критической секции.
+        // вызов и CAS уже идут в общей критической секции. Момент правки —
+        // момент подтверждения (PER-958): им же живёт повтор при сбое.
         const signature = target.record.signature;
+        const editedAt = (runtime.now ?? Date.now)();
+        const footerOptions = {
+          editedAt,
+          timeZone: runtime.communityTimeZone ?? "UTC",
+          today: communityToday(ctx),
+        };
+        if (!announcementFits(signature, preview.html, footerOptions)) {
+          await showRefusal(
+            ctx,
+            "Текст с подписью не помещается в сообщение Telegram. Сократи его и нажми «Изменить текст» заново.",
+            exitToAnnouncements(action.token),
+          );
+          outcome = {
+            level: "warn",
+            message: "material text edit post too long",
+            result: "error",
+            use_case: uc,
+            meetup_id: target.meetupId,
+            identity_id: person.identityId,
+            error_category: "invariant",
+            error: "telegram_post_too_long",
+          };
+          return;
+        }
+        // Готовый текст собирается один раз: повтор после неопределённого
+        // исхода шлёт тот же HTML с тем же футером, даже если граница суток
+        // или года уже перешла (PER-958).
+        const postText = announcementPostText(
+          signature,
+          preview.html,
+          footerOptions,
+        );
         try {
           await withCustomEmojiFallback(
-            announcementPostText(signature, preview.html),
+            postText,
             (html) =>
               ctx.api.editMessageText(
                 target.ref.chatId,
@@ -7147,14 +7196,18 @@ async function handleCallback(
         } catch (cause) {
           // Сеть, 429 и 5xx — неопределённость: Telegram мог применить правку.
           if (!(cause instanceof GrammyError && cause.error_code === 400)) {
+            // Исходное подтверждение гасится: иначе повторное нажатие старой
+            // кнопки пересчитало бы момент правки поверх уже применённой.
+            announcementEditFrames.delete(confirmKey);
             await showEditRetry(ctx, {
               kind: "edit-material-text-retry",
               meetupId: target.meetupId,
               materialId: target.materialId,
               chatId: target.ref.chatId,
               messageId: target.ref.messageId,
-              signature: target.record.signature,
               body: preview.html,
+              postHtml: postText,
+              editedAt,
               keyboard: target.record.keyboard,
               print: action.print,
               version: target.meetup.version,
@@ -7180,7 +7233,7 @@ async function handleCallback(
             // Telegram уже держит этот текст — это подтверждённый успех повтора.
             const committed =
               (await runtime.announcementPostsRegistry?.commitEdit(
-                withUpdatedPreview(target.record, preview.html),
+                withUpdatedPost(target.record, preview.html, editedAt),
                 target.seq,
               )) ?? false;
             announcementEditFrames.delete(confirmKey);
@@ -7333,7 +7386,7 @@ async function handleCallback(
         }
         const committed =
           (await runtime.announcementPostsRegistry?.commitEdit(
-            withUpdatedPreview(target.record, preview.html),
+            withUpdatedPost(target.record, preview.html, editedAt),
             target.seq,
           )) ?? false;
         announcementEditFrames.delete(confirmKey);
@@ -9419,13 +9472,18 @@ function inAnnouncementEditQueue<T>(
  * по номеру сообщения, то есть по времени публикации. `undefined` — реестр не
  * настроен или недоступен: пустой список соврал бы, что анонсов нет.
  */
-function withUpdatedPreview(
+function withUpdatedPost(
   record: AnnouncementPostRecord,
   html: string,
+  editedAt: number,
 ): AnnouncementPostRecord {
   const { preview: _previous, ...rest } = record;
   const preview = announcementPreview(html);
-  return preview === undefined ? rest : { ...rest, preview };
+  return {
+    ...rest,
+    editedAt,
+    ...(preview === undefined ? {} : { preview }),
+  };
 }
 
 async function readAnnouncementEntries(
@@ -9539,6 +9597,7 @@ async function publishMeetupAnnouncement(
   }
   const meetupId = tokenToUuid(action.token);
   const knownPost = posts.posted(action.key);
+  const postedEntry = posts.postedEntry(action.key);
   const unknown = posts.unknown(action.key);
   // Сохранённый номер поста или явная новая отправка не нуждаются в исходном
   // предпросмотре: кнопка повтора может прийти из нового сообщения.
@@ -9596,6 +9655,7 @@ async function publishMeetupAnnouncement(
         action.key,
         options.body,
         options.version ?? action.version,
+        unknown?.publishedAt ?? (runtime.now ?? Date.now)(),
       );
       await showScreen(ctx, announcementUnknownScreen(action));
     } else {
@@ -9681,7 +9741,15 @@ async function publishMeetupAnnouncement(
     expectedVersion = current.meetup.version;
   }
   const organizer = ctx.from?.first_name ?? "Организатор";
+  // Момент публикации и превью нужны и при повторной привязке после сбоя:
+  // название материала выводится из них, а не из названия сходки (PER-958).
+  let materialPublishedAt: number | undefined;
+  let materialPreview =
+    body === undefined ? undefined : announcementPreview(body);
   if (messageId === undefined) {
+    // Момент попытки отправки переживает потерю ответа Telegram: по нему
+    // материал, привязанный позже по ссылке, получает дату публикации (PER-958).
+    const attemptedAt = (runtime.now ?? Date.now)();
     try {
       const posted = await withCustomEmojiFallback(
         announcementPostText(organizer, body ?? ""),
@@ -9735,7 +9803,7 @@ async function publishMeetupAnnouncement(
       // Исход отправки неизвестен: ответ Telegram мог потеряться после того,
       // как сервер принял пост. Автоматическая повторная отправка создала бы
       // второй пост, поэтому предлагаем проверить чат и привязать найденный.
-      posts.markUnknown(action.key, body ?? "", expectedVersion);
+      posts.markUnknown(action.key, body ?? "", expectedVersion, attemptedAt);
       await showScreen(ctx, announcementUnknownScreen(action));
       return {
         level: "warn",
@@ -9748,11 +9816,15 @@ async function publishMeetupAnnouncement(
         error: cause instanceof Error ? cause.message : String(cause),
       };
     }
-    posts.remember(action.key, messageId);
     // Происхождение пишется сразу после отправки поста, а не после записи
     // материала: повтор подтверждения другим организатором не должен
     // переподписать уже вышедший анонс (PER-926, ревью координатора).
-    const preview = announcementPreview(body ?? "");
+    materialPublishedAt = (runtime.now ?? Date.now)();
+    materialPreview = announcementPreview(body ?? "");
+    posts.remember(action.key, messageId, {
+      publishedAt: materialPublishedAt,
+      ...(materialPreview === undefined ? {} : { preview: materialPreview }),
+    });
     const written = await rememberAnnouncementPost(runtime, {
       chatId: chat.chatId,
       messageId,
@@ -9763,9 +9835,10 @@ async function publishMeetupAnnouncement(
         url: meetupStartLink(ctx.me.username, meetupId),
       },
       // Момент публикации и превью (PER-940): по ним список «Анонсы»
-      // различает посты одной сходки. Часы бота подменяются в тестах.
-      publishedAt: (runtime.now ?? Date.now)(),
-      ...(preview === undefined ? {} : { preview }),
+      // различает посты одной сходки, а материал получает своё название
+      // (PER-958). Часы бота подменяются в тестах.
+      publishedAt: materialPublishedAt,
+      ...(materialPreview === undefined ? {} : { preview: materialPreview }),
     });
     // Сбой записи — не то же, что сбой чтения: запись могла не сохраниться
     // навсегда, и повтор позже её не создаст (ревью CodeRabbit).
@@ -9777,6 +9850,14 @@ async function publishMeetupAnnouncement(
       chat.chatId,
       messageId,
     );
+    if (entry?.kind === "found") {
+      materialPublishedAt = entry.record.publishedAt;
+      materialPreview = entry.record.preview ?? materialPreview;
+    }
+    // Память процесса хранит момент публикации и превью рядом с номером поста:
+    // при недоступном KV повтор привязки не теряет дату и название (PER-958).
+    materialPublishedAt ??= postedEntry?.publishedAt;
+    materialPreview ??= postedEntry?.preview;
     provenance =
       entry === undefined || entry.kind === "unavailable"
         ? "unavailable"
@@ -9795,13 +9876,19 @@ async function publishMeetupAnnouncement(
       });
     }
   }
+  const materialTitle = announcementMaterialTitle({
+    publishedAt: materialPublishedAt ?? (runtime.now ?? Date.now)(),
+    preview: materialPreview,
+    timeZone: runtime.communityTimeZone ?? "UTC",
+    today: communityToday(ctx),
+  });
   const result = await runtime.dispatcher.execute({
     identity: person,
     intent: "attach-material",
     meetupId,
     material: {
       id: materialId,
-      title: `Анонс сходки «${meetupTitleLabel(current.meetup.title)}»`,
+      title: materialTitle,
       source: {
         kind: "message-link",
         url: communityMessageLink(chat.chatId, messageId),

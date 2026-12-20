@@ -126,9 +126,19 @@
 - **Бот публикует в чат один вид поста — анонс сходки.** Фраза «бот ничего не публикует» в «Что становится проще» теперь читается с этим исключением; любой другой видимый пост по-прежнему требует отдельного решения. Шёпот, Privacy Mode и права бота в чате дополнение не меняет.
 - **Чат сообщества — супергруппа.** Так его описал владелец 21 ноября 2026 года; контекст выше называет его обычной группой со слов владельца 26 октября. Ботом тип чата не проверялся.
 
+## Дополнение 2026-12-20: сходки без даты в шёпоте и компактный выбор `/attach`
+
+Раздел дописан после принятия; текст выше он не меняет, а уточняет дополнение 2026-11-20. Решение владельца по задаче [PER-957](https://linear.app/anticnvm/issue/per-957) пересматривает правило дополнения 2026-11-20 «сходки без даты в шёпот не идут» и подпись общей ссылки на список сходок.
+
+**Решение.**
+
+- В `/meetups` опубликованные сходки без даты идут ниже датированных с пометкой «без даты» в теле, а не исключаются и не заменяются строкой «И ещё N без даты — в боте». Скрытая сходка в шёпот по-прежнему не идёт ни у кого (пункт 4).
+- Нижним рядом `/meetups` всегда стоит ссылка «Все сходки» на `?start=meetups`, в том числе на пустом списке.
+- В `/attach` опубликованные запланированные сходки без даты идут ниже датированных с пометкой «без даты»; номерные кнопки выбора лежат компактным рядом до пяти в строке, а не по одной в ряд.
+
 ## Связанные документы
 
 - RFC: [RFC-003](../rfcs/RFC-003-bot-presentation-rich-blocks.md) — таблица механик и раздел «Шёпот в группе»
 - Продукт: [product/overview.md](../product/overview.md) — исключение из MVP и принцип тишины
 - Другие ADR: [ADR-087](ADR-087-hub-bot-meetup-announcement-in-community-chat.md) — анонс сходки в чате сообщества, [ADR-034](ADR-034-telegram-bot-rich-presentation.md) — представление карточки, [ADR-060](ADR-060-auction-access-premoderation.md) — закрытая очередь сообщества, [ADR-064](ADR-064-two-bots-by-audience-circle-and-rights.md) — бот хаба и право `access_hub`
-- Задачи: [PER-679](https://linear.app/anticnvm/issue/per-679), [PER-680](https://linear.app/anticnvm/issue/per-680), [PER-681](https://linear.app/anticnvm/issue/per-681), [PER-682](https://linear.app/anticnvm/issue/per-682), [PER-762](https://linear.app/anticnvm/issue/per-762), [PER-884](https://linear.app/anticnvm/issue/per-884)
+- Задачи: [PER-679](https://linear.app/anticnvm/issue/per-679), [PER-680](https://linear.app/anticnvm/issue/per-680), [PER-681](https://linear.app/anticnvm/issue/per-681), [PER-682](https://linear.app/anticnvm/issue/per-682), [PER-762](https://linear.app/anticnvm/issue/per-762), [PER-884](https://linear.app/anticnvm/issue/per-884), [PER-957](https://linear.app/anticnvm/issue/per-957)

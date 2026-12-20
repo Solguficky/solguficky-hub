@@ -96,6 +96,21 @@ describe("announcement post registry", () => {
     });
   });
 
+  it("reads a legacy record without new fields and keeps editedAt on edit", async () => {
+    const store = registry(fakeKv());
+    expect(await store.remember(record)).toEqual({ kind: "stored" });
+    const legacy = await store.read(record.chatId, record.messageId);
+    if (legacy.kind !== "found") throw new Error("no record");
+    expect(legacy.record.publishedAt).toBeUndefined();
+    expect(legacy.record.preview).toBeUndefined();
+    expect(legacy.record.editedAt).toBeUndefined();
+    const edited = { ...legacy.record, preview: "Начало", editedAt: 123 };
+    expect(await store.commitEdit(edited, legacy.seq)).toBe(true);
+    const read = await store.read(record.chatId, record.messageId);
+    expect(read.kind === "found" && read.record.editedAt).toBe(123);
+    expect(read.kind === "found" && read.record.preview).toBe("Начало");
+  });
+
   it("reads a missing or corrupt entry as missing", async () => {
     const kv = fakeKv();
     const store = registry(kv);

@@ -212,6 +212,21 @@ export function meetupsInBotButton(botUsername: string): WhisperLink {
 }
 
 /**
+ * Нижняя ссылка шёпота `/meetups` (PER-957): всегда ведёт в раздел «Сходки»,
+ * в том числе на пустом списке и когда сходок больше пяти. Подпись короче
+ * прежней «Все сходки в боте» — на узком экране она обрезалась; ручной «↗» не
+ * ставится (PER-938), системный индикатор ссылки рисует клиент.
+ */
+export const allMeetupsInBotLabel = "Все сходки";
+
+export function allMeetupsInBotButton(botUsername: string): WhisperLink {
+  return {
+    label: allMeetupsInBotLabel,
+    url: meetupsSectionStartLink(botUsername),
+  };
+}
+
+/**
  * Подпись той же ссылки у человека без права хаба (PER-914): `/start meetups`
  * показывает ему приветствие с «Подать заявку», а не сходки, и подпись
  * называет то, что откроется.
