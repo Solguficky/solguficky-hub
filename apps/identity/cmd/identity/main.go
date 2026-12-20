@@ -265,10 +265,11 @@ func logLevel() (slog.Level, error) {
 	return level, nil
 }
 
-// meetupsContactOption подключает клиент Meetups для ника организатора, когда
-// задан его адрес. Без адреса опции нет, и ResolveOrganizerUsername отвечает
-// UNAVAILABLE: профиль без Meetups ник не отдаёт. Адрес без токена останавливает
-// процесс на старте, а не первый вызов.
+// meetupsContactOption подключает клиент Meetups для ника организатора и ников
+// пришедших, когда задан его адрес. Без адреса опции нет, и
+// ResolveOrganizerUsername с ResolveMeetupAttendeeUsernames отвечают
+// UNAVAILABLE: профиль без Meetups ник не отдаёт. Адрес без токена
+// останавливает процесс на старте, а не первый вызов.
 func meetupsContactOption(tp trace.TracerProvider) ([]server.Option, func(), error) {
 	meetupsURL := os.Getenv(server.MeetupsURLEnv)
 	if meetupsURL == "" {

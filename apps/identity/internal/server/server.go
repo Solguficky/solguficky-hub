@@ -37,9 +37,10 @@ func WithTracerProvider(tp trace.TracerProvider) Option {
 	return func(c *config) { c.tracerProvider = tp }
 }
 
-// WithContactConfirmer задаёт клиента Meetups для ResolveOrganizerUsername. Без
-// опции метод отвечает UNAVAILABLE: подтвердить связь с сходкой нечем, а ответ
-// «ника нет» выдал бы отсутствие настройки за отказ Meetups.
+// WithContactConfirmer задаёт клиента Meetups для ResolveOrganizerUsername и
+// ResolveMeetupAttendeeUsernames. Без опции методы отвечают UNAVAILABLE:
+// подтвердить связь с сходкой или состав пришедших нечем, а ответ «ника нет»
+// выдал бы отсутствие настройки за отказ Meetups.
 func WithContactConfirmer(c ContactConfirmer) Option {
 	return func(cfg *config) { cfg.contacts = c }
 }
