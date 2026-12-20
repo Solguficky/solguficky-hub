@@ -78,5 +78,13 @@ object MeetupsStub {
     def dismissMeetupOrganizer(in: wire.DismissMeetupOrganizerRequest) = unused
     def leaveMeetupOrganizers(in: wire.LeaveMeetupOrganizersRequest) = unused
     def confirmMeetupContact(in: wire.ConfirmMeetupContactRequest) = unused
+    def getMeetupAttendees(in: wire.GetMeetupAttendeesRequest) = unused
+    def addMeetupAttendee(in: wire.AddMeetupAttendeeRequest) = unused
+    def removeMeetupAttendee(in: wire.RemoveMeetupAttendeeRequest) = unused
+    def declineOwnAttendance(in: wire.DeclineOwnAttendanceRequest) = unused
+    def returnOwnAttendance(in: wire.ReturnOwnAttendanceRequest) = unused
+    def claimPendingAttendance(in: wire.ClaimPendingAttendanceRequest) = unused
+    def acknowledgeClaimedAttendance(in: wire.AcknowledgeClaimedAttendanceRequest) = unused
+    def confirmMeetupAttendees(in: wire.ConfirmMeetupAttendeesRequest) = unused
   }
 }

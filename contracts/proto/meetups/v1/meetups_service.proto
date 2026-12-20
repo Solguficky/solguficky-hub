@@ -28,6 +28,14 @@ service MeetupsService {
   rpc CheckMeetupAuthority(CheckMeetupAuthorityRequest) returns (MeetupAuthority);
   rpc GetMeetupStanding(GetMeetupStandingRequest) returns (MeetupStanding);
   rpc ConfirmMeetupContact(ConfirmMeetupContactRequest) returns (MeetupContactConfirmation);
+  rpc GetMeetupAttendees(GetMeetupAttendeesRequest) returns (MeetupAttendees);
+  rpc AddMeetupAttendee(AddMeetupAttendeeRequest) returns (MeetupAttendees);
+  rpc RemoveMeetupAttendee(RemoveMeetupAttendeeRequest) returns (MeetupAttendees);
+  rpc DeclineOwnAttendance(DeclineOwnAttendanceRequest) returns (MeetupAttendees);
+  rpc ReturnOwnAttendance(ReturnOwnAttendanceRequest) returns (MeetupAttendees);
+  rpc ClaimPendingAttendance(ClaimPendingAttendanceRequest) returns (ClaimPendingAttendanceResponse);
+  rpc AcknowledgeClaimedAttendance(AcknowledgeClaimedAttendanceRequest) returns (AcknowledgeClaimedAttendanceResponse);
+  rpc ConfirmMeetupAttendees(ConfirmMeetupAttendeesRequest) returns (MeetupAttendeesConfirmation);
 }
 
 // The question Identity asks before it names a person on a meetup card: is this
@@ -431,4 +439,170 @@ message MeetupSummary {
   Schedule schedule = 4;
   MeetupLifecycle lifecycle = 5;
   MeetupVisibility visibility = 6;
+}
+
+// The composition of people who came to one meetup as seen by one viewer, plus
+// the viewer's own state. Bound attendees carry only their internal Identity
+// ids; unbound attendees carry their normalized Telegram usernames. An empty
+// repeated field means no rows of that kind. The order of both repeated fields
+// is not promised and neither contains duplicates.
+message MeetupAttendees {
+  // Canonical lowercase UUIDv7 with hyphens: internal Identity ids of bound
+  // attendees.
+  repeated string identity_ids = 1;
+
+  // Normalized Telegram usernames of unbound attendees: without '@', lowercase,
+  // 1 to 32 characters matching ^[a-z0-9_]{1,32}$.
+  repeated string normalized_usernames = 2;
+
+  // Always supplied by the server; MEETUP_ATTENDANCE_VIEWER_STATE_UNSPECIFIED
+  // means the producer did not supply it.
+  MeetupAttendanceViewerState viewer_state = 3;
+}
+
+enum MeetupAttendanceViewerState {
+  MEETUP_ATTENDANCE_VIEWER_STATE_UNSPECIFIED = 0;
+
+  // The viewer has neither an attendance row in the composition nor a declined
+  // mark for the meetup.
+  MEETUP_ATTENDANCE_VIEWER_STATE_NONE = 1;
+
+  // The viewer is in the bound attendance composition.
+  MEETUP_ATTENDANCE_VIEWER_STATE_ATTENDING = 2;
+
+  // The viewer has the declined mark ("I was not there") and is out of the
+  // composition.
+  MEETUP_ATTENDANCE_VIEWER_STATE_DECLINED = 3;
+}
+
+message GetMeetupAttendeesRequest {
+  Viewer viewer = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens.
+  string meetup_id = 2;
+}
+
+message AddMeetupAttendeeRequest {
+  Viewer viewer = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens.
+  string meetup_id = 2;
+
+  // Canonical lowercase UUIDv7 with hyphens: the bound attendee to add. Exactly
+  // one of identity_id and normalized_username names the target: both empty or
+  // both non-empty is not a valid request.
+  string identity_id = 3;
+
+  // Normalized Telegram username without '@', lowercase, 1 to 32 characters
+  // matching ^[a-z0-9_]{1,32}$: the unbound attendee to add. Exactly one of
+  // identity_id and normalized_username names the target.
+  string normalized_username = 4;
+
+  // Normalized Telegram username of the person named by identity_id, 1 to 32
+  // characters matching ^[a-z0-9_]{1,32}$: optional current username whose
+  // matching unbound row on the same meetup is removed in the same command.
+  // Set only together with identity_id; empty string means no cleanup.
+  string current_normalized_username = 5;
+}
+
+message RemoveMeetupAttendeeRequest {
+  Viewer viewer = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens.
+  string meetup_id = 2;
+
+  // Canonical lowercase UUIDv7 with hyphens: the bound attendee to remove.
+  // Exactly one of identity_id and normalized_username is set.
+  string identity_id = 3;
+
+  // Normalized Telegram username without '@', lowercase, 1 to 32 characters
+  // matching ^[a-z0-9_]{1,32}$: the unbound attendee to remove. Exactly one of
+  // identity_id and normalized_username is set.
+  string normalized_username = 4;
+}
+
+message DeclineOwnAttendanceRequest {
+  Viewer viewer = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens.
+  string meetup_id = 2;
+}
+
+message ReturnOwnAttendanceRequest {
+  Viewer viewer = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens.
+  string meetup_id = 2;
+}
+
+// Binds unbound attendance rows matching the viewer's current normalized
+// Telegram username on visible non-cancelled meetups. An empty username binds
+// nothing and only returns the outstanding claims. The response names all such
+// claimed rows of the viewer on visible non-cancelled meetups still awaiting
+// show acknowledgement, including rows claimed earlier.
+message ClaimPendingAttendanceRequest {
+  Viewer viewer = 1;
+
+  // Normalized Telegram username of the viewer without '@', lowercase, 1 to 32
+  // characters matching ^[a-z0-9_]{1,32}$. Empty string means bind no new rows
+  // and only return outstanding claims; a non-empty value must match the form.
+  string normalized_username = 2;
+}
+
+// One claimed bound attendance row awaiting show acknowledgement. The token
+// names this claim rather than the meetup: a row claimed again for the same
+// viewer and meetup after the previous row was removed gets a different token.
+message PendingAttendanceClaim {
+  // Canonical lowercase UUIDv7 with hyphens: the meetup of the claim.
+  string meetup_id = 1;
+
+  // Opaque non-empty token of this claim to echo in AcknowledgeClaimedAttendance.
+  string claim_token = 2;
+}
+
+message ClaimPendingAttendanceResponse {
+  // Claimed bound rows of the viewer on visible non-cancelled meetups that have
+  // not been acknowledged as shown yet. Order is not promised; no duplicates.
+  // An empty list means nothing is awaiting acknowledgement.
+  repeated PendingAttendanceClaim claims = 1;
+}
+
+message AcknowledgeClaimedAttendanceRequest {
+  Viewer viewer = 1;
+
+  // Claims shown to the viewer: each meetup_id and claim_token is echoed from
+  // ClaimPendingAttendanceResponse. An entry whose token does not match the
+  // current unacknowledged claim is stale and ignored; an empty list
+  // acknowledges nothing.
+  repeated PendingAttendanceClaim claims = 2;
+}
+
+// Empty on purpose: the status is the whole answer and there is no body to
+// read from a refusal.
+message AcknowledgeClaimedAttendanceResponse {}
+
+// Batch question for Identity before it returns current usernames of bound
+// attendees: the meetup, the person looking at it and the internal Identity
+// ids whose presence in the bound attendance composition is checked.
+message ConfirmMeetupAttendeesRequest {
+  // Canonical lowercase UUIDv7 with hyphens: the meetup whose composition is
+  // checked.
+  string meetup_id = 1;
+
+  // Canonical lowercase UUIDv7 with hyphens: the person who looks at the
+  // meetup.
+  string viewer_identity_id = 2;
+
+  // Canonical lowercase UUIDv7 with hyphens: people whose presence in the bound
+  // attendance composition is checked. An empty repeated field asks about
+  // nobody and confirms nobody.
+  repeated string identity_ids = 3;
+}
+
+// The subset of the requested ids present in the bound attendance composition;
+// unconfirmed ids are dropped, duplicates are not repeated and order is not
+// promised. An empty list means none of the requested ids were confirmed.
+message MeetupAttendeesConfirmation {
+  // Canonical lowercase UUIDv7 with hyphens: confirmed internal Identity ids.
+  repeated string identity_ids = 1;
 }

@@ -74,7 +74,7 @@ let ``The generated service lives under the meetups v1 package`` () =
     test <@ MeetupsService.Descriptor.FullName = "meetups.v1.MeetupsService" @>
 
 [<Fact>]
-let ``Service exposes exactly the twenty-two slice operations`` () =
+let ``Service exposes exactly the thirty slice operations`` () =
     let actual =
         MeetupsService.Descriptor.Methods
         |> Seq.map (fun m -> m.Name)
@@ -104,15 +104,24 @@ let ``Service exposes exactly the twenty-two slice operations`` () =
             "CheckMeetupAuthority"
             "GetMeetupStanding"
             "ConfirmMeetupContact"
+            "GetMeetupAttendees"
+            "AddMeetupAttendee"
+            "RemoveMeetupAttendee"
+            "DeclineOwnAttendance"
+            "ReturnOwnAttendance"
+            "ClaimPendingAttendance"
+            "AcknowledgeClaimedAttendance"
+            "ConfirmMeetupAttendees"
         ]
         |> set
 
     test <@ actual = expected @>
 
-/// Служебное перечисление состояния смотрящего не принимает намеренно (PER-211),
-/// а проверка права другими сервисами — тоже (ADR-051): права ей приносит не
-/// вызывающий, их спрашивает Meetups. Поэтому обе исключены здесь по имени, а их
-/// собственную форму проверяют тесты ниже: молчаливый пропуск был бы неотличим от
+/// Служебные операции без `viewer` перечислены здесь по имени: `ListMeetupStates` не
+/// принимает смотрящего намеренно (PER-211), а `CheckMeetupAuthority`,
+/// `GetMeetupStanding`, `ConfirmMeetupContact` и `ConfirmMeetupAttendees` — вопросы
+/// другого сервиса, и прав он не приносит ([ADR-051], [ADR-088], п. 4). Собственную
+/// форму каждого проверяют тесты ниже: молчаливый пропуск был бы неотличим от
 /// забытого поля.
 [<Fact>]
 let ``Every human operation carries the viewer as field one`` () =
@@ -123,6 +132,7 @@ let ``Every human operation carries the viewer as field one`` () =
                 "CheckMeetupAuthorityRequest"
                 "GetMeetupStandingRequest"
                 "ConfirmMeetupContactRequest"
+                "ConfirmMeetupAttendeesRequest"
             ]
 
     let requests =
@@ -206,11 +216,21 @@ let ``The standing read takes only the meetup id and answers with the meetup sta
 
 /// Вопрос Identity «человек — автор или организатор сходки, видимой смотрящему»
 /// (ADR-076, п. 10): три идентификатора в запросе, смотрящий — отдельным полем, а не
-/// `viewer` с правами, и пустое тело ответа: весь ответ — статус.
+/// `viewer` с правами, и пустое тело ответа: весь ответ — статус. Батч состава
+/// пришедших (ADR-088, п. 4) так же не несёт `viewer` и передаёт identities списком.
 [<Fact>]
-let ``The contact confirmation names the meetup, the viewer and the person and answers with the status alone`` () =
+let ``The contact confirmation and attendance batch name the meetup, the viewer and the people and do not carry viewer rights``
+    ()
+    =
     let request = fieldNames ConfirmMeetupContactRequest.Descriptor
     let response = fieldNames MeetupContactConfirmation.Descriptor
+
+    let batch = fieldNames ConfirmMeetupAttendeesRequest.Descriptor
+
+    let batchRepeated =
+        ConfirmMeetupAttendeesRequest.Descriptor.FindFieldByName("identity_ids").IsRepeated
+
+    let confirmation = fieldNames MeetupAttendeesConfirmation.Descriptor
 
     test
         <@
@@ -221,6 +241,14 @@ let ``The contact confirmation names the meetup, the viewer and the person and a
                     "identity_id"
                 ]
             && response = Set.empty
+            && batch = set
+                [
+                    "meetup_id"
+                    "viewer_identity_id"
+                    "identity_ids"
+                ]
+            && batchRepeated
+            && confirmation = set [ "identity_ids" ]
         @>
 
 /// Три команды состава несут показанную версию, как и остальные команды изменения;
@@ -381,7 +409,7 @@ let ``The value types live apart from the service schema`` () =
         @>
 
 [<Fact>]
-let ``Schema declares only the lifecycle, visibility, relation and file kind enums`` () =
+let ``Schema declares only the lifecycle, visibility, relation, attendance viewer state and file kind enums`` () =
     let actual = enums |> List.map (fun e -> e.Name) |> Set.ofList
 
     let expected =
@@ -390,6 +418,7 @@ let ``Schema declares only the lifecycle, visibility, relation and file kind enu
             "MeetupVisibility"
             "MeetupRelation"
             "MeetupMaterialFileKind"
+            "MeetupAttendanceViewerState"
         ]
         |> set
 
