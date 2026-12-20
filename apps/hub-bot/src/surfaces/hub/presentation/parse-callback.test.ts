@@ -96,6 +96,16 @@ import {
   questionData,
   traceCallback,
 } from "./parse-callback.js";
+import { attendeesManageData, attendeesViewData } from "./screens/kit.js";
+import {
+  addAttendeeBoundData,
+  askAttendeeSearchData,
+  askAttendeeUsernameData,
+  declineOwnAttendanceData,
+  removeAttendeeBoundData,
+  removeAttendeeUnboundData,
+  returnOwnAttendanceData,
+} from "./screens/meetup-attendees.js";
 import { releasePostData } from "./screens/release-notes.js";
 
 describe("callback parser", () => {
@@ -2562,5 +2572,87 @@ describe("announcement text edit callbacks", () => {
     expect(parseCallback(`v1:mm:rn:${token}:${materialToken}`)).toEqual({
       kind: "malformed",
     });
+  });
+});
+
+describe("meetup attendees callbacks", () => {
+  const token = uuidToToken("0198f2a4-7c1e-7d3a-9b21-4f8e12ab34ce");
+
+  it("parses meetup attendees domain and question callbacks within 64 bytes", () => {
+    const personToken = uuidToToken("0192f0a0-0000-7000-8000-00000000a001");
+    const maxUsername = "a".repeat(32);
+
+    const cases: readonly [string, CallbackAction][] = [
+      [attendeesViewData(token), { kind: "meetup-attendees", token, page: 0 }],
+      [
+        attendeesViewData(token, 2),
+        { kind: "meetup-attendees", token, page: 2 },
+      ],
+      [
+        declineOwnAttendanceData(token),
+        { kind: "decline-own-attendance", token },
+      ],
+      [
+        returnOwnAttendanceData(token),
+        { kind: "return-own-attendance", token },
+      ],
+      [
+        attendeesManageData(token),
+        { kind: "meetup-attendees-manage", token, page: 0 },
+      ],
+      [
+        attendeesManageData(token, 3),
+        { kind: "meetup-attendees-manage", token, page: 3 },
+      ],
+      [askAttendeeSearchData(token), { kind: "ask-attendee-search", token }],
+      [
+        askAttendeeUsernameData(token),
+        { kind: "ask-attendee-username", token },
+      ],
+      [
+        addAttendeeBoundData(token, personToken),
+        { kind: "add-attendee-bound", token, person: personToken },
+      ],
+      [
+        removeAttendeeBoundData(token, personToken),
+        { kind: "remove-attendee-bound", token, person: personToken },
+      ],
+      [
+        removeAttendeeUnboundData(token, maxUsername),
+        { kind: "remove-attendee-unbound", token, username: maxUsername },
+      ],
+    ];
+
+    for (const [data, expected] of cases) {
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual(expected);
+    }
+
+    for (const step of [
+      { kind: "attendee-search", token },
+      { kind: "attendee-username", token },
+    ] satisfies readonly QuestionStep[]) {
+      const data = questionData(step, 1234567890);
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual({
+        kind: "question",
+        step,
+        askedBy: 1234567890,
+      });
+    }
+
+    for (const broken of [
+      `v1:at:v:${token}:-1`,
+      `v1:at:v:${token}:abc`,
+      `v1:at:d:${token}:extra`,
+      `v1:at:r:short`,
+      `v1:at:ab:${token}:short`,
+      `v1:at:rb:${token}`,
+      `v1:at:u:${token}:UpperCase`,
+      `v1:at:u:${token}:${"a".repeat(33)}`,
+      `v1:at:x:${token}`,
+    ]) {
+      expect(parseCallback(broken)).toEqual({ kind: "malformed" });
+    }
   });
 });

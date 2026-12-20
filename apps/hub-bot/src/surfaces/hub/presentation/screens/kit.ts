@@ -173,6 +173,28 @@ export function toOrganizers(token: string): Parent {
   return { name: "Организаторы", data: organizersData(token) };
 }
 
+/** Просмотр состава пришедших с карточки сходки (D-4; PER-962): 29–34 байта. */
+export function attendeesViewData(token: string, page?: number): string {
+  return page === undefined || page === 0
+    ? `v1:at:v:${token}`
+    : `v1:at:v:${token}:${page}`;
+}
+
+export function toAttendees(token: string): Parent {
+  return { name: "Пришедшие", data: attendeesViewData(token) };
+}
+
+/** Правка состава пришедших из «Управления» сходкой (PER-962): 29–34 байта. */
+export function attendeesManageData(token: string, page?: number): string {
+  return page === undefined || page === 0
+    ? `v1:at:m:${token}`
+    : `v1:at:m:${token}:${page}`;
+}
+
+export function toAttendeesManage(token: string): Parent {
+  return { name: "Пришедшие", data: attendeesManageData(token) };
+}
+
 /**
  * Экран «Управление» сходки — единственный вход её управления (PER-910):
  * поля, публикация, завершение и отмена, рассылка и состав. Старые кнопки

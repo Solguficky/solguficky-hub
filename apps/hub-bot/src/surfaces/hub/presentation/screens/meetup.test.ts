@@ -998,6 +998,7 @@ describe("meetupManageScreen", () => {
       ["✏️ Изменить", "📌 Статус"],
       ["📣 Анонсы", "✉️ Рассылка"],
       ["👥 Организаторы"],
+      ["Пришедшие"],
       ["‹ Сходка"],
     ]);
     expect(screen.id).toBe("meetup-manage");
@@ -1048,11 +1049,17 @@ describe("meetupManageScreen", () => {
     expect(rows(manage(meetup({ visibility: "hidden" })))).toEqual([
       ["✏️ Изменить", "📌 Статус"],
       ["👥 Организаторы"],
+      ["Пришедшие"],
       ["‹ Сходка"],
     ]);
     expect(
       rows(manage(meetup({ visibility: "hidden" }), { announce: false })),
-    ).toEqual([["✏️ Изменить", "📌 Статус"], ["👥 Организаторы"], ["‹ Сходка"]]);
+    ).toEqual([
+      ["✏️ Изменить", "📌 Статус"],
+      ["👥 Организаторы"],
+      ["Пришедшие"],
+      ["‹ Сходка"],
+    ]);
   });
 
   it("keeps the announcements and mailing of a cancelled meetup without editing", () => {
@@ -1061,6 +1068,7 @@ describe("meetupManageScreen", () => {
     expect(rows(screen)).toEqual([
       ["📣 Анонсы", "✉️ Рассылка"],
       ["👥 Организаторы"],
+      ["Пришедшие"],
       ["‹ Сходка"],
     ]);
     expect(screen.text).toContain("Отменена");
@@ -1071,6 +1079,7 @@ describe("meetupManageScreen", () => {
       ["✏️ Изменить", "📌 Статус"],
       ["✉️ Рассылка"],
       ["👥 Организаторы"],
+      ["Пришедшие"],
       ["‹ Сходка"],
     ]);
   });
@@ -1085,6 +1094,71 @@ describe("meetupManageScreen", () => {
     });
 
     expect(screen.text).toContain("🏷️ Аукцион: завершён");
+  });
+
+  it("shows attendees count line when attendees summary is non-empty", () => {
+    const screen = meetupManageScreen({
+      meetup: meetup(),
+      today,
+      announce: true,
+      attendees: { count: 4, viewerState: "none" },
+    });
+
+    expect(screen.text).toContain("Были: 4");
+  });
+});
+
+describe("cardScreen attendees (D-4)", () => {
+  it("shows counter line and attendees button within five rows when attendees exist", () => {
+    const screen = cardScreen({
+      meetup: meetup({
+        materials: [
+          {
+            id: "0199c0de-0000-7000-8000-000000000010",
+            title: "Схема",
+            source: { kind: "message-link", url: "https://t.me/c/123456/7" },
+          },
+        ],
+      }),
+      attendees: { count: 3, viewerState: "attending" },
+      manageable: true,
+      subscribed: true,
+      presentation: "plain",
+      today,
+    });
+
+    expect(screen.text).toContain("Были: 3");
+    const buttonRows = rows(screen);
+    expect(buttonRows).toHaveLength(5);
+    expect(buttonRows[1]).toEqual(["Пришедшие (3)"]);
+  });
+
+  it("keeps the attendees button without count when viewer declined an empty list", () => {
+    const screen = cardScreen({
+      meetup: meetup(),
+      attendees: { count: 0, viewerState: "declined" },
+      manageable: false,
+      subscribed: false,
+      presentation: "plain",
+      today,
+    });
+
+    expect(screen.text).not.toContain("Были:");
+    expect(rows(screen)).toContainEqual(["Пришедшие"]);
+  });
+
+  it("hides both line and button when attendees list is empty and viewer has no declined mark", () => {
+    const screen = cardScreen({
+      meetup: meetup(),
+      attendees: { count: 0, viewerState: "none" },
+      manageable: false,
+      subscribed: false,
+      presentation: "plain",
+      today,
+    });
+
+    expect(screen.text).not.toContain("Были:");
+    expect(rows(screen).flat()).not.toContain("Пришедшие");
   });
 });
 

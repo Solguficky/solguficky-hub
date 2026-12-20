@@ -106,6 +106,69 @@ export type ArchivedMeetupListResult =
   | { kind: "ok"; meetups: readonly ArchivedMeetupSummary[] }
   | MeetupFailure;
 
+// Состояние самого смотрящего в составе пришедших (ADR-088, п. 5; PER-959):
+// `none` — нет ни строки, ни отметки отказа; `attending` — строка в привязанном
+// составе; `declined` — стоит отметка «Я не был», и человек может вернуть себя.
+export type MeetupAttendanceViewerState = "none" | "attending" | "declined";
+
+// Состав пришедших одной сходки (ADR-088, п. 1 и 4): привязанные участники —
+// внутренние identity_id, непривязанные — нормализованные Telegram-ники без `@`
+// в нижнем регистре. Текущие ники привязанных бот получает у Identity батчем.
+export type MeetupAttendeesSnapshot = {
+  identityIds: readonly string[];
+  normalizedUsernames: readonly string[];
+  viewerState: MeetupAttendanceViewerState;
+};
+
+export type MeetupAttendeesResult =
+  | { kind: "ok"; attendees: MeetupAttendeesSnapshot }
+  | { kind: "not-found" }
+  | MeetupFailure;
+
+export type AddMeetupAttendeeTarget =
+  | {
+      kind: "bound";
+      identityId: string;
+      // Нормализованный текущий ник добавляемого участника: Meetups той же
+      // командой убирает совпавшую непривязанную строку (ADR-088, п. 3).
+      currentNormalizedUsername?: string;
+    }
+  | { kind: "unbound"; normalizedUsername: string };
+
+export type RemoveMeetupAttendeeTarget =
+  | { kind: "bound"; identityId: string }
+  | { kind: "unbound"; normalizedUsername: string };
+
+export type MeetupAttendeesPort = {
+  getAttendees(
+    person: Person,
+    meetupId: string,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeesResult>;
+  addAttendee(
+    person: Person,
+    meetupId: string,
+    target: AddMeetupAttendeeTarget,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeesResult>;
+  removeAttendee(
+    person: Person,
+    meetupId: string,
+    target: RemoveMeetupAttendeeTarget,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeesResult>;
+  declineOwnAttendance(
+    person: Person,
+    meetupId: string,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeesResult>;
+  returnOwnAttendance(
+    person: Person,
+    meetupId: string,
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeesResult>;
+};
+
 // `expectedVersion` — версия карточки, которую человек видел, когда начал
 // действие, а не перечитанная перед командой: иначе устаревший экран не давал
 // бы конфликта вовсе (integration.md, PER-393).
@@ -211,4 +274,4 @@ export type Meetups = {
   attachMaterial(request: AttachMaterialRequest): Promise<MeetupResult>;
   removeMaterial(request: RemoveMaterialRequest): Promise<MeetupResult>;
   reorderMaterials(request: ReorderMaterialsRequest): Promise<MeetupResult>;
-};
+} & Partial<MeetupAttendeesPort>;

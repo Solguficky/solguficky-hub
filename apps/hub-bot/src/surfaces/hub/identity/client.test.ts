@@ -22,6 +22,8 @@ import {
   RefusedApplicationSchema,
   RequestAccessResponseSchema,
   ResolveIdentityResponseSchema,
+  ResolveMeetupAttendeeUsernamesResponseSchema,
+  SearchCommunityMembersResponseSchema,
 } from "../../../../gen/identity/v1/identity_service_pb.js";
 import { noopTracing } from "../../../core/tracing.js";
 import {
@@ -32,6 +34,8 @@ import {
   createCommunityAdministrator,
   createIdentityClient,
   createIdentityResolver,
+  createMeetupAttendeeSearcher,
+  createMeetupAttendeeUsernameResolver,
   createOrganizerCandidateFinder,
   createOrganizerResolver,
   createParticipantUsernameResolver,
@@ -1549,5 +1553,206 @@ describe("organizer candidate finder", () => {
     await expect(
       finder.findOrganizerCandidate(actor, "x"),
     ).resolves.toMatchObject({ kind: "invalid" });
+  });
+});
+
+describe("meetup attendee searcher", () => {
+  const actor = { identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd" };
+
+  it("lists matching community members for substring search", async () => {
+    const searchCommunityMembers = vi.fn().mockResolvedValue(
+      create(SearchCommunityMembersResponseSchema, {
+        outcome: {
+          case: "listed",
+          value: {
+            matches: [
+              {
+                identityId: "0192f0a0-0000-7000-8000-00000000a001",
+                telegramUsername: "Alice",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const searcher = createMeetupAttendeeSearcher({ searchCommunityMembers });
+
+    await expect(
+      searcher.searchCommunityMembers(actor, "ali"),
+    ).resolves.toEqual({
+      kind: "ok",
+      matches: [
+        {
+          identityId: "0192f0a0-0000-7000-8000-00000000a001",
+          telegramUsername: "Alice",
+        },
+      ],
+    });
+    expect(searchCommunityMembers).toHaveBeenCalledWith(
+      { actor: { identityId: actor.identityId }, query: "ali", exact: false },
+      expect.anything(),
+    );
+  });
+
+  it("resolves exact username into bound or unbound attendee", async () => {
+    const searchCommunityMembers = vi
+      .fn()
+      .mockResolvedValueOnce(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "resolved",
+            value: {
+              kind: {
+                case: "bound",
+                value: {
+                  identityId: "0192f0a0-0000-7000-8000-00000000a001",
+                  normalizedUsername: "alice",
+                },
+              },
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "resolved",
+            value: {
+              kind: {
+                case: "unbound",
+                value: { normalizedUsername: "newcomer" },
+              },
+            },
+          },
+        }),
+      );
+    const searcher = createMeetupAttendeeSearcher({ searchCommunityMembers });
+
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "@Alice"),
+    ).resolves.toEqual({
+      kind: "bound",
+      identityId: "0192f0a0-0000-7000-8000-00000000a001",
+      normalizedUsername: "alice",
+    });
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "newcomer"),
+    ).resolves.toEqual({
+      kind: "unbound",
+      normalizedUsername: "newcomer",
+    });
+  });
+
+  it.each([
+    ["notMeetupAttendanceEditor", "forbidden"],
+    ["usernameUnresolved", "username-unresolved"],
+    ["identityNotMember", "not-member"],
+    ["identityBlocked", "blocked"],
+  ] as const)("maps exact refusal %s to %s", async (reason, kind) => {
+    const searcher = createMeetupAttendeeSearcher({
+      searchCommunityMembers: vi.fn().mockResolvedValue(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "refused",
+            value: { reason: { case: reason, value: {} } },
+          },
+        }),
+      ),
+    });
+
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "bob"),
+    ).resolves.toEqual({ kind });
+  });
+});
+
+describe("meetup attendee username resolver", () => {
+  const viewer = { identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd" };
+  const meetupId = "0192f0a0-0000-7000-8000-00000000e001";
+
+  it("skips RPC when identity list is empty", async () => {
+    const resolveMeetupAttendeeUsernames = vi.fn();
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: [],
+      }),
+    ).resolves.toEqual({ kind: "ok", attendees: [] });
+    expect(resolveMeetupAttendeeUsernames).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates ids and returns confirmed usernames with optional absence", async () => {
+    const resolveMeetupAttendeeUsernames = vi.fn().mockResolvedValue(
+      create(ResolveMeetupAttendeeUsernamesResponseSchema, {
+        attendees: [
+          {
+            identityId: "0192f0a0-0000-7000-8000-00000000a001",
+            telegramUsername: "Alice",
+          },
+          { identityId: "0192f0a0-0000-7000-8000-00000000a002" },
+        ],
+      }),
+    );
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
+      }),
+    ).resolves.toEqual({
+      kind: "ok",
+      attendees: [
+        {
+          identityId: "0192f0a0-0000-7000-8000-00000000a001",
+          telegramUsername: "Alice",
+        },
+        { identityId: "0192f0a0-0000-7000-8000-00000000a002" },
+      ],
+    });
+    expect(resolveMeetupAttendeeUsernames).toHaveBeenCalledWith(
+      {
+        actor: { identityId: viewer.identityId },
+        meetupId,
+        identityIds: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
+      },
+      expect.anything(),
+    );
+  });
+
+  it("classifies unavailable and not-found failures", async () => {
+    const resolveMeetupAttendeeUsernames = vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError("down", Code.Unavailable))
+      .mockRejectedValueOnce(new ConnectError("hidden", Code.NotFound));
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: ["0192f0a0-0000-7000-8000-00000000a001"],
+      }),
+    ).resolves.toMatchObject({ kind: "unavailable" });
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: ["0192f0a0-0000-7000-8000-00000000a001"],
+      }),
+    ).resolves.toEqual({ kind: "not-found" });
   });
 });

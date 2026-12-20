@@ -132,6 +132,7 @@ import type {
   LotFormView,
   LotQuestion,
   LotTierView,
+  MeetupAttendeesSummary,
   MeetupAuctionView,
   MeetupPeople,
   MeetupStateAction,
@@ -167,6 +168,8 @@ import {
   type GrantRecordResult,
   type IdentityAdminResult,
   type IdentityResolver,
+  type MeetupAttendeeSearcher,
+  type MeetupAttendeeUsernameResolver,
   type OrganizerCandidateFinder,
   type OrganizerResolver,
   type ParticipantUsernameResolver,
@@ -180,6 +183,7 @@ import {
   toResolveIdentityInput,
 } from "../identity/port.js";
 import type {
+  MeetupAttendeesSnapshot,
   MeetupMaterialSource,
   MeetupSchedule,
   MeetupSnapshot,
@@ -294,7 +298,11 @@ import {
   uuidToToken,
 } from "./meetup-deep-link.js";
 import { meetupFieldEditQuestion } from "./meetup-field-question.js";
-import { canOrganizeMeetups, withMeetupPeople } from "./meetup-people.js";
+import {
+  canOrganizeMeetups,
+  meetupViewer,
+  withMeetupPeople,
+} from "./meetup-people.js";
 import { newLotId, newLotIdOf, newLotKey } from "./new-lot-id.js";
 import {
   renderNotification as renderOutgoingNotification,
@@ -361,6 +369,7 @@ import {
   type NewMeetupOrigin,
   type NotifiedMeetupCategory,
   newAnnouncementData,
+  normalizedUsernamePattern,
   type PublishOrigin,
   parseCallback,
   type QuestionStep,
@@ -371,7 +380,7 @@ import {
 } from "./parse-callback.js";
 import { parseUpdate, type SectionCommand } from "./parse-update.js";
 import { parseConfirmedPrize } from "./raffle-prize-input.js";
-import { RepliedKeyboardSchema } from "./schemas.js";
+import { CallbackKeyboardSchema, RepliedKeyboardSchema } from "./schemas.js";
 import {
   administratorOutcomeScreen,
   administratorsScreen,
@@ -540,6 +549,8 @@ import {
   retryLabel,
   screenText,
   subjectLine,
+  toAttendees,
+  toAttendeesManage,
   toCard,
   toCommunity,
   toEvents,
@@ -625,6 +636,30 @@ import {
   stateConfirmScreen,
   toAnnouncements,
 } from "./screens/meetup.js";
+import {
+  askAttendeeSearchData,
+  askAttendeeUsernameData,
+  attendeeDeclinedBySelfText,
+  attendeeSearchFailedText,
+  attendeeSearchInvalidText,
+  attendeeSearchPrompt,
+  attendeeSearchStaleText,
+  attendeesCancelledAddText,
+  attendeesManageScreen,
+  attendeesOutcomeScreen,
+  attendeesPreconditionUnknownText,
+  attendeesScreen,
+  attendeesSearchScreen,
+  attendeeUsernameFailedText,
+  attendeeUsernameInvalidText,
+  attendeeUsernamePrompt,
+  attendeeUsernameRefusalText,
+  declineStaleText,
+  filterSearchCandidates,
+  normalizeAttendeeInput,
+  returnCancelledText,
+  returnUnavailableText,
+} from "./screens/meetup-attendees.js";
 import {
   appointCancelledText,
   appointOrganizerConfirmScreen,
@@ -729,6 +764,8 @@ export type BotRuntime = {
     Partial<AdministratorManager> &
     Partial<OrganizerResolver> &
     Partial<OrganizerCandidateFinder> &
+    Partial<MeetupAttendeeSearcher> &
+    Partial<MeetupAttendeeUsernameResolver> &
     Partial<ParticipantUsernameResolver> &
     Partial<TelegramRecipientResolver>;
   logger: Logger;
@@ -979,6 +1016,21 @@ type PendingAdministrator = {
 // и ответ после рестарта находит её там же.
 type PendingOrganizer = {
   kind: "organizer-username";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+// Поиск участника сообщества и ввод Telegram-ника для состава пришедших
+// (ADR-088, п. 3; PER-962): сходка едет в кнопке вопроса и восстанавливается
+// после рестарта процесса.
+type PendingAttendeeSearch = {
+  kind: "attendee-search";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+type PendingAttendeeUsername = {
+  kind: "attendee-username";
   meetupId: string;
   telegramUserId: number;
   expiresAt: number;
@@ -1341,6 +1393,8 @@ type HubPendingInput =
   | PendingUsername
   | PendingAdministrator
   | PendingOrganizer
+  | PendingAttendeeSearch
+  | PendingAttendeeUsername
   | PendingChannelCode
   | PendingChannelLabel
   | PendingMaterialInput
@@ -3874,6 +3928,405 @@ async function handleMessage(
     }
     if (
       replyId !== undefined &&
+      (pending?.kind === "attendee-search" ||
+        pending?.kind === "attendee-username") &&
+      ctx.message?.text !== undefined
+    ) {
+      useCase = "update_meetup";
+      const isSearch = pending.kind === "attendee-search";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign form answer ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        outcome = denied;
+        return;
+      }
+      const person = identity.person;
+      const token = uuidToToken(pending.meetupId);
+      if (!canOrganizeMeetups(person)) {
+        await answered();
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      const input = normalizeAttendeeInput(ctx.message.text);
+      if (input === undefined) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          isSearch ? attendeeSearchInvalidText : attendeeUsernameInvalidText,
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: isSearch
+            ? "attendee search query rejected"
+            : "attendee username rejected",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup-attendees",
+        meetupId: pending.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+        if (current.kind === "meetup-not-found") {
+          await answered();
+          ctx.fresh = true;
+          await renderMeetupCard(
+            ctx,
+            current,
+            true,
+            runtime.presentation ?? "rich",
+          );
+        } else if (
+          current.kind === "dependency-rejected" &&
+          current.reason === "forbidden"
+        ) {
+          await answered();
+          await showRefusal(
+            ctx,
+            organizersForbiddenText,
+            exitToCard(token),
+            "new",
+          );
+        } else {
+          await refuseAnswer(
+            ctx,
+            questions,
+            bodyOf(pending),
+            isSearch ? attendeeSearchFailedText : attendeeUsernameFailedText,
+            replyId,
+          );
+        }
+        outcome = screenBoundary(current, {
+          ok: ["meetup-attendees"],
+          okMessage: isSearch
+            ? "attendee search loaded"
+            : "attendee username loaded",
+          rejectedMessage: isSearch
+            ? "attendee search rejected"
+            : "attendee username rejected",
+          useCase,
+          meetupId: pending.meetupId,
+        });
+        return;
+      }
+      if (!meetupViewer(person, current.meetup).manages) {
+        await answered();
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      if (current.meetup.lifecycle === "cancelled") {
+        await answered();
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(token),
+          }),
+          delivery: "new",
+        });
+        outcome = organizersRejectedOutcome(
+          person,
+          pending.meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+        return;
+      }
+      if (isSearch) {
+        const found =
+          runtime.identity.searchCommunityMembers === undefined
+            ? {
+                kind: "unavailable" as const,
+                cause: new Error("community member search is not configured"),
+              }
+            : await runtime.identity.searchCommunityMembers(
+                person,
+                input,
+                rpcCall(ctx, useCase),
+              );
+        if (found.kind === "unavailable" || found.kind === "invalid") {
+          await refuseAnswer(
+            ctx,
+            questions,
+            bodyOf(pending),
+            attendeeSearchFailedText,
+            replyId,
+          );
+          outcome = {
+            level: "error",
+            message: "attendee search failed",
+            result: "error",
+            use_case: useCase,
+            identity_id: person.identityId,
+            meetup_id: pending.meetupId,
+            error_category:
+              found.kind === "invalid" ? "invariant" : "dependency_unavailable",
+            error:
+              found.kind === "invalid"
+                ? "identity_rejected_request"
+                : errorText(found.cause),
+          };
+          return;
+        }
+        await answered();
+        if (found.kind === "forbidden") {
+          await showRefusal(
+            ctx,
+            organizersForbiddenText,
+            exitToCard(token),
+            "new",
+          );
+          outcome = organizersForbiddenOutcome(
+            person,
+            pending.meetupId,
+            useCase,
+          );
+          return;
+        }
+        const filtered = filterSearchCandidates(
+          found.matches,
+          new Set(current.attendees.identityIds),
+        );
+        if (filtered.candidates.length === 0) {
+          const emptyOutcome =
+            filtered.ambiguousCount > 0
+              ? `Ник не определяет человека. По запросу «${input}» нашлись несколько профилей с одинаковым ником — попроси человека написать боту и попробуй снова.`
+              : filtered.alreadyCount > 0
+                ? `Никого нового не нашлось. По запросу «${input}» нашлись только участники, которые уже есть в составе.`
+                : `Никого не нашлось. По запросу «${input}» среди участников сообщества совпадений нет — попробуй другой запрос или добавь человека по нику.`;
+          await showScreen(ctx, {
+            ...attendeesOutcomeScreen({
+              outcome: emptyOutcome,
+              subject: meetupTitleLabel(current.meetup.title),
+              parent: toAttendeesManage(token),
+              action: {
+                label: "Искать снова",
+                data: askAttendeeSearchData(token),
+              },
+              secondaryAction: {
+                label: "Добавить по нику",
+                data: askAttendeeUsernameData(token),
+              },
+            }),
+            delivery: "new",
+          });
+        } else {
+          await showScreen(ctx, {
+            ...attendeesSearchScreen({
+              meetup: current.meetup,
+              query: input,
+              candidates: filtered.candidates,
+              ambiguousSkipped: filtered.ambiguousCount > 0,
+            }),
+            delivery: "new",
+          });
+        }
+        outcome = {
+          level: "info",
+          message: "attendee search shown",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const found =
+        runtime.identity.resolveAttendeeByUsername === undefined
+          ? {
+              kind: "unavailable" as const,
+              cause: new Error("attendee username lookup is not configured"),
+            }
+          : await runtime.identity.resolveAttendeeByUsername(
+              person,
+              input,
+              rpcCall(ctx, useCase),
+            );
+      if (found.kind === "unavailable" || found.kind === "invalid") {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          attendeeUsernameFailedText,
+          replyId,
+        );
+        outcome = {
+          level: "error",
+          message: "attendee username lookup failed",
+          result: "error",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+          error_category:
+            found.kind === "invalid" ? "invariant" : "dependency_unavailable",
+          error:
+            found.kind === "invalid"
+              ? "identity_rejected_request"
+              : errorText(found.cause),
+        };
+        return;
+      }
+      await answered();
+      if (found.kind === "forbidden") {
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      if (found.kind !== "bound" && found.kind !== "unbound") {
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome: attendeeUsernameRefusalText(found),
+            subject: `@${input}`,
+            parent: toAttendeesManage(token),
+            action: {
+              label: "Ввести заново",
+              data: askAttendeeUsernameData(token),
+            },
+          }),
+          delivery: "new",
+        });
+        outcome = {
+          level: "info",
+          message: "attendee username refused",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const added = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "add-meetup-attendee",
+        meetupId: pending.meetupId,
+        target:
+          found.kind === "bound"
+            ? {
+                kind: "bound",
+                identityId: found.identityId,
+                currentNormalizedUsername: found.normalizedUsername,
+              }
+            : {
+                kind: "unbound",
+                normalizedUsername: found.normalizedUsername,
+              },
+        ...rpcCall(ctx, useCase),
+      });
+      if (added.kind === "meetup-attendees") {
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome:
+              found.kind === "bound"
+                ? "Участник добавлен в состав. Ник совпал с профилем участника сообщества — строка сразу привязана."
+                : "Человек добавлен по нику. Когда он откроет бот сообщества, строка привяжется к его профилю.",
+            subject: `@${found.normalizedUsername}`,
+            parent: toAttendeesManage(token),
+            action: {
+              label: "Добавить ещё по нику",
+              data: askAttendeeUsernameData(token),
+            },
+          }),
+          delivery: "new",
+        });
+      } else if (
+        added.kind === "dependency-rejected" &&
+        added.reason === "invalid" &&
+        added.precondition === true
+      ) {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          pending.meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? attendeesCancelledAddText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : attendeeDeclinedBySelfText,
+            subject: `@${found.normalizedUsername}`,
+            parent: toAttendeesManage(token),
+            ...(lifecycle === "cancelled"
+              ? {}
+              : {
+                  action: {
+                    label: "Ввести заново",
+                    data: askAttendeeUsernameData(token),
+                  },
+                }),
+          }),
+          delivery: "new",
+        });
+      } else {
+        ctx.fresh = true;
+        await renderAttendeesFailure(
+          ctx,
+          runtime,
+          added,
+          token,
+          toAttendeesManage(token),
+        );
+      }
+      outcome = screenBoundary(added, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee added by username",
+        rejectedMessage: "attendee add by username rejected",
+        useCase,
+        meetupId: pending.meetupId,
+      });
+      return;
+    }
+    if (
+      replyId !== undefined &&
       pending !== undefined &&
       (pending.kind === "allowed-username" || pending.kind === "meetup") &&
       ctx.message?.text !== undefined
@@ -4056,6 +4509,8 @@ async function handleMessage(
         pending.kind === "allowed-username" ||
         pending.kind === "administrator-username" ||
         pending.kind === "organizer-username" ||
+        pending.kind === "attendee-search" ||
+        pending.kind === "attendee-username" ||
         pending.kind === "channel-code" ||
         pending.kind === "channel-label" ||
         pending.kind === "publish-moment" ||
@@ -6311,6 +6766,9 @@ async function handleCallback(
           meetupManageScreen({
             meetup,
             ...(current.people === undefined ? {} : { people: current.people }),
+            ...(current.attendees === undefined
+              ? {}
+              : { attendees: current.attendees }),
             ...(current.auction?.kind === "open" &&
             current.auction.auction !== undefined
               ? { auction: current.auction.auction }
@@ -8437,6 +8895,17 @@ async function handleCallback(
       );
       return;
     }
+    if (isAttendeesAction(action)) {
+      outcome = await handleAttendeesAction(
+        ctx,
+        runtime,
+        questions,
+        person,
+        action,
+        useCase,
+      );
+      return;
+    }
     // «Включить аукцион» видит только держатель права вести аукцион, но старая
     // кнопка остаётся в чате: отказ приходит до Auction (PER-654).
     if (action.kind === "enable-auction") {
@@ -9123,6 +9592,696 @@ function organizersRejectedOutcome(
     error_category: category,
     error,
   };
+}
+
+type AttendeesAction = Extract<
+  CallbackAction,
+  {
+    kind:
+      | "meetup-attendees"
+      | "decline-own-attendance"
+      | "return-own-attendance"
+      | "meetup-attendees-manage"
+      | "ask-attendee-search"
+      | "ask-attendee-username"
+      | "add-attendee-bound"
+      | "remove-attendee-bound"
+      | "remove-attendee-unbound";
+  }
+>;
+
+const attendeesActionKinds: readonly AttendeesAction["kind"][] = [
+  "meetup-attendees",
+  "decline-own-attendance",
+  "return-own-attendance",
+  "meetup-attendees-manage",
+  "ask-attendee-search",
+  "ask-attendee-username",
+  "add-attendee-bound",
+  "remove-attendee-bound",
+  "remove-attendee-unbound",
+];
+
+function isAttendeesAction(action: {
+  kind: string;
+}): action is AttendeesAction {
+  return (attendeesActionKinds as readonly string[]).includes(action.kind);
+}
+
+// Состав пришедших на сходку (ADR-088, пп. 2–5; решения D-2 и D-4 эпика
+// PER-898; PER-962). Батч текущих ников у Identity вызывается только при
+// отрисовке экрана «Пришедшие» и деградирует без падения. Правки проверяют
+// отношение к сходке до мутации в Meetups; окончательно право решает Meetups.
+async function handleAttendeesAction(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  questions: Map<string, PendingInput>,
+  person: Person,
+  action: AttendeesAction,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const meetupId = tokenToUuid(action.token);
+  const ok = (message: string): BoundaryOutcome => ({
+    level: "info",
+    message,
+    result: "ok",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+  });
+
+  if (action.kind === "meetup-attendees") {
+    const current = await runtime.dispatcher.execute({
+      identity: person,
+      intent: "view-meetup-attendees",
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        current,
+        action.token,
+        toCard(action.token),
+      );
+      return screenBoundary(current, {
+        ok: ["meetup-attendees"],
+        okMessage: "meetup attendees sent",
+        rejectedMessage: "meetup attendees rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    const resolved = await resolveAttendeeUsernames(
+      ctx,
+      runtime,
+      person,
+      meetupId,
+      current.attendees,
+      useCase,
+    );
+    await showScreen(
+      ctx,
+      attendeesScreen({
+        meetup: current.meetup,
+        attendees: current.attendees,
+        viewerId: person.identityId,
+        usernames: resolved.usernames,
+        identityDegraded: resolved.identityDegraded,
+        requestedPage: action.page,
+      }),
+    );
+    return ok("meetup attendees sent");
+  }
+
+  if (
+    action.kind === "decline-own-attendance" ||
+    action.kind === "return-own-attendance"
+  ) {
+    const result = await runtime.dispatcher.execute({
+      identity: person,
+      intent: action.kind,
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    if (result.kind === "meetup-attendees") {
+      if (result.meetup === undefined) {
+        // Сама запись в Meetups прошла, не ответило только дочитывание сходки:
+        // показываем честный исход вместо ошибки.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              action.kind === "decline-own-attendance"
+                ? "Ты убран из состава. Открой список, чтобы увидеть актуальный состав."
+                : "Ты снова в составе. Открой список, чтобы увидеть актуальный состав.",
+            parent: toAttendees(action.token),
+          }),
+        );
+      } else {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          result.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesScreen({
+            meetup: result.meetup,
+            attendees: result.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+      }
+      return ok(
+        action.kind === "decline-own-attendance"
+          ? "own attendance declined"
+          : "own attendance returned",
+      );
+    }
+    if (
+      result.kind === "dependency-rejected" &&
+      result.reason === "invalid" &&
+      result.precondition === true
+    ) {
+      if (action.kind === "decline-own-attendance") {
+        // Решение D-2 (Вариант А): если человека уже нет ни в составе, ни в
+        // отметках отказа, Meetups отвечает FAILED_PRECONDITION без создания
+        // отметки, а бот обновляет экран явным кадром устаревшей кнопки.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: declineStaleText,
+            parent: toAttendees(action.token),
+          }),
+        );
+      } else {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? returnCancelledText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : returnUnavailableText,
+            parent: toAttendees(action.token),
+          }),
+        );
+      }
+      return screenBoundary(result, {
+        ok: ["meetup-attendees"],
+        okMessage: "own attendance updated",
+        rejectedMessage: "own attendance rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    await renderAttendeesFailure(
+      ctx,
+      runtime,
+      result,
+      action.token,
+      toAttendees(action.token),
+    );
+    return screenBoundary(result, {
+      ok: ["meetup-attendees"],
+      okMessage: "own attendance updated",
+      rejectedMessage: "own attendance rejected",
+      useCase,
+      meetupId,
+    });
+  }
+
+  // Все остальные действия домена `at` — правка состава из «Управления»:
+  // перед показом, вопросом или мутацией проверяем отношение смотрящего к
+  // этой сходке, чтобы поддельное нажатие по чужой сходке получило отказ.
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup-attendees",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+    await renderAttendeesFailure(
+      ctx,
+      runtime,
+      current,
+      action.token,
+      toMeetupManage(action.token),
+    );
+    return screenBoundary(current, {
+      ok: ["meetup-attendees"],
+      okMessage: "meetup attendees manage opened",
+      rejectedMessage: "meetup attendees manage rejected",
+      useCase,
+      meetupId,
+    });
+  }
+  if (!meetupViewer(person, current.meetup).manages) {
+    await showRefusal(ctx, organizersForbiddenText, exitToCard(action.token));
+    return organizersForbiddenOutcome(person, meetupId, useCase);
+  }
+
+  switch (action.kind) {
+    case "meetup-attendees-manage": {
+      const resolved = await resolveAttendeeUsernames(
+        ctx,
+        runtime,
+        person,
+        meetupId,
+        current.attendees,
+        useCase,
+      );
+      await showScreen(
+        ctx,
+        attendeesManageScreen({
+          meetup: current.meetup,
+          attendees: current.attendees,
+          viewerId: person.identityId,
+          usernames: resolved.usernames,
+          identityDegraded: resolved.identityDegraded,
+          requestedPage: action.page,
+        }),
+      );
+      return ok("meetup attendees manage sent");
+    }
+    case "ask-attendee-search":
+    case "ask-attendee-username": {
+      if (current.meetup.lifecycle === "cancelled") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return organizersRejectedOutcome(
+          person,
+          meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+      }
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind:
+            action.kind === "ask-attendee-search"
+              ? "attendee-search"
+              : "attendee-username",
+          meetupId,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        action.kind === "ask-attendee-search"
+          ? attendeeSearchPrompt
+          : attendeeUsernamePrompt,
+      );
+      return ok(
+        action.kind === "ask-attendee-search"
+          ? "attendee search requested"
+          : "attendee username requested",
+      );
+    }
+    case "add-attendee-bound": {
+      if (current.meetup.lifecycle === "cancelled") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return organizersRejectedOutcome(
+          person,
+          meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+      }
+      const targetId = tokenToUuid(action.person);
+      const clickedUsername = clickedAttendeeUsername(
+        ctx,
+        ctx.callbackQuery?.data ?? "",
+      );
+      if (clickedUsername === undefined) {
+        // Без ника на нажатой кнопке (например, устаревший «Повторить» или
+        // поддельная кнопка) нельзя проверить актуальность профиля и ник для
+        // очистки дубля: просим повторить поиск.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeSearchStaleText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection stale");
+      }
+      // Перепроверяем выбранного кандидата в Identity прямо перед записью в
+      // Meetups: с момента поиска участник мог сменить ник, выйти из
+      // сообщества или быть заблокирован.
+      const verified =
+        runtime.identity.resolveAttendeeByUsername === undefined
+          ? {
+              kind: "unavailable" as const,
+              cause: new Error("attendee username lookup is not configured"),
+            }
+          : await runtime.identity.resolveAttendeeByUsername(
+              person,
+              clickedUsername,
+              rpcCall(ctx, useCase),
+            );
+      if (verified.kind === "unavailable" || verified.kind === "invalid") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeUsernameFailedText,
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return {
+          level: "error",
+          message: "attendee search revalidation failed",
+          result: "error",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: meetupId,
+          error_category:
+            verified.kind === "invalid"
+              ? "invariant"
+              : "dependency_unavailable",
+          error:
+            verified.kind === "invalid"
+              ? "identity_rejected_request"
+              : errorText(verified.cause),
+        };
+      }
+      if (verified.kind === "forbidden") {
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(action.token),
+        );
+        return organizersForbiddenOutcome(person, meetupId, useCase);
+      }
+      if (
+        verified.kind === "username-unresolved" ||
+        verified.kind === "not-member" ||
+        verified.kind === "blocked"
+      ) {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeUsernameRefusalText(verified),
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection refused");
+      }
+      if (verified.kind !== "bound" || verified.identityId !== targetId) {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeSearchStaleText,
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection stale");
+      }
+      const added = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "add-meetup-attendee",
+        meetupId,
+        target: {
+          kind: "bound",
+          identityId: verified.identityId,
+          currentNormalizedUsername: verified.normalizedUsername,
+        },
+        ...rpcCall(ctx, useCase),
+      });
+      if (added.kind === "meetup-attendees") {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          added.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesManageScreen({
+            meetup: added.meetup ?? current.meetup,
+            attendees: added.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+        return ok("attendee added from search");
+      }
+      if (
+        added.kind === "dependency-rejected" &&
+        added.reason === "invalid" &&
+        added.precondition === true
+      ) {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? attendeesCancelledAddText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : attendeeDeclinedBySelfText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return screenBoundary(added, {
+          ok: ["meetup-attendees"],
+          okMessage: "attendee added from search",
+          rejectedMessage: "attendee add rejected",
+          useCase,
+          meetupId,
+        });
+      }
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        added,
+        action.token,
+        toAttendeesManage(action.token),
+      );
+      return screenBoundary(added, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee added from search",
+        rejectedMessage: "attendee add rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    case "remove-attendee-bound":
+    case "remove-attendee-unbound": {
+      const removed = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "remove-meetup-attendee",
+        meetupId,
+        target:
+          action.kind === "remove-attendee-bound"
+            ? { kind: "bound", identityId: tokenToUuid(action.person) }
+            : { kind: "unbound", normalizedUsername: action.username },
+        ...rpcCall(ctx, useCase),
+      });
+      if (removed.kind === "meetup-attendees") {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          removed.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesManageScreen({
+            meetup: removed.meetup ?? current.meetup,
+            attendees: removed.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+        return ok("attendee removed");
+      }
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        removed,
+        action.token,
+        toAttendeesManage(action.token),
+      );
+      return screenBoundary(removed, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee removed",
+        rejectedMessage: "attendee remove rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    default: {
+      const _exhaustive: never = action;
+      return unexpectedOutcome(
+        `unhandled attendees action ${_exhaustive}`,
+        undefined,
+        useCase,
+      );
+    }
+  }
+}
+
+async function readMeetupLifecycle(
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  ctx: UpdateContext,
+  useCase: ProductUseCase,
+): Promise<MeetupSnapshot["lifecycle"] | undefined> {
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "read-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  return current.kind === "meetup-card" ? current.meetup.lifecycle : undefined;
+}
+
+async function resolveAttendeeUsernames(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  attendees: MeetupAttendeesSnapshot,
+  useCase: ProductUseCase,
+): Promise<{
+  usernames: ReadonlyMap<string, string | undefined>;
+  identityDegraded: boolean;
+}> {
+  const otherIds = attendees.identityIds.filter(
+    (id) => id !== person.identityId,
+  );
+  if (otherIds.length === 0) {
+    return { usernames: new Map(), identityDegraded: false };
+  }
+  if (runtime.identity.resolveMeetupAttendeeUsernames === undefined) {
+    return { usernames: new Map(), identityDegraded: true };
+  }
+  const result = await runtime.identity.resolveMeetupAttendeeUsernames(
+    person,
+    { meetupId, identityIds: otherIds },
+    rpcCall(ctx, useCase),
+  );
+  if (result.kind === "ok") {
+    const usernames = new Map<string, string | undefined>();
+    for (const entry of result.attendees) {
+      usernames.set(entry.identityId, entry.telegramUsername);
+    }
+    const incomplete = otherIds.some((id) => !usernames.has(id));
+    if (incomplete) {
+      runtime.logger.warn("meetup attendee usernames incomplete", {
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        outcome: "incomplete",
+      });
+    }
+    return { usernames, identityDegraded: incomplete };
+  }
+  runtime.logger.warn("meetup attendee usernames degraded", {
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+    outcome: result.kind,
+    ...(result.kind === "unavailable" || result.kind === "rejected"
+      ? { error: errorText(result.cause) }
+      : {}),
+  });
+  return { usernames: new Map(), identityDegraded: true };
+}
+
+// Ник выбранного из поиска участника берётся из текста нажатой кнопки `@nick`,
+// чтобы без состояния в памяти передать `current_normalized_username` в Meetups
+// и атомарно закрыть дублирующую непривязанную строку (ADR-088, п. 3).
+function clickedAttendeeUsername(
+  ctx: UpdateContext,
+  callbackData: string,
+): string | undefined {
+  if (callbackData === "") return undefined;
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (!parsed.success) return undefined;
+  for (const row of parsed.data.reply_markup.inline_keyboard) {
+    for (const button of row) {
+      if (button.callback_data !== callbackData) continue;
+      if (!button.text.startsWith("@")) return undefined;
+      const normalized = button.text.slice(1).toLowerCase();
+      return normalizedUsernamePattern.test(normalized)
+        ? normalized
+        : undefined;
+    }
+  }
+  return undefined;
+}
+
+async function renderAttendeesFailure(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  result: ExecuteResult,
+  token: string,
+  parent: Parent,
+): Promise<void> {
+  if (result.kind === "meetup-not-found") {
+    await renderMeetupCard(ctx, result, true, runtime.presentation ?? "rich");
+    return;
+  }
+  if (result.kind === "dependency-rejected" && result.reason === "forbidden") {
+    await showRefusal(ctx, organizersForbiddenText, exitToCard(token));
+    return;
+  }
+  await showRefusal(
+    ctx,
+    result.kind === "dependency-rejected" && result.reason === "invalid"
+      ? invalidMeetupText(result)
+      : unavailableText,
+    withNav(new InlineKeyboard(), parent),
+  );
 }
 
 function meetupForbiddenOutcome(
@@ -11542,6 +12701,7 @@ function cardFrom(result: {
   meetup: MeetupSnapshot;
   people?: MeetupPeople;
   viewer?: MeetupViewer;
+  attendees?: MeetupAttendeesSummary;
   auction?: MeetupAuctionView;
 }): Extract<ExecuteResult, { kind: "meetup-card" }> {
   return {
@@ -11549,6 +12709,7 @@ function cardFrom(result: {
     meetup: result.meetup,
     ...(result.people === undefined ? {} : { people: result.people }),
     ...(result.viewer === undefined ? {} : { viewer: result.viewer }),
+    ...(result.attendees === undefined ? {} : { attendees: result.attendees }),
     ...(result.auction === undefined ? {} : { auction: result.auction }),
   };
 }
@@ -17115,6 +18276,9 @@ async function renderMeetupCard(
     const view = {
       meetup: result.meetup,
       people: result.people,
+      ...(result.attendees === undefined
+        ? {}
+        : { attendees: result.attendees }),
       subscribed: result.subscribed,
       manageable: result.viewer?.manages ?? false,
       administrator: result.viewer?.administrator ?? false,
@@ -18082,6 +19246,16 @@ function stepOf(pending: PendingBody): QuestionStep {
       return { kind: "administrator" };
     case "organizer-username":
       return { kind: "organizer", token: uuidToToken(pending.meetupId) };
+    case "attendee-search":
+      return {
+        kind: "attendee-search",
+        token: uuidToToken(pending.meetupId),
+      };
+    case "attendee-username":
+      return {
+        kind: "attendee-username",
+        token: uuidToToken(pending.meetupId),
+      };
     case "channel-code":
       return { kind: "channel-code" };
     case "channel-label":
@@ -18382,6 +19556,20 @@ function pendingOf(
         telegramUserId,
         expiresAt,
       };
+    case "attendee-search":
+      return {
+        kind: "attendee-search",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
+    case "attendee-username":
+      return {
+        kind: "attendee-username",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
     case "channel-code":
       return { kind: "channel-code", telegramUserId, expiresAt };
     case "channel-label":
@@ -18607,6 +19795,9 @@ function cancelTarget(step: QuestionStep): ScreenAction {
       return { kind: "administrators" };
     case "organizer":
       return { kind: "meetup-organizers", token: step.token };
+    case "attendee-search":
+    case "attendee-username":
+      return { kind: "meetup-attendees-manage", token: step.token, page: 0 };
     case "channel-code":
     case "channel-label":
       return { kind: "source-channels", page: 0 };
@@ -18849,6 +20040,10 @@ function reopenData(step: QuestionStep): string {
       return "v1:ad:n";
     case "organizer":
       return `v1:mo:a:${step.token}`;
+    case "attendee-search":
+      return askAttendeeSearchData(step.token);
+    case "attendee-username":
+      return askAttendeeUsernameData(step.token);
     case "channel-code":
     case "channel-label":
       return "v1:sc:a";
@@ -18963,6 +20158,9 @@ function answerParent(step: QuestionStep): Parent {
       return toAdministrators;
     case "organizer":
       return toOrganizers(step.token);
+    case "attendee-search":
+    case "attendee-username":
+      return toAttendeesManage(step.token);
     case "channel-code":
     case "channel-label":
       return toSourceChannels;
@@ -19474,6 +20672,15 @@ function callbackUseCase(
     | "dismiss-organizer"
     | "ask-leave-organizers"
     | "leave-organizers"
+    | "meetup-attendees"
+    | "decline-own-attendance"
+    | "return-own-attendance"
+    | "meetup-attendees-manage"
+    | "ask-attendee-search"
+    | "ask-attendee-username"
+    | "add-attendee-bound"
+    | "remove-attendee-bound"
+    | "remove-attendee-unbound"
     | "open-material-file"
     | "edit-material-text"
     | "confirm-edit-material-text"
@@ -19488,6 +20695,7 @@ function callbackUseCase(
   switch (kind) {
     case "view-meetup":
     case "meetup-extensions":
+    case "meetup-attendees":
       return "view_meetup";
     case "manage-hidden":
       return "find_meetup";
@@ -19535,6 +20743,14 @@ function callbackUseCase(
     case "dismiss-organizer":
     case "ask-leave-organizers":
     case "leave-organizers":
+    case "decline-own-attendance":
+    case "return-own-attendance":
+    case "meetup-attendees-manage":
+    case "ask-attendee-search":
+    case "ask-attendee-username":
+    case "add-attendee-bound":
+    case "remove-attendee-bound":
+    case "remove-attendee-unbound":
       return "update_meetup";
     case "open-material-file":
       return "view_meetup";

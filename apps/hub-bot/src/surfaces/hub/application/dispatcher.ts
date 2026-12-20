@@ -24,6 +24,10 @@ import { createHappyHours } from "./happy-hours.js";
 import { createLotForm } from "./lot-form.js";
 import { createLotLayout } from "./lot-layout.js";
 import { createLotSets } from "./lot-sets.js";
+import {
+  attendeesSummaryOf,
+  createMeetupAttendees,
+} from "./meetup-attendees.js";
 import { createMeetupAuction } from "./meetup-auction.js";
 import { type CommunityToday, createMeetupForm } from "./meetup-form.js";
 import { createMeetupMaterials } from "./meetup-materials.js";
@@ -166,6 +170,8 @@ export function createDispatcher(
     meetups === undefined ? undefined : createMeetupMaterials(meetups);
   const organizers =
     meetups === undefined ? undefined : createMeetupOrganizers(meetups);
+  const attendees =
+    meetups === undefined ? undefined : createMeetupAttendees(meetups);
   const broadcasts =
     notifications === undefined ? undefined : createBroadcasts(notifications);
   const releaseNotesView =
@@ -196,9 +202,9 @@ export function createDispatcher(
       };
       if (request.intent === "read-meetup") return card;
       // Аукцион нужен и карточке, и меню «Расширения» (PER-605, PER-594),
-      // подписка — только карточке; вторичные чтения не роняют экран и идут
-      // параллельно друг другу.
-      const [withAuction, preferences] = await Promise.all([
+      // подписка и сводка пришедших — только карточке; вторичные чтения не
+      // роняют экран и идут параллельно друг другу (D-4: без вызова Identity).
+      const [withAuction, preferences, attendeesResult] = await Promise.all([
         meetupAuction !== undefined
           ? meetupAuction.withAuction(card, request)
           : card,
@@ -207,6 +213,13 @@ export function createDispatcher(
           ? undefined
           : notifications?.getMeetupPreferences(
               request.identity.identityId,
+              request.meetupId,
+              rpcMeta(request),
+            ),
+        !readPreferences
+          ? undefined
+          : meetups.getAttendees?.(
+              request.identity,
               request.meetupId,
               rpcMeta(request),
             ),
@@ -221,10 +234,13 @@ export function createDispatcher(
         meetupAuction !== undefined
           ? await meetupAuction.cancelConsequence(withAuction.auction, request)
           : undefined;
-      const shown =
-        cancelConsequence === undefined
-          ? withAuction
-          : { ...withAuction, cancelConsequence };
+      const shown = {
+        ...withAuction,
+        ...(cancelConsequence === undefined ? {} : { cancelConsequence }),
+        ...(attendeesResult?.kind === "ok"
+          ? { attendees: attendeesSummaryOf(attendeesResult.attendees) }
+          : {}),
+      };
       return preferences?.kind === "ok"
         ? {
             ...shown,
@@ -249,24 +265,47 @@ export function createDispatcher(
   // Auction им не нужен. Остальные команды формы и подписка отвечают экраном
   // исхода, а не карточкой. Скрытый черновик и вопросы формы карточкой не
   // показываются, и аукцион им не нужен.
-  async function withCardAuction(
+  async function attachCardExtras<
+    T extends {
+      meetup: { id: string };
+      auction?: unknown;
+      attendees?: unknown;
+    },
+  >(
+    result: T,
+    request: { identity: Person; requestId?: string; deadlineAt?: number },
+  ): Promise<T> {
+    const [withAuction, attendeesResult] = await Promise.all([
+      meetupAuction !== undefined && result.auction === undefined
+        ? meetupAuction.withAuction(result as never, request)
+        : result,
+      result.attendees === undefined
+        ? meetups?.getAttendees?.(
+            request.identity,
+            result.meetup.id,
+            rpcMeta(request),
+          )
+        : undefined,
+    ]);
+    return (
+      attendeesResult?.kind === "ok"
+        ? {
+            ...withAuction,
+            attendees: attendeesSummaryOf(attendeesResult.attendees),
+          }
+        : withAuction
+    ) as T;
+  }
+
+  async function withCardExtras(
     result: ExecuteResult,
     request: { identity: Person; requestId?: string; deadlineAt?: number },
   ): Promise<ExecuteResult> {
-    if (meetupAuction === undefined) return result;
-    switch (result.kind) {
-      case "published":
-        return result.auction === undefined
-          ? meetupAuction.withAuction(result, request)
-          : result;
-      case "meetup-state-changed":
-        // Карточкой показывается только отмена сходки.
-        return result.action !== "cancel" || result.auction !== undefined
-          ? result
-          : meetupAuction.withAuction(result, request);
-      default:
-        return result;
-    }
+    const needsCardExtras =
+      result.kind === "published" ||
+      (result.kind === "meetup-state-changed" && result.action === "cancel");
+    if (!needsCardExtras) return result;
+    return attachCardExtras(result, request);
   }
 
   return {
@@ -350,21 +389,19 @@ export function createDispatcher(
         case "change-meetup-state":
           return form === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
-            : withCardAuction(await form(request), request);
+            : withCardExtras(await form(request), request);
         // Подписка из карточки возвращает карточку, и представление правит её
-        // на месте (PER-938): строку аукциона дочитывает тот же `withAuction`,
-        // что у просмотра, иначе после переключения она исчезла бы. Шёпот
-        // карточку не показывает и флага не ставит: лишнее чтение Auction в
-        // его окне 15 секунд не нужно.
+        // на месте (PER-938): строку аукциона и счётчик пришедших дочитываем
+        // параллельно, иначе после переключения они исчезли бы. Шёпот карточку
+        // не показывает и флага не ставит: лишние чтения в его окне не нужны.
         case "set-meetup-subscription": {
           if (settings === undefined)
             return { kind: "rejected", reason: "notifications-not-configured" };
           const result = await settings(request);
-          return request.withCard === true &&
-            result.kind === "meetup-card" &&
-            meetupAuction !== undefined
-            ? meetupAuction.withAuction(result, request)
-            : result;
+          if (request.withCard !== true || result.kind !== "meetup-card") {
+            return result;
+          }
+          return attachCardExtras(result, request);
         }
         case "view-global-notifications":
         case "set-global-category":
@@ -385,6 +422,14 @@ export function createDispatcher(
           return organizers === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
             : organizers(request);
+        case "view-meetup-attendees":
+        case "add-meetup-attendee":
+        case "remove-meetup-attendee":
+        case "decline-own-attendance":
+        case "return-own-attendance":
+          return attendees === undefined
+            ? { kind: "rejected", reason: "meetups-not-configured" }
+            : attendees(request);
         case "create-lot":
         case "view-lot-form":
         case "view-lot-preview":

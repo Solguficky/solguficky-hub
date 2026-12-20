@@ -153,6 +153,66 @@ export type OrganizerCandidateFinder = {
   ): Promise<OrganizerCandidateResult>;
 };
 
+// Поиск участников круга `member` и разбор ника для состава пришедших на сходку
+// (ADR-088, п. 3; PER-961): чтение без создания профилей, доступно ведущим
+// сходки (`organize_meetups` или `manage_meetups`).
+export type CommunityMemberMatch = {
+  identityId: string;
+  telegramUsername: string;
+};
+
+export type SearchCommunityMembersResult =
+  | { kind: "ok"; matches: readonly CommunityMemberMatch[] }
+  | { kind: "forbidden" }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; cause: unknown };
+
+export type ResolveAttendeeByUsernameResult =
+  | { kind: "bound"; identityId: string; normalizedUsername: string }
+  | { kind: "unbound"; normalizedUsername: string }
+  | { kind: "forbidden" }
+  | { kind: "username-unresolved" }
+  | { kind: "not-member" }
+  | { kind: "blocked" }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; cause: unknown };
+
+export type MeetupAttendeeSearcher = {
+  searchCommunityMembers(
+    actor: IdentityActor,
+    query: string,
+    meta?: RpcMetadata,
+  ): Promise<SearchCommunityMembersResult>;
+  resolveAttendeeByUsername(
+    actor: IdentityActor,
+    username: string,
+    meta?: RpcMetadata,
+  ): Promise<ResolveAttendeeByUsernameResult>;
+};
+
+// Батч текущих ников привязанных пришедших для экрана «Пришедшие» (ADR-088,
+// п. 4; PER-961). Identity отдаёт только подтверждённые Meetups профили;
+// отсутствие `telegramUsername` означает профиль без ника.
+export type MeetupAttendeeUsername = {
+  identityId: string;
+  telegramUsername?: string;
+};
+
+export type MeetupAttendeeUsernamesResult =
+  | { kind: "ok"; attendees: readonly MeetupAttendeeUsername[] }
+  | { kind: "not-found" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable"; cause: unknown }
+  | { kind: "rejected"; code: string; cause: unknown };
+
+export type MeetupAttendeeUsernameResolver = {
+  resolveMeetupAttendeeUsernames(
+    viewer: IdentityActor,
+    query: { meetupId: string; identityIds: readonly string[] },
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeeUsernamesResult>;
+};
+
 // Настоящий аккаунт участника аукциона для экранов организатора (PER-648).
 // Identity отвечает только держателю права `run-auctions`: `denied` — обычный
 // ответ участнику, который открыл карточку проданного лота, и экран остаётся с
