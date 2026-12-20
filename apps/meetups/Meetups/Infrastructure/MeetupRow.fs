@@ -23,7 +23,9 @@ type MeetupRow =
         Id: Guid
         Author: Guid
         Title: string
+        TitleEntities: string
         Description: string
+        DescriptionEntities: string
         Venue: string
         Kind: string
         CalendarLink: string
@@ -161,6 +163,47 @@ let materialsNode (materials: MeetupMaterial list) : JsonArray =
 
 let materialsJson (materials: MeetupMaterial list) : string = (materialsNode materials).ToJsonString()
 
+let private textEntityNode (entity: TextEntity) : JsonNode =
+    let node = JsonObject()
+
+    match TextEntity.kind entity with
+    | Bold -> node["kind"] <- JsonValue.Create "bold"
+    | Italic -> node["kind"] <- JsonValue.Create "italic"
+    | Underline -> node["kind"] <- JsonValue.Create "underline"
+    | Strikethrough -> node["kind"] <- JsonValue.Create "strikethrough"
+    | Spoiler -> node["kind"] <- JsonValue.Create "spoiler"
+    | Code -> node["kind"] <- JsonValue.Create "code"
+    | Pre language ->
+        node["kind"] <- JsonValue.Create "pre"
+
+        match language with
+        | Some value -> node["language"] <- JsonValue.Create value
+        | None -> ()
+    | Blockquote -> node["kind"] <- JsonValue.Create "blockquote"
+    | ExpandableBlockquote -> node["kind"] <- JsonValue.Create "expandable_blockquote"
+    | TextLink url ->
+        node["kind"] <- JsonValue.Create "text_link"
+        node["url"] <- JsonValue.Create url
+    | CustomEmoji customEmojiId ->
+        node["kind"] <- JsonValue.Create "custom_emoji"
+        node["custom_emoji_id"] <- JsonValue.Create customEmojiId
+
+    node["offset"] <- JsonValue.Create(TextEntity.offset entity)
+    node["length"] <- JsonValue.Create(TextEntity.length entity)
+    node
+
+/// Сущности разметки текста одной формой на двух потребителей: колонки состояния и
+/// тело события журнала.
+let textEntitiesNode (entities: TextEntity list) : JsonArray =
+    let array = JsonArray()
+
+    for entity in entities do
+        array.Add(textEntityNode entity)
+
+    array
+
+let textEntitiesJson (entities: TextEntity list) : string = (textEntitiesNode entities).ToJsonString()
+
 let private jsonText (meetupId: Guid) (what: string) (node: JsonNode) : string =
     match node with
     | :? JsonValue as value ->
@@ -233,12 +276,91 @@ let private materialsOfJson (meetupId: Guid) (json: string) : MeetupMaterial lis
         |> List.ofSeq
     | _ -> malformed meetupId "materials is not an array"
 
+let private rejectExtraEntityFields (meetupId: Guid) (field: string) (entry: JsonObject) (forbidden: string list) =
+    for name in forbidden do
+        if not (isNull entry[name]) then
+            malformed meetupId $"{field} entry carries unexpected {name}"
+
+let private textEntityOfNode (meetupId: Guid) (field: string) (text: string) (node: JsonNode) : TextEntity =
+    match node with
+    | :? JsonObject as entry ->
+        let kindName = jsonText meetupId $"{field} kind" entry["kind"]
+        let offset = jsonInt meetupId $"{field} offset" entry["offset"]
+        let length = jsonInt meetupId $"{field} length" entry["length"]
+
+        let kind =
+            match kindName with
+            | "bold" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Bold
+            | "italic" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Italic
+            | "underline" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Underline
+            | "strikethrough" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Strikethrough
+            | "spoiler" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Spoiler
+            | "code" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Code
+            | "pre" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id" ]
+
+                let language =
+                    match entry["language"] with
+                    | null -> None
+                    | value -> Some(jsonText meetupId $"{field} language" value)
+
+                Pre language
+            | "blockquote" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                Blockquote
+            | "expandable_blockquote" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "custom_emoji_id"; "language" ]
+                ExpandableBlockquote
+            | "text_link" ->
+                rejectExtraEntityFields meetupId field entry [ "custom_emoji_id"; "language" ]
+                TextLink(jsonText meetupId $"{field} url" entry["url"])
+            | "custom_emoji" ->
+                rejectExtraEntityFields meetupId field entry [ "url"; "language" ]
+                CustomEmoji(jsonText meetupId $"{field} custom_emoji_id" entry["custom_emoji_id"])
+            | other -> malformed meetupId $"unknown {field} kind {other}"
+
+        match TextEntity.create text offset length kind with
+        | Ok entity -> entity
+        | Error error -> malformed meetupId $"invalid {field} entry ({error})"
+    | _ -> malformed meetupId $"{field} entry is not an object"
+
+let private textEntitiesOfJson (meetupId: Guid) (field: string) (text: string) (json: string) : TextEntity list =
+    if isNull json then
+        malformed meetupId $"{field} is null"
+
+    let parsed =
+        try
+            JsonNode.Parse json
+        with :? JsonException ->
+            malformed meetupId $"{field} is not JSON"
+
+    match parsed with
+    | :? JsonArray as array ->
+        array
+        |> Seq.map (textEntityOfNode meetupId field text)
+        |> List.ofSeq
+    | _ -> malformed meetupId $"{field} is not an array"
+
 let toSnapshot (row: MeetupRow) : MeetupSnapshot =
     {
         Id = MeetupId row.Id
         Author = PersonId row.Author
         Title = row.Title
+        TitleEntities = textEntitiesOfJson row.Id "title_entities" row.Title row.TitleEntities
         Description = row.Description
+        DescriptionEntities = textEntitiesOfJson row.Id "description_entities" row.Description row.DescriptionEntities
         Venue = row.Venue
         Kind = row.Kind
         CalendarLink = row.CalendarLink
@@ -348,7 +470,9 @@ let ofSnapshot (snapshot: MeetupSnapshot) : MeetupRow =
         Id = id
         Author = author
         Title = snapshot.Title
+        TitleEntities = textEntitiesJson snapshot.TitleEntities
         Description = snapshot.Description
+        DescriptionEntities = textEntitiesJson snapshot.DescriptionEntities
         Venue = snapshot.Venue
         Kind = snapshot.Kind
         CalendarLink = snapshot.CalendarLink

@@ -103,3 +103,47 @@ enum MeetupVisibility {
   MEETUP_VISIBILITY_HIDDEN = 1;
   MEETUP_VISIBILITY_VISIBLE = 2;
 }
+
+// Telegram Bot API formatting entity kinds carried alongside plain text.
+// Auto-detected entities (mention, hashtag, url, etc.) and text_mention
+// (which carries a Telegram User object) are deliberately excluded.
+enum TextEntityKind {
+  // Unset or unknown entity kind; rejected on write.
+  TEXT_ENTITY_KIND_UNSPECIFIED = 0;
+  TEXT_ENTITY_KIND_BOLD = 1;
+  TEXT_ENTITY_KIND_ITALIC = 2;
+  TEXT_ENTITY_KIND_UNDERLINE = 3;
+  TEXT_ENTITY_KIND_STRIKETHROUGH = 4;
+  TEXT_ENTITY_KIND_SPOILER = 5;
+  TEXT_ENTITY_KIND_CODE = 6;
+  TEXT_ENTITY_KIND_PRE = 7;
+  TEXT_ENTITY_KIND_BLOCKQUOTE = 8;
+  TEXT_ENTITY_KIND_EXPANDABLE_BLOCKQUOTE = 9;
+  TEXT_ENTITY_KIND_TEXT_LINK = 10;
+  TEXT_ENTITY_KIND_CUSTOM_EMOJI = 11;
+}
+
+// One formatting span over an accompanying plain-text string.
+// Offsets and lengths are counted in UTF-16 code units, matching the Telegram
+// Bot API specification.
+message TextEntity {
+  TextEntityKind kind = 1;
+
+  // Zero-based start position in UTF-16 code units.
+  int32 offset = 2;
+
+  // Positive span length in UTF-16 code units; offset + length must not exceed
+  // the UTF-16 length of the text and must not split a UTF-16 surrogate pair.
+  int32 length = 3;
+
+  // Target URL for TEXT_ENTITY_KIND_TEXT_LINK; empty string for all other kinds.
+  string url = 4;
+
+  // Telegram custom emoji identifier for TEXT_ENTITY_KIND_CUSTOM_EMOJI; empty
+  // string for all other kinds.
+  string custom_emoji_id = 5;
+
+  // Optional programming language for TEXT_ENTITY_KIND_PRE; empty string means
+  // unspecified and is required for all other kinds.
+  string language = 6;
+}

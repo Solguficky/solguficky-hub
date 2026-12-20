@@ -934,3 +934,32 @@ type SchemaTests() =
                 && blank = Some "23514"
                 && oversized = Some "23514"
             @>
+
+    [<Fact>]
+    member _.``Text entity columns cannot be anything but arrays``() =
+        use db = SchemaSql.applyIsolated ()
+        let dsn = db.ConnectionString
+        let id = Guid.Parse("0199c0de-0000-7000-8000-000000000099")
+
+        SchemaSql.insertNoDate dsn id "hidden" SchemaSql.absent SchemaSql.absent
+
+        let badTitle =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec dsn "UPDATE meetups SET title_entities = '{}'::jsonb WHERE id = @id" [ "id", box id ]
+            )
+
+        let badDescription =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec
+                    dsn
+                    "UPDATE meetups SET description_entities = '{}'::jsonb WHERE id = @id"
+                    [ "id", box id ]
+            )
+
+        test
+            <@
+                badTitle
+                |> Option.exists SchemaSql.isCheckViolation
+                && badDescription
+                   |> Option.exists SchemaSql.isCheckViolation
+            @>

@@ -179,6 +179,12 @@ message ChangeMeetupAttributesRequest {
   // version in the atomic write predicate. 0 is not a valid version, so an
   // absent field is refused rather than read as "the latest one".
   int64 expected_version = 8;
+
+  // Telegram formatting entities for title and description in UTF-16 code units.
+  // Empty collections mean plain text (or a legacy HTML description) without
+  // entities. As with the text fields, every call sends the complete target state.
+  repeated TextEntity title_entities = 9;
+  repeated TextEntity description_entities = 10;
 }
 
 message SetMeetupScheduleRequest {
@@ -425,6 +431,12 @@ message MeetupSnapshot {
   // not a roster entry by itself. An empty collection is a roster with no
   // people, not an absent state.
   repeated string organizers = 15;
+
+  // Telegram formatting entities for title and description in UTF-16 code units.
+  // Empty collections mean plain text (or a legacy HTML description) without
+  // entities, not an absent state.
+  repeated TextEntity title_entities = 16;
+  repeated TextEntity description_entities = 17;
 }
 
 // Server-produced state. Every field is set; there is no absent state here.
@@ -439,6 +451,10 @@ message MeetupSummary {
   Schedule schedule = 4;
   MeetupLifecycle lifecycle = 5;
   MeetupVisibility visibility = 6;
+
+  // Telegram formatting entities for title in UTF-16 code units.
+  // An empty collection means plain text without formatting, not an absent state.
+  repeated TextEntity title_entities = 7;
 }
 
 // The composition of people who came to one meetup as seen by one viewer, plus

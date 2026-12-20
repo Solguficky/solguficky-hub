@@ -135,6 +135,12 @@ message MeetupState {
   // in the organizer roster, in the order they joined it. An empty collection is a
   // roster with no people, not an absent state.
   repeated string organizers = 15;
+
+  // Telegram formatting entities for title and description in UTF-16 code units.
+  // Empty collections mean plain text (or a legacy HTML description) without
+  // entities, not an absent state.
+  repeated TextEntity title_entities = 16;
+  repeated TextEntity description_entities = 17;
 }
 
 // The meetup was created as a draft. The author is state.author.

@@ -27,7 +27,9 @@ type MeetupSnapshot =
         Id: MeetupId
         Author: PersonId
         Title: string
+        TitleEntities: TextEntity list
         Description: string
+        DescriptionEntities: TextEntity list
         Venue: string
         Kind: string
         CalendarLink: string

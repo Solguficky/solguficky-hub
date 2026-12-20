@@ -1204,3 +1204,116 @@ type MeetupCommandTests() =
                 stored
                 |> Option.map (fun snapshot -> snapshot.Materials.Length) = Some 1
             @>
+
+    [<Fact>]
+    member _.``Title and description text entities survive PostgreSQL storage, reading and journal payload``() =
+        use db = SchemaSql.applyIsolated ()
+        let dsn = db.ConnectionString
+        let id = MeetupId meetupId
+        let title = "🎉 F# after hours"
+        let description = "Жирный текст, код и ссылка"
+
+        let titleEntities =
+            [
+                TextEntity.create title 0 2 (CustomEmoji "5368324170671202286")
+                |> Result.defaultWith (fun _ -> failwith "unreachable")
+                TextEntity.create title 3 2 Bold
+                |> Result.defaultWith (fun _ -> failwith "unreachable")
+            ]
+
+        let descriptionEntities =
+            [
+                TextEntity.create description 0 6 Bold
+                |> Result.defaultWith (fun _ -> failwith "unreachable")
+                TextEntity.create description 14 3 (Pre(Some "fsharp"))
+                |> Result.defaultWith (fun _ -> failwith "unreachable")
+                TextEntity.create description 20 6 (TextLink "https://example.com")
+                |> Result.defaultWith (fun _ -> failwith "unreachable")
+            ]
+
+        let saved =
+            use source = MeetupCommands.source dsn
+
+            MeetupCommands.create source firstEvent id MeetupCommands.administrator
+            |> ignore
+
+            Meetups.Slices.ChangeMeetupAttributes.execute
+                (MeetupCommands.changeDeps source secondEvent)
+                {
+                    Id = id
+                    Viewer = MeetupCommands.administrator
+                    ExpectedVersion = 1L
+                    Attributes =
+                        { MeetupCommands.attributes with
+                            Title = title
+                            TitleEntities = titleEntities
+                            Description = description
+                            DescriptionEntities = descriptionEntities
+                        }
+                }
+            |> MeetupCommands.run
+
+        use reader = MeetupCommands.source dsn
+        let stored = MeetupStore.load reader id |> MeetupCommands.run
+
+        let productRead =
+            MeetupReading.read reader MeetupCommands.administrator (MeetupReading.Scope.ById id)
+            |> MeetupCommands.run
+
+        let journalPayload =
+            SchemaSql.scalar<string>
+                dsn
+                "SELECT payload::text FROM meetup_events WHERE event_id = @id"
+                [ "id", box secondEvent ]
+
+        let fromJournal = MeetupEventPayload.toSnapshot secondEvent journalPayload
+
+        test
+            <@
+                stored |> Option.map Ok = Some saved
+                && stored
+                   |> Option.map (fun s -> s.TitleEntities, s.DescriptionEntities) = Some(
+                    titleEntities,
+                    descriptionEntities
+                )
+                && productRead = MeetupReading.ReadResult.Snapshots(stored |> Option.toList)
+                && fromJournal.TitleEntities = titleEntities
+                && fromJournal.DescriptionEntities = descriptionEntities
+            @>
+
+    [<Fact>]
+    member _.``A legacy meetup row without entities and with PER-902 HTML description reads cleanly``() =
+        use db = SchemaSql.applyIsolated ()
+        let dsn = db.ConnectionString
+        let id = MeetupId meetupId
+        let legacyHtml = "<b>Встреча</b> &amp; <a href=\"https://example.com\">ссылка</a>"
+
+        SchemaSql.insertNoDate dsn meetupId "hidden" SchemaSql.absent SchemaSql.absent
+
+        SchemaSql.exec
+            dsn
+            "UPDATE meetups SET title = @title, description = @description WHERE id = @id"
+            [
+                "id", box meetupId
+                "title", box "Старая сходка"
+                "description", box legacyHtml
+            ]
+
+        use reader = MeetupCommands.source dsn
+        let stored = MeetupStore.load reader id |> MeetupCommands.run
+
+        let productRead =
+            MeetupReading.read reader MeetupCommands.administrator (MeetupReading.Scope.ById id)
+            |> MeetupCommands.run
+
+        test
+            <@
+                stored
+                |> Option.map (fun s -> s.Title, s.TitleEntities, s.Description, s.DescriptionEntities) = Some(
+                    "Старая сходка",
+                    [],
+                    legacyHtml,
+                    []
+                )
+                && productRead = MeetupReading.ReadResult.Snapshots(stored |> Option.toList)
+            @>

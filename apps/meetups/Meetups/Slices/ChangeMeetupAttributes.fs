@@ -130,18 +130,21 @@ module Api =
         // среди описанных закрепляет PER-78 (integration.md).
         | ChangeMeetupAttributesError.Conflict -> Status(StatusCode.Aborted, "the meetup changed concurrently")
 
-    /// Атрибуты тотальны: пустая строка — легитимное значение «не указано», поэтому
-    /// отказа разбора у них нет и быть не может (ADR-031). Разбор живёт здесь, а не в
-    /// Contract: потребитель у него ровно один.
+    /// Текстовые атрибуты тотальны: пустая строка — легитимное значение «не указано»
+    /// (ADR-031). Сущности разметки названия и описания проверяются на границе
+    /// относительно UTF-16 длины соответствующих строк; невалидные смещения и
+    /// неизвестный вид отклоняются как INVALID_ARGUMENT.
     let private toCommand
         (request: Meetups.V1.ChangeMeetupAttributesRequest)
         : Result<Command, Contract.InvalidRequest> =
         match
             Contract.Inbound.viewer request.Viewer,
             Contract.Inbound.meetupId request.Id,
-            Contract.Inbound.expectedVersion request.ExpectedVersion
+            Contract.Inbound.expectedVersion request.ExpectedVersion,
+            Contract.Inbound.textEntities "title_entities" request.Title request.TitleEntities,
+            Contract.Inbound.textEntities "description_entities" request.Description request.DescriptionEntities
         with
-        | Ok viewer, Ok id, Ok expectedVersion ->
+        | Ok viewer, Ok id, Ok expectedVersion, Ok titleEntities, Ok descriptionEntities ->
             Ok
                 {
                     Id = id
@@ -150,15 +153,19 @@ module Api =
                     Attributes =
                         {
                             Title = request.Title
+                            TitleEntities = titleEntities
                             Description = request.Description
+                            DescriptionEntities = descriptionEntities
                             Venue = request.Venue
                             Kind = request.Kind
                             CalendarLink = request.CalendarLink
                         }
                 }
-        | Error invalid, _, _
-        | _, Error invalid, _
-        | _, _, Error invalid -> Error invalid
+        | Error invalid, _, _, _, _
+        | _, Error invalid, _, _, _
+        | _, _, Error invalid, _, _
+        | _, _, _, Error invalid, _
+        | _, _, _, _, Error invalid -> Error invalid
 
     let handle (deps: Deps) (request: Meetups.V1.ChangeMeetupAttributesRequest) : Task<Meetups.V1.MeetupSnapshot> =
         task {

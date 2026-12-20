@@ -560,13 +560,13 @@ community-site-serve:
 meetups-build:
     dotnet build apps/meetups/Meetups.sln --nologo
 
-# Пороги числа тестов по уровням, в сумме 851. Поднимаются вручную вместе с
+# Пороги числа тестов по уровням, в сумме 884. Поднимаются вручную вместе с
 # набором — добавил тест, обнови число своего уровня здесь тем же изменением.
 # Порог держит исчезновение тестов из набора; частичный пропуск ловит
 # --fail-skips, а не он: --minimum-expected-tests считает пропущенный тест
 # выполненным.
-MEETUPS_UNIT_TEST_THRESHOLD := "697"
-MEETUPS_INTEGRATION_TEST_THRESHOLD := "156"
+MEETUPS_UNIT_TEST_THRESHOLD := "725"
+MEETUPS_INTEGRATION_TEST_THRESHOLD := "159"
 
 # Unit-тесты (L0): Docker и PostgreSQL не нужны. Уровень выбирается проектом,
 # а не пропуском: проекты решения названы по уровню.
