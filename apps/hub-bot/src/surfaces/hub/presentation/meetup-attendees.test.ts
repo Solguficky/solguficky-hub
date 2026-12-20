@@ -132,6 +132,9 @@ function fakeMeetups(state: FakeState) {
     attachMaterial: notUsed,
     removeMaterial: notUsed,
     reorderMaterials: notUsed,
+    appointOrganizer: notUsed,
+    dismissOrganizer: notUsed,
+    leaveOrganizers: notUsed,
     async getAttendees(person) {
       return { kind: "ok", attendees: snapshotOf(state, person.identityId) };
     },
@@ -428,7 +431,7 @@ function press(
         text: "screen",
         ...(options.replyMarkup === undefined
           ? {}
-          : { reply_markup: options.replyMarkup }),
+          : { reply_markup: options.replyMarkup as never }),
       },
     },
   };
@@ -461,7 +464,7 @@ function reply(
         ...(replyTo.replyMarkup === undefined
           ? {}
           : { reply_markup: replyTo.replyMarkup }),
-      },
+      } as never,
     },
   };
 }

@@ -279,8 +279,9 @@ describe("dispatcher", () => {
       }),
     };
     const preferences = {
+      meetupId,
       subscribed: true,
-      categories: { changes: true, material: true, organizer: true },
+      categories: [],
     };
     const notifications: Notifications = {
       getGlobalPreferences: notUsed,
@@ -315,7 +316,7 @@ describe("dispatcher", () => {
       identity,
       intent: "publish-meetup",
       meetupId,
-      notify: false,
+      silent: true,
     });
     expect(published).toMatchObject({
       kind: "published",

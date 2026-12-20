@@ -1116,7 +1116,7 @@ describe("cardScreen attendees (D-4)", () => {
           {
             id: "0199c0de-0000-7000-8000-000000000010",
             title: "Схема",
-            source: { kind: "link", url: "https://example.com" },
+            source: { kind: "message-link", url: "https://t.me/c/123456/7" },
           },
         ],
       }),
