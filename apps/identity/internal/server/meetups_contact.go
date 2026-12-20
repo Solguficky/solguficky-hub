@@ -33,18 +33,29 @@ const (
 // как UNAVAILABLE, а не как «ника нет».
 var ErrContactUnavailable = errors.New("meetups contact confirmation unavailable")
 
-// ContactConfirmer — вопрос Identity к Meetups перед ником в карточке
-// (ADR-076, п. 10): автор ли человек сходки или организатор из её состава, и
-// видит ли смотрящий эту сходку. Ответ — только «подтверждено» или «нет»;
-// «нет» одно для отсутствующей, скрытой и чужой сходки. Ошибка — не «нет».
+// ErrMeetupNotFound — Meetups ответил NOT_FOUND на ConfirmMeetupAttendees:
+// сходки нет или она скрыта от смотрящего. Отличается от недоступности: этот
+// отказ не говорит о составе и не выдаёт неподтверждённые identity_id.
+var ErrMeetupNotFound = errors.New("meetups meetup not found")
+
+// ContactConfirmer — вопросы Identity к Meetups перед ником в карточке и
+// выдачей ников пришедших (ADR-076, п. 10; ADR-088, п. 4): подтверждение
+// человека в карточке и подтверждение подмножества привязанных пришедших
+// сходки. Ответ ConfirmContact — только «подтверждено» или «нет»; «нет» одно
+// для отсутствующей, скрытой и чужой сходки. Ошибка — не «нет».
+// ConfirmAttendees подтверждает только запрошенных привязанных пришедших
+// видимой смотрящему сходки; неподтверждённые id отбрасываются, отсутствующая
+// или скрытая сходка — ErrMeetupNotFound.
 type ContactConfirmer interface {
 	ConfirmContact(ctx context.Context, meetupID, viewerID, identityID string) (confirmed bool, err error)
+	ConfirmAttendees(ctx context.Context, meetupID, viewerID string, identityIDs []string) (confirmed []string, err error)
 }
 
-// MeetupsClient — клиент `MeetupsService.ConfirmMeetupContact` со своим токеном
-// и сроком, без повторов: по образцу клиента Meetups → Identity. Срок больше
-// двух секунд вложенного `CheckAccessRight` из Meetups; вторую попытку за
-// вызывающего не делаем — ответ ждёт карточка, и она переживает отказ без ника.
+// MeetupsClient — клиент `MeetupsService.ConfirmMeetupContact` и
+// `MeetupsService.ConfirmMeetupAttendees` со своим токеном и сроком, без
+// повторов: по образцу клиента Meetups → Identity. Срок больше двух секунд
+// вложенного `CheckAccessRight` из Meetups; вторую попытку за вызывающего не
+// делаем — ответ ждёт карточка, и она переживает отказ без ника.
 type MeetupsClient struct {
 	client   meetupsv1.MeetupsServiceClient
 	token    string
@@ -112,6 +123,26 @@ func (c *MeetupsClient) ConfirmContact(ctx context.Context, meetupID, viewerID, 
 		return false, nil
 	default:
 		return false, fmt.Errorf("%w: %s", ErrContactUnavailable, status.Code(err))
+	}
+}
+
+// ConfirmAttendees отвечает подтверждённым подмножеством запрошенных id на OK,
+// ErrMeetupNotFound на NOT_FOUND и ErrContactUnavailable на всё остальное:
+// INVALID_ARGUMENT и UNAUTHENTICATED — дефект одной из сторон, и отсутствием
+// сходки он не является.
+func (c *MeetupsClient) ConfirmAttendees(ctx context.Context, meetupID, viewerID string, identityIDs []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.deadline)
+	defer cancel()
+	response, err := c.client.ConfirmMeetupAttendees(c.withHeaders(ctx), &meetupsv1.ConfirmMeetupAttendeesRequest{
+		MeetupId: meetupID, ViewerIdentityId: viewerID, IdentityIds: identityIDs,
+	})
+	switch status.Code(err) {
+	case codes.OK:
+		return response.GetIdentityIds(), nil
+	case codes.NotFound:
+		return nil, ErrMeetupNotFound
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrContactUnavailable, status.Code(err))
 	}
 }
 

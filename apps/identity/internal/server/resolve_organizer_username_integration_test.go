@@ -45,6 +45,10 @@ func (f *fakeMeetups) ConfirmContact(_ context.Context, meetupID, viewerID, iden
 	return f.confirmed[meetupID+"/"+identityID], nil
 }
 
+func (f *fakeMeetups) ConfirmAttendees(_ context.Context, _, _ string, _ []string) ([]string, error) {
+	return nil, nil
+}
+
 func (f *fakeMeetups) asked() []contactCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
