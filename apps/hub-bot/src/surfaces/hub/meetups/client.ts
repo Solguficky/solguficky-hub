@@ -32,6 +32,7 @@ import type {
   MeetupAttendeesResult,
   MeetupAttendeesSnapshot,
   MeetupCalendarDate,
+  MeetupFailure,
   MeetupListResult,
   MeetupMaterial,
   MeetupMaterialSource,
@@ -39,6 +40,7 @@ import type {
   MeetupSnapshot,
   MeetupSummary,
   Meetups,
+  PendingAttendanceClaim,
 } from "./port.js";
 
 type MeetupsRpc = Pick<
@@ -66,6 +68,8 @@ type MeetupsRpc = Pick<
   | "removeMeetupAttendee"
   | "declineOwnAttendance"
   | "returnOwnAttendance"
+  | "claimPendingAttendance"
+  | "acknowledgeClaimedAttendance"
 >;
 
 export type MeetupsClient = Meetups & MeetupAttendeesPort & { close(): void };
@@ -137,6 +141,41 @@ export function createMeetupsAdapter(
       // команда собрана верно, но показанный снимок устарел (PER-78).
       if (cause instanceof ConnectError && cause.code === Code.Aborted) {
         return { kind: "conflict" };
+      }
+      return { kind: "unavailable", cause };
+    }
+  };
+  // Отказы привязки и подтверждения показа: те же коды, что у состава, кроме
+  // `NOT_FOUND` — его у этих методов нет.
+  const callAttendanceRpc = async <T>(
+    operation: () => Promise<T>,
+  ): Promise<{ kind: "ok"; value: T } | MeetupFailure> => {
+    try {
+      return { kind: "ok", value: await operation() };
+    } catch (cause) {
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.DeadlineExceeded
+      ) {
+        return { kind: "timeout", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.PermissionDenied
+      ) {
+        return { kind: "forbidden" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.InvalidArgument
+      ) {
+        return { kind: "invalid", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.FailedPrecondition
+      ) {
+        return { kind: "invalid", cause, precondition: true };
       }
       return { kind: "unavailable", cause };
     }
@@ -587,6 +626,48 @@ export function createMeetupsAdapter(
           ),
         ),
       ),
+    claimPendingAttendance: async (person, normalizedUsername, meta) => {
+      const result = await callAttendanceRpc(() =>
+        rpc.claimPendingAttendance(
+          { viewer: viewer(person), normalizedUsername },
+          options(meta),
+        ),
+      );
+      return result.kind === "ok"
+        ? { kind: "ok", claims: toPendingClaims(result.value.claims) }
+        : result;
+    },
+    acknowledgeClaimedAttendance: async (person, claims, meta) => {
+      const result = await callAttendanceRpc(() =>
+        rpc.acknowledgeClaimedAttendance(
+          {
+            viewer: viewer(person),
+            claims: claims.map(toWirePendingClaim),
+          },
+          options(meta),
+        ),
+      );
+      return result.kind === "ok" ? { kind: "ok" } : result;
+    },
+  };
+}
+
+function toPendingClaims(
+  claims: readonly {
+    readonly meetupId: string;
+    readonly claimToken: string;
+  }[],
+): PendingAttendanceClaim[] {
+  return claims.map((claim) => ({
+    meetupId: claim.meetupId,
+    claimToken: claim.claimToken,
+  }));
+}
+
+function toWirePendingClaim(claim: PendingAttendanceClaim) {
+  return {
+    meetupId: claim.meetupId,
+    claimToken: claim.claimToken,
   };
 }
 

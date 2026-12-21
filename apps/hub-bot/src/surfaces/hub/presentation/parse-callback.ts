@@ -335,12 +335,16 @@ type PlainAction =
   | { kind: "ask-leave-organizers"; token: string }
   | { kind: "leave-organizers"; token: string }
   // Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962): домен `at`.
-  // `v` — просмотр со страницы карточки, `d` — «Я не был», `r` — «Вернуться в
-  // состав», `m` — правка из «Управления», `s` — вопрос поиска участников,
-  // `n` — вопрос добавления по нику, `ab` — добавить найденного участника,
-  // `rb` — убрать привязанного, `u` — убрать непривязанного по нику.
+  // `v` — просмотр со страницы карточки, `d` — «Я не был», `cl` — «Я не был»
+  // на экране привязки по нику (PER-963), `cp` — страница экрана привязки
+  // (без токена, только номер), `r` — «Вернуться в состав», `m` — правка из
+  // «Управления», `s` — вопрос поиска участников, `n` — вопрос добавления по
+  // нику, `ab` — добавить найденного участника, `rb` — убрать привязанного,
+  // `u` — убрать непривязанного по нику.
   | { kind: "meetup-attendees"; token: string; page: number }
   | { kind: "decline-own-attendance"; token: string }
+  | { kind: "decline-claimed-attendance"; token: string }
+  | { kind: "attendance-claim-page"; page: number }
   | { kind: "return-own-attendance"; token: string }
   | { kind: "meetup-attendees-manage"; token: string; page: number }
   | { kind: "ask-attendee-search"; token: string }
@@ -4314,14 +4318,20 @@ function parseOrganizers(parts: readonly string[]): CallbackAction {
 
 // Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962):
 // `v` — просмотр с карточки (опциональная страница), `d` — «Я не был»,
-// `r` — «Вернуться в состав», `m` — экран правки (опциональная страница),
-// `s` — вопрос поиска участников, `n` — вопрос ввода ника,
-// `ab` — добавить привязанного, `rb` — убрать привязанного,
+// `cl` — «Я не был» на экране привязки по нику (PER-963), `cp` — его страница
+// (первый сегмент — номер, а не токен), `r` — «Вернуться в состав», `m` — экран
+// правки (опциональная страница), `s` — вопрос поиска участников, `n` — вопрос
+// ввода ника, `ab` — добавить привязанного, `rb` — убрать привязанного,
 // `u` — убрать непривязанного по нормализованному нику (до 63 байт).
 function parseAttendees(parts: readonly string[]): CallbackAction {
   const malformed = { kind: "malformed" } as const;
   const [, , verb, first, second, ...rest] = parts;
   if (rest.length > 0) return malformed;
+  if (verb === "cp") {
+    const page = PageSchema.safeParse(first);
+    if (second !== undefined || !page.success) return malformed;
+    return { kind: "attendance-claim-page", page: page.data };
+  }
   const token = TokenSchema.safeParse(first);
   if (!token.success) return malformed;
   if (verb === "v" || verb === "m") {
@@ -4358,6 +4368,8 @@ function parseAttendees(parts: readonly string[]): CallbackAction {
   switch (verb) {
     case "d":
       return { kind: "decline-own-attendance", token: token.data };
+    case "cl":
+      return { kind: "decline-claimed-attendance", token: token.data };
     case "r":
       return { kind: "return-own-attendance", token: token.data };
     case "s":

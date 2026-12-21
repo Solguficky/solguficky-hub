@@ -2924,7 +2924,11 @@ describe("presentation adapter", () => {
   // открывает раздел, как команда `/events`, новым сообщением. Бот без
   // Auction событий не знает — раздел с пустым состоянием.
   it("opens the events section from the /start events link", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "rejected", reason: "meetups-not-configured" },
+    );
     const { bot, calls, records } = createHarness(resolvedIdentity(), {
       execute,
     });
@@ -2934,7 +2938,13 @@ describe("presentation adapter", () => {
     expect(sendMessageText(calls[0])).toBe(
       "<b>События</b>\n\nСейчас не идут события, привязанные к сходкам.",
     );
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "claim-pending-attendance",
+        normalizedUsername: "",
+      }),
+    );
     expect(records[0]?.message).toBe("events sent");
   });
 
@@ -4501,9 +4511,11 @@ describe("presentation adapter", () => {
   });
 
   it("logs a missing meetup as visibility, not as hub access", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
-      kind: "meetup-not-found",
-    });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "meetup-not-found" },
+    );
     const { bot, calls, records } = createHarness(resolvedIdentity(), {
       execute,
     });
@@ -6314,10 +6326,15 @@ describe("presentation adapter", () => {
 
   it("opens the published meetup from the generated start link", async () => {
     const meetup = publishedMeetup();
-    const execute = vi
-      .fn<Dispatcher["execute"]>()
-      .mockResolvedValueOnce({ kind: "published", meetup })
-      .mockResolvedValueOnce({ kind: "meetup-card", meetup });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "claim-pending-attendance") {
+        return { kind: "attendance-claims", claims: [] };
+      }
+      if (request.intent === "view-meetup") {
+        return { kind: "meetup-card", meetup };
+      }
+      return { kind: "published", meetup };
+    });
     const { bot, calls } = createHarness(resolvedIdentity(), { execute });
     await bot.init();
     await bot.handleUpdate(
@@ -6408,10 +6425,11 @@ describe("presentation adapter", () => {
   });
 
   it("answers a deep link when Meetups is unavailable", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
-      kind: "dependency-rejected",
-      reason: "unavailable",
-    });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "dependency-rejected", reason: "unavailable" },
+    );
     const { bot, calls, records } = createHarness(resolvedIdentity(), {
       execute,
     });
@@ -12782,7 +12800,11 @@ describe("auction queue and moderation", () => {
       "place-bids",
       "run-auctions",
     ];
-    const execute = vi.fn<Dispatcher["execute"]>();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : Promise.reject(new Error(`unexpected ${request.intent}`)),
+    );
     const { bot, calls, commands } = createHarness(
       resolvedIdentity("member", false, runner),
       { execute },
@@ -12800,7 +12822,13 @@ describe("auction queue and moderation", () => {
     expect(JSON.stringify(calls.at(-1))).toContain(
       "Это действие тебе недоступно.",
     );
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "claim-pending-attendance",
+        normalizedUsername: "",
+      }),
+    );
   });
 
   it("offers the administrator both queues side by side", async () => {

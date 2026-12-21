@@ -8,7 +8,10 @@ import type {
   MeetupSnapshot,
 } from "../../meetups/port.js";
 import { uuidToToken } from "../meetup-deep-link.js";
-import { removableUsernamePattern } from "../parse-callback.js";
+import {
+  normalizedUsernamePattern,
+  removableUsernamePattern,
+} from "../parse-callback.js";
 import {
   attendeesManageData,
   attendeesViewData,
@@ -20,11 +23,14 @@ import {
   type Parent,
   pagedTitle,
   paginate,
+  plural,
   removeLabel,
+  screenText,
   submenuText,
   toAttendeesManage,
   toCard,
   toMeetupManage,
+  truncateWellFormed,
   withNav,
   withPager,
 } from "./kit.js";
@@ -44,6 +50,16 @@ import type { ShownScreen } from "./show.js";
 /** «Я не был» на экране просмотра: 29 байт. */
 export function declineOwnAttendanceData(token: string): string {
   return `v1:at:d:${token}`;
+}
+
+/** «Я не был» на экране привязки по нику (PER-963): 31 байт. */
+export function declineClaimedAttendanceData(token: string): string {
+  return `v1:at:cl:${token}`;
+}
+
+/** Листание экрана привязки по нику (PER-963): до 12 байт. */
+export function attendanceClaimPageData(page: number): string {
+  return `v1:at:cp:${page}`;
 }
 
 /** «Вернуться в состав» на экране просмотра: 29 байт. */
@@ -173,6 +189,87 @@ export function filterSearchCandidates(
       .localeCompare(right.telegramUsername.toLowerCase()),
   );
   return { candidates, ambiguousCount, alreadyCount };
+}
+
+/** Ник из update Telegram в форме `^[a-z0-9_]{1,32}$`; нет или не по форме — пусто. */
+export function normalizeTelegramUsername(
+  username: string | undefined,
+): string {
+  if (username === undefined) return "";
+  const normalized = username.trim().replace(/^@+/, "").toLowerCase();
+  return normalizedUsernamePattern.test(normalized) ? normalized : "";
+}
+
+export type AttendanceClaimItem = {
+  meetupId: string;
+  title: string;
+};
+
+/** Предел длины названия в строке списка экрана привязки: 8 строк по 180 знаков. */
+const attendanceClaimTitleLimit = 180;
+
+export function attendanceClaimTitleLabel(title: string): string {
+  return title.length > attendanceClaimTitleLimit
+    ? `${truncateWellFormed(title, attendanceClaimTitleLimit)}…`
+    : title;
+}
+
+export type AttendanceClaimView = {
+  /** Все сходки привязки; экран режет их на страницы по восемь. */
+  items: readonly AttendanceClaimItem[];
+  /** Номер страницы с нуля; за пределом списка открывается последняя. */
+  page?: number;
+  /** Куда ведёт переход с экрана: меню или исходная цель deep link. */
+  continueTo: Parent;
+  note?: string;
+};
+
+/**
+ * Экран «Тебя отметили на N сходках» (ADR-088, п. 6; PER-963): заголовок
+ * называет число привязок и страницу, в теле — пояснение и до восьми сходок
+ * текущей страницы, в клавиатуре по кнопке «Я не был · <название>» на каждую,
+ * листание «←»/«→» и переход к меню или цели ссылки.
+ */
+export function attendanceClaimScreen(view: AttendanceClaimView): ShownScreen {
+  const page = paginate(view.items, view.page ?? 0);
+  const keyboard = new InlineKeyboard();
+  for (const item of page.items) {
+    nextRow(keyboard).text(
+      buttonText(`Я не был · ${item.title}`),
+      declineClaimedAttendanceData(uuidToToken(item.meetupId)),
+    );
+  }
+  withPager(keyboard, page, attendanceClaimPageData);
+  const countLabel = plural(view.items.length, [
+    "сходке",
+    "сходках",
+    "сходках",
+  ]);
+  const paragraphs: string[] = [];
+  if (view.note !== undefined && view.note !== "") {
+    paragraphs.push(escapeHtml(view.note));
+  }
+  paragraphs.push(
+    "Тебя вписали в состав пришедших. Если тебя там не было, нажми «Я не был».",
+  );
+  if (page.items.length > 0) {
+    paragraphs.push(
+      page.items
+        .map((item) =>
+          bullet(escapeHtml(attendanceClaimTitleLabel(item.title))),
+        )
+        .join("\n"),
+    );
+  }
+  return {
+    id: "attendance-claim",
+    text: screenText(
+      pagedTitle(`Тебя отметили на ${countLabel}`, page),
+      ...paragraphs,
+    ),
+    keyboard: withNav(keyboard, view.continueTo),
+    format: "HTML",
+  };
 }
 
 export type AttendeeItem =

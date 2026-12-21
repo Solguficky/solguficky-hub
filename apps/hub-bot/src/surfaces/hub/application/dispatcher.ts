@@ -427,6 +427,8 @@ export function createDispatcher(
         case "remove-meetup-attendee":
         case "decline-own-attendance":
         case "return-own-attendance":
+        case "claim-pending-attendance":
+        case "acknowledge-claimed-attendance":
           return attendees === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
             : attendees(request);
