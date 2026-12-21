@@ -218,7 +218,10 @@ function checkRules(
     (row ?? []).map((button) => button.text);
   const last = rows.at(-1);
 
-  if (entry.class === "screen" && method !== "editMessageReplyMarkup") {
+  if (
+    (entry.class === "screen" || entry.subject === true) &&
+    method !== "editMessageReplyMarkup"
+  ) {
     const title = titleProblem(call, entry.title, entry.subject === true);
     if (title !== undefined) found.push(["title", title]);
     const body = bodyProblem(call, entry.subject === true);
@@ -407,7 +410,13 @@ function checkRules(
     // либо ряд, который дизайн-код называет поимённо: листание лотов с
     // «🔄 Обновить» посередине (PER-669), строка материала со стрелками
     // порядка (PER-859).
-    const short = row.every((button) => button.text.length <= 6);
+    const short = row.every(
+      (button) =>
+        button.text.length <= 6 ||
+        (entry.currentPreset === true &&
+          button.text.startsWith("✓ ") &&
+          button.text.length <= 7),
+    );
     const pair = labels(row).join("|");
     const named =
       config.namedPairs?.has(pair) === true ||
@@ -499,7 +508,18 @@ function checkRules(
   }
   for (const button of buttons) {
     const red = final && button === yes && button.style === "danger";
-    if (button.style !== undefined && !red) {
+    const current =
+      entry.currentPreset === true &&
+      /^✓ (?:[а-я]{2} \d{1,2}(?:\.\d{2}\.\d{4})?|\d{2}:\d{2})$/.test(
+        button.text,
+      );
+    if (current && button.style !== "primary")
+      found.push(["style", "Текущая дата или время без primary"]);
+    if (
+      button.style !== undefined &&
+      !red &&
+      !(current && button.style === "primary")
+    ) {
       found.push([
         "style",
         `цвет ${button.style} у «${button.text}»: красится только «${confirmYesPrefix}…» необратимого подтверждения (danger)`,
@@ -671,7 +691,8 @@ function titleProblem(
     return `заголовок «${heading}», а в каталоге «${title}»`;
   }
   const second = lines[at + 1] ?? "";
-  return subject && !second.startsWith("<i>")
+  return subject &&
+    (at !== 0 || !/^<b>.+<\/b>$/.test(heading) || !/^<i>.+<\/i>$/.test(second))
     ? `под заголовком подменю «${second}», а не название сходки курсивом`
     : undefined;
 }

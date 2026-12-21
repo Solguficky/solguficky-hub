@@ -1,12 +1,8 @@
 import type { MessageEntity } from "grammy/types";
-import { escapeHtml } from "./screens/kit.js";
+import { type FormattedText, formatting } from "../meetups/text.js";
+import { escapeHtml } from "./escape-html.js";
 
-// Разметка описания сходки (PER-902, вариант A владельца 19.11.2026). Описание
-// хранится в Meetups той же строкой, что раньше, но HTML Telegram: ответ на
-// вопрос «Описание» переводится из текста и сущностей сообщения. Старые
-// описания — простой текст с голыми `<` и `&`. Строку без признака формата
-// различает экранирование при вводе: набранный руками `<b>` хранится как
-// `&lt;b&gt;`, а голые `<` и `&` бывают только в старых описаниях.
+// HTML остаётся форматом вывода и чтения старых описаний PER-902.
 
 /** Предел видимого текста описания: запас под заголовок и статус плоской карточки. */
 export const descriptionLimit = 3000;
@@ -27,13 +23,11 @@ export type TelegramMarkupEntity = {
   type: string;
   offset: number;
   length: number;
+  language?: string | undefined;
   url?: string | undefined;
   custom_emoji_id?: string | undefined;
 };
 
-// `custom_emoji` здесь нет: его тег несёт id сущности, а не имя, и он
-// включается только там, где это разрешено поведением экрана. Описание сходки
-// по-прежнему оставляет свой эмодзи обычным символом.
 const entityTags: Partial<Record<string, InlineTag | BlockTag>> = {
   bold: "b",
   italic: "i",
@@ -87,6 +81,18 @@ function opening(
         }
       : undefined;
   }
+  if (entity.type === "expandable_blockquote")
+    return { tag: "blockquote", html: "<blockquote expandable>", end };
+  if (
+    entity.type === "pre" &&
+    entity.language &&
+    /^[a-z0-9_+#.-]+$/i.test(entity.language)
+  )
+    return {
+      tag: "pre",
+      html: `<pre><code class="language-${entity.language}">`,
+      end,
+    };
   const tag = entityTags[entity.type];
   return tag === undefined ? undefined : { tag, html: `<${tag}>`, end };
 }
@@ -128,7 +134,9 @@ function renderOpenings(
       const reopen: Opening[] = [];
       while (stack.some((open) => open.end === point)) {
         const top = stack.pop() as Opening;
-        html += `</${top.tag}>`;
+        html += top.html.startsWith("<pre><code")
+          ? "</code></pre>"
+          : `</${top.tag}>`;
         if (top.end !== point) reopen.unshift(top);
       }
       for (const open of reopen) {
@@ -178,10 +186,8 @@ export function descriptionHtml(
   return renderOpenings(text, openings, true);
 }
 
-// `tg-emoji` здесь нет намеренно: описание сходки не принимает его из ответа
-// и не отдаёт исходником. Анонс снимает теги до `visibleDescription`.
 const tokenPattern =
-  /<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
+  /<tg-emoji emoji-id="\d+">|<\/tg-emoji>|<blockquote expandable>|<pre><code class="language-[a-zA-Z0-9_+#.-]+">|<\/code><\/pre>|<(\/?)(b|i|u|s|tg-spoiler|code|pre|blockquote)>|<a href="([^"<>]*)">|<\/a>|&(?:lt|gt|amp|quot);|[<>&"]/g;
 
 /**
  * Разбор строки как разметки из набора. `undefined` — теги не складываются:
@@ -192,6 +198,7 @@ const tokenPattern =
 function parseTokens(
   stored: string,
   tolerateBare: boolean,
+  allowEmoji = false,
 ): Token[] | undefined {
   const result: Token[] = [];
   const stack: Tag[] = [];
@@ -206,7 +213,29 @@ function parseTokens(
     text(stored.slice(cursor, match.index));
     cursor = match.index + match[0].length;
     const [whole, slash, tag, href] = match;
-    if (tag !== undefined) {
+    if (
+      whole.startsWith("<tg-emoji ") ||
+      whole.startsWith("<blockquote ") ||
+      whole.startsWith("<pre><code ")
+    ) {
+      if (
+        !allowEmoji &&
+        (whole.startsWith("<tg-emoji") || whole.startsWith("<pre><code"))
+      )
+        return undefined;
+      const name = whole.startsWith("<tg-emoji")
+        ? "tg-emoji"
+        : whole.startsWith("<pre>")
+          ? "pre"
+          : "blockquote";
+      if (!nestable(stack, name)) return undefined;
+      stack.push(name);
+      result.push({ kind: "open", tag: name, html: whole });
+    } else if (whole === "</tg-emoji>" || whole === "</code></pre>") {
+      const name = whole === "</tg-emoji>" ? "tg-emoji" : "pre";
+      if (stack.pop() !== name) return undefined;
+      result.push({ kind: "close", tag: name });
+    } else if (tag !== undefined) {
       const name = tag as Tag;
       if (slash === "/") {
         if (stack.pop() !== name) return undefined;
@@ -275,6 +304,40 @@ function legacy(stored: string): Token[] {
 /** Описание для сообщения с `parse_mode: HTML`: переносы строк — как есть. */
 export function plainDescription(stored: string): string {
   return serializeTokens(tokens(stored));
+}
+
+/** Миграция ответа на оставшийся в чате вопрос с исходником PER-935.
+ * Считаем смещения уже после снятия тегов и декодирования HTML. */
+export function legacyDescription(stored: string): FormattedText {
+  let text = "";
+  const spans: TelegramMarkupEntity[] = [];
+  const stack: TelegramMarkupEntity[] = [];
+  for (const token of tokens(stored)) {
+    if (token.kind === "text") {
+      text += unescapeHtml(token.html);
+      continue;
+    }
+    if (token.kind === "close") {
+      const entity = stack.pop();
+      if (entity) entity.length = text.length - entity.offset;
+      continue;
+    }
+    const entity = {
+      offset: text.length,
+      length: 0,
+      ...(token.tag === "a"
+        ? { type: "text_link", url: unescapeHtml(token.html.slice(9, -2)) }
+        : {
+            type:
+              Object.keys(entityTags).find(
+                (type) => entityTags[type] === token.tag,
+              ) ?? "",
+          }),
+    };
+    spans.push(entity);
+    stack.push(entity);
+  }
+  return { text, entities: formatting(spans) };
 }
 
 /** Видимый текст описания: без тегов, сущности HTML раскрыты. */
@@ -462,6 +525,7 @@ export function descriptionEditText(
 export function richDescription(stored: string): string {
   const inline: Extract<Token, { kind: "open" }>[] = [];
   let block: BlockTag | undefined;
+  let blockClose = "";
   let html = "";
   let pending = 0;
   // У края блока перенос не рисуется: блок и так начинается с новой строки.
@@ -489,7 +553,7 @@ export function richDescription(stored: string): string {
     edge = false;
     afterBlock = false;
   };
-  for (const token of tokens(stored)) {
+  for (const token of parseTokens(stored, false, true) ?? legacy(stored)) {
     if (token.kind === "text") {
       if (block === "pre") {
         html += token.html;
@@ -514,13 +578,16 @@ export function richDescription(stored: string): string {
         // rich-карточка теряла бы пустую строку, которую «Управление» хранит.
         const blankLines = afterBlock ? pending : Math.max(0, pending - 1);
         const blank = "<br>".repeat(blankLines);
-        html += `${closeInline()}${blank}</p><${token.tag}>`;
+        html += `${closeInline()}${blank}</p>${token.html}`;
+        blockClose = token.html.startsWith("<pre><code")
+          ? "</code></pre>"
+          : `</${token.tag}>`;
         if (token.tag === "blockquote") html += reopenInline();
         block = token.tag;
         afterBlock = false;
       } else {
         if (token.tag === "blockquote") html += closeInline();
-        html += `</${token.tag}><p>${reopenInline()}`;
+        html += `${blockClose}<p>${reopenInline()}`;
         block = undefined;
         afterBlock = true;
       }

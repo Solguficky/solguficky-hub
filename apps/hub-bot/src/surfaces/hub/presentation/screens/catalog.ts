@@ -1117,16 +1117,18 @@ export const screenCatalog = {
     nav: "confirm",
     irreversible: true,
   },
-  "past-date-confirm": { class: "screen", nav: "confirm" },
+  "past-date-confirm": { subject: true, class: "screen", nav: "confirm" },
   // Выбор публикации: оповестить или нет (PER-844). Тот же кадр — у кнопки
   // без версии после конфликта.
   "publish-confirm": { class: "screen", nav: "choice" },
   "material-confirm": {
+    subject: true,
     class: "screen",
     nav: "confirm",
     confirmSecondary: ["Изменить название", "Изменить названия"],
   },
   "material-remove-confirm": {
+    subject: true,
     class: "screen",
     nav: "confirm",
     irreversible: true,
@@ -1180,10 +1182,16 @@ export const screenCatalog = {
     irreversible: true,
   },
   "broadcast-result": { class: "screen", nav: "exit" },
+  "meetup-edit-question": { class: "question", nav: "question", subject: true },
   question: { class: "question", nav: "question" },
   // Выбор даты кнопками: экран, а не вопрос. Режима ответа у него нет, поэтому
   // выбор кнопкой ничего за собой не оставляет, а сам экран правится на месте.
-  "date-presets": { class: "screen", nav: "choice" },
+  "date-presets": {
+    subject: true,
+    currentPreset: true,
+    class: "screen",
+    nav: "choice",
+  },
   refusal: { class: "screen", nav: "exit" },
   // Исход действия — свой экран (PER-472): исход в заголовке, предмет
   // жирным, выход — возврат туда, где действие сделано; у
@@ -1267,6 +1275,7 @@ export const screenCatalog = {
   // второй пост в чате безвозвратен — удалить его бот не умеет, поэтому «Да»
   // красное (PER-940).
   "meetup-announcement-confirm": {
+    subject: true,
     class: "screen",
     nav: "confirm",
     irreversible: true,
@@ -1281,6 +1290,7 @@ export const screenCatalog = {
   // Обратимо — материал и кнопки остаются теми же; правка меняет текст на
   // месте, а не публикует новый пост (PER-940).
   "meetup-text-edit-confirm": {
+    subject: true,
     class: "screen",
     nav: "confirm",
   },

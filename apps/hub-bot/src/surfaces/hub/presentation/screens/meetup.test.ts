@@ -474,6 +474,38 @@ describe("hiddenScreen", () => {
 describe("cardScreen", () => {
   const view = { manageable: true, presentation: "plain" as const, today };
 
+  it.each(["rich", "plain"] as const)(
+    "renders custom emoji on a %s card without treating user text as HTML",
+    (presentation) => {
+      const entities = [
+        {
+          type: "custom_emoji" as const,
+          offset: 0,
+          length: 2,
+          custom_emoji_id: "123",
+        },
+      ];
+      const screen = cardScreen({
+        ...view,
+        presentation,
+        subscribed: true,
+        meetup: {
+          ...meetup(),
+          title: "🎲 <b>",
+          titleEntities: entities,
+          description: "🎲 &",
+          descriptionEntities: entities,
+        },
+      });
+      expect(screen.text).toContain(
+        '<tg-emoji emoji-id="123">🎲</tg-emoji> &lt;b&gt;',
+      );
+      expect(screen.text).toContain(
+        '<tg-emoji emoji-id="123">🎲</tg-emoji> &amp;',
+      );
+    },
+  );
+
   it("fits an organizer's card into four rows", () => {
     const screen = cardScreen({ ...view, meetup: meetup(), subscribed: true });
 

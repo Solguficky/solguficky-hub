@@ -9,6 +9,8 @@ import { inspectCall, type LintConfig } from "./inspect.js";
 const tag = Symbol("screen");
 
 const catalog = {
+  step: { class: "question", nav: "question", subject: true },
+  dates: { class: "screen", nav: "choice", subject: true, currentPreset: true },
   meetups: {
     class: "screen",
     nav: "root",
@@ -187,6 +189,27 @@ describe("inspectCall configuration", () => {
 
   // Подменю сходки (PER-644): заголовок — имя подменю, под ним курсивом
   // название сходки, затем пустая строка.
+  it("checks both lines on questions and reserves primary for marked presets", () => {
+    const rows = [[key("Отмена")]];
+    const text = "<b>Дата</b>\n<i>Игры</i>\n\nКогда?";
+    const question = (body: string) => {
+      const payload = call("step", body, rows);
+      return rulesOf("sendMessage", {
+        ...payload,
+        reply_markup: { ...payload.reply_markup, force_reply: true },
+      });
+    };
+    expect(question(text)).toEqual([]);
+    expect(question(text.replace("</i>", ""))).toContain("title");
+    const date = (label: string, style?: string) =>
+      rulesOf(
+        "sendMessage",
+        call("dates", text, [[key(label, style ? { style } : {})], ...rows]),
+      );
+    expect(date("✓ пт 11", "primary")).toEqual([]);
+    expect(date("✓ 21:00")).toContain("style");
+    expect(date("21:00", "primary")).toContain("style");
+  });
   it("reads the meetup title under the submenu name", () => {
     const back = [[key("‹ Сходки")]];
     expect(

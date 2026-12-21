@@ -9,6 +9,9 @@ import {
   pictogram,
 } from "../../../../core/pictograms.js";
 import type { CommunityDay } from "../../community-time.js";
+import type { MeetupSnapshot } from "../../meetups/port.js";
+import { descriptionHtml } from "../description-markup.js";
+import { escapeHtml } from "../escape-html.js";
 import { type MaterialsOrigin, materialsListData } from "./materials-data.js";
 
 // Словарь и сборщики экранов по дизайн-коду (docs/design/bot/design-code.md).
@@ -20,13 +23,7 @@ export const retryLabel = "Повторить";
 export const cancelLabel = "Отмена";
 export const noLabel = confirmNoLabel;
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
+export { escapeHtml } from "../escape-html.js";
 
 /** Заголовок экрана: жирная первая строка. Текст экранируется. */
 export function heading(title: string): string {
@@ -54,13 +51,34 @@ export function screenText(
  * пустую строку. Так заголовок называет экран, а человек видит, в какой он
  * сходке.
  */
+export type MeetupHeading = Pick<MeetupSnapshot, "title" | "titleEntities">;
+
+export function titleHtml(meetup: MeetupHeading): string {
+  if (!meetup.title.trim()) return "Без названия";
+  if (meetup.title.length > 512)
+    return escapeHtml(
+      `${[...meetup.title.replace(/[\r\n]/g, " ")].slice(0, 200).join("")}…`,
+    );
+  // Заголовок занимает одну строку. Блоки и код несовместимы с внешним начертанием.
+  return descriptionHtml(
+    meetup.title.replace(/[\r\n]/g, " "),
+    meetup.titleEntities?.filter(
+      (e) =>
+        !["pre", "code", "blockquote", "expandable_blockquote"].includes(
+          e.type,
+        ),
+    ),
+    { customEmoji: true },
+  );
+}
+
 export function submenuText(
   submenu: string,
-  meetupTitle: string,
+  meetupTitle: string | MeetupHeading,
   ...paragraphs: (string | undefined)[]
 ): string {
   return [
-    `${heading(submenu)}\n<i>${escapeHtml(meetupTitle)}</i>`,
+    `${heading(submenu)}\n<i>${typeof meetupTitle === "string" ? escapeHtml(meetupTitle) : titleHtml(meetupTitle)}</i>`,
     ...paragraphs.filter(
       (paragraph): paragraph is string =>
         paragraph !== undefined && paragraph !== "",

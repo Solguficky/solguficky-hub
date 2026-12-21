@@ -768,6 +768,7 @@ describe("анонс сходки в чате сообщества", () => {
     expect(post).toBeDefined();
     const postPayload = post?.payload as { text?: string };
     expect(postPayload.text).toBe(`${html}\n\n<i>— tester</i>`);
+    expect(h.provenance[0]?.source).toEqual({ text, entities });
     expect(h.attachRequests).toHaveLength(1);
   });
 

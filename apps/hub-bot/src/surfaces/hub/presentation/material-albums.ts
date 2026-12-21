@@ -1,4 +1,5 @@
 import type { MeetupMaterialSource } from "../meetups/port.js";
+import type { MeetupHeading } from "./screens/kit.js";
 import type { MaterialsOrigin } from "./screens/materials-data.js";
 
 export type AlbumPhoto = {
@@ -14,6 +15,7 @@ export type AlbumContext = {
 };
 
 export type MaterialAlbum = {
+  meetup: MeetupHeading;
   meetupId: string;
   version: number;
   origin: MaterialsOrigin;

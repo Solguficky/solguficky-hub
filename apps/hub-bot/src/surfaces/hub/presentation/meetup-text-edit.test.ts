@@ -82,6 +82,7 @@ function createRegistry(
     meetupId?: string;
     signature?: string;
     mode?: RegistryMode;
+    source?: AnnouncementPostRecord["source"];
     messageIds?: readonly number[];
   } = {},
 ): FakeRegistry {
@@ -91,6 +92,7 @@ function createRegistry(
     messageId: postId,
     meetupId: options.meetupId ?? meetupOf().id,
     signature: options.signature ?? recordedSignature,
+    source: options.source,
     keyboard: recordedKeyboard,
   };
   const seqs = new Map<number, number>();
@@ -472,8 +474,41 @@ describe("meetup announcement text edit (PER-926)", () => {
     expect(editPayload.text).toBe(`${html}\n\n${editFooter}`);
   });
 
+  it("sends the stored body alone before the question and explains legacy posts", async () => {
+    const source = {
+      text: "🎲",
+      entities: [
+        {
+          type: "custom_emoji" as const,
+          offset: 0,
+          length: 2,
+          custom_emoji_id: "123",
+        },
+      ],
+    };
+    const h = setup({ registry: createRegistry({ source }) });
+    await h.bot.handleUpdate(
+      callbackUpdate(`v1:ma:et:${h.token}:${h.materialToken}`),
+    );
+    const messages = h.calls.filter((c) => c.method === "sendMessage");
+    expect(messages.at(-2)?.payload).toMatchObject({
+      text: '<tg-emoji emoji-id="123">🎲</tg-emoji>',
+      parse_mode: "HTML",
+    });
+    expect(messages.at(-1)?.payload).toMatchObject({
+      text: expect.stringContaining("<b>Изменить текст</b>\n<i>"),
+    });
+    const old = setup();
+    await old.bot.handleUpdate(
+      callbackUpdate(`v1:ma:et:${old.token}:${old.materialToken}`),
+    );
+    expect(
+      old.calls.findLast((c) => c.method === "sendMessage")?.payload,
+    ).toMatchObject({ text: expect.stringContaining("не сохранён") });
+  });
   it("carries custom emoji through preview and edit", async () => {
-    const h = setup();
+    const registry = createRegistry();
+    const h = setup({ registry });
     const text = "Игры 🎲";
     const entities: TestEntity[] = [
       { type: "bold", offset: 0, length: 4 },
@@ -491,6 +526,7 @@ describe("meetup announcement text edit (PER-926)", () => {
       entities,
     );
     await h.bot.handleUpdate(confirm());
+    expect(registry.commits.at(-1)?.source).toEqual({ text, entities });
     const editPayload = editCalls(h.calls)[0]?.payload as { text?: string };
     expect(editPayload.text).toBe(
       `<b>Игры</b> <tg-emoji emoji-id="5368324170671202286">🎲</tg-emoji>\n\n${editFooter}`,

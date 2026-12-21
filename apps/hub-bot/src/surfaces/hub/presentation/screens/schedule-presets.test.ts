@@ -87,7 +87,10 @@ describe("day presets", () => {
       { year: 2026, month: 10, day: 3 },
     );
 
-    expect(rows(keyboard)[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
+    expect(rows(keyboard)[0]).toEqual(["чт 1", "пт 2", "✓ сб 3", "вс 4"]);
+    expect(keyboard.inline_keyboard[0]?.[2]).toMatchObject({
+      style: "primary",
+    });
     for (const label of rows(keyboard).slice(0, 2).flat()) {
       expect(label.length).toBeLessThanOrEqual(6);
     }
@@ -102,7 +105,7 @@ describe("day presets", () => {
     expect(
       rows(keyboard)
         .flat()
-        .some((label) => label.startsWith("•")),
+        .some((label) => label.startsWith("✓ ")),
     ).toBe(false);
   });
 });
@@ -152,7 +155,7 @@ describe("time presets", () => {
       rows(timePresetKeyboard({ token, mode: "e" }, "03102026", "19:30")),
     ).toEqual([
       ["12:00", "15:00", "17:00", "18:00"],
-      ["19:00", "•19:30", "20:00", "21:00"],
+      ["19:00", "✓ 19:30", "20:00", "21:00"],
       ["‹ День"],
       ["Ввести время"],
       ["Отмена"],
@@ -186,43 +189,73 @@ describe("date presets screen", () => {
   const today = { year: 2026, month: 10, day: 1 };
 
   it("asks for the day of a meetup under its own title", () => {
-    const screen = datePresetsScreen({ picker, today });
+    const screen = datePresetsScreen({
+      meetup: { title: "Настолки" },
+      picker,
+      today,
+    });
 
     expect(screen.id).toBe("date-presets");
     expect(screen.format).toBe("HTML");
     expect(screen.text).toBe(
-      "<b>Дата и время</b>\n\nКогда встречаемся? Выбери день.",
+      "<b>Дата и время</b>\n<i>Настолки</i>\n\nКогда встречаемся? Выбери день.",
     );
   });
 
   it("names the chosen day in words when it asks for the time", () => {
     const screen = datePresetsScreen({
+      meetup: { title: "Настолки" },
       picker,
       today,
       picked: { digits: "03102026", day: { year: 2026, month: 10, day: 3 } },
     });
 
     expect(screen.text).toBe(
-      "<b>Дата и время</b>\n\n3 октября, сб — во сколько?",
+      "<b>Дата и время</b>\n<i>Настолки</i>\n\n3 октября, сб — во сколько?",
     );
     expect(rows(screen.keyboard)[2]).toEqual(["‹ День"]);
   });
 
   it("asks for the publication moment and puts the lead above the question as text", () => {
     const screen = datePresetsScreen({
+      meetup: { title: "Настолки" },
       picker: { token, mode: "d" },
       today,
       lead: "Сейчас назначено: <завтра>",
     });
 
     expect(screen.text).toBe(
-      "<b>Публикация</b>\n\nСейчас назначено: &lt;завтра&gt;\n\nКогда опубликовать сходку? Выбери день. Время — по времени сообщества.",
+      "<b>Публикация</b>\n<i>Настолки</i>\n\nСейчас назначено: &lt;завтра&gt;\n\nКогда опубликовать сходку? Выбери день. Время — по времени сообщества.",
     );
     expect(data(screen.keyboard).at(-1)).toBe(`v1:manage:when:${token}:d:x`);
   });
 
+  it("keeps a distant date and manually entered time selectable", () => {
+    const day = { year: 2026, month: 12, day: 11 };
+    const picker = { token, mode: "e" as const };
+    const buttons = dayPresetKeyboard(
+      picker,
+      today,
+      day,
+    ).inline_keyboard.flat();
+    expect(buttons.find((button) => button.style === "primary")).toMatchObject({
+      text: "✓ пт 11.12.2026",
+      callback_data: `v1:manage:when:${token}:e:11122026`,
+    });
+    const times = timePresetKeyboard(
+      picker,
+      "11122026",
+      "19:45",
+    ).inline_keyboard.flat();
+    expect(times.find((button) => button.style === "primary")).toMatchObject({
+      text: "✓ 19:45",
+      callback_data: `v1:manage:when:${token}:e:111220261945`,
+    });
+  });
+
   it("marks the current day and the current time of that day", () => {
     const dayScreen = datePresetsScreen({
+      meetup: { title: "Настолки" },
       picker: { token, mode: "e" },
       today,
       lead: "Сейчас: 03.10.2026 19:30",
@@ -231,11 +264,12 @@ describe("date presets screen", () => {
     expect(rows(dayScreen.keyboard)[0]).toEqual([
       "чт 1",
       "пт 2",
-      "•сб 3",
+      "✓ сб 3",
       "вс 4",
     ]);
 
     const timeScreen = datePresetsScreen({
+      meetup: { title: "Настолки" },
       picker: { token, mode: "e" },
       today,
       picked: { digits: "03102026", day: { year: 2026, month: 10, day: 3 } },
@@ -243,13 +277,14 @@ describe("date presets screen", () => {
     });
     expect(rows(timeScreen.keyboard)[1]).toEqual([
       "19:00",
-      "•19:30",
+      "✓ 19:30",
       "20:00",
       "21:00",
     ]);
 
     // Чужой день текущего времени не показывает: заготовки — время выбранного.
     const otherDay = datePresetsScreen({
+      meetup: { title: "Настолки" },
       picker: { token, mode: "e" },
       today,
       picked: { digits: "04102026", day: { year: 2026, month: 10, day: 4 } },

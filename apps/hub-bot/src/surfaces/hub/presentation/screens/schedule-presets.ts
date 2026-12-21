@@ -5,9 +5,10 @@ import type { WhenMode } from "../parse-callback.js";
 import {
   cancelLabel,
   escapeHtml,
-  heading,
+  type MeetupHeading,
   nextRow,
   readableDay,
+  submenuText,
 } from "./kit.js";
 import type { ShownScreen } from "./show.js";
 
@@ -87,12 +88,10 @@ function dayButtonLabel(date: Date): string {
   return `${weekdayFormat.format(date)} ${date.getUTCDate()}`;
 }
 
-// Отметка текущего выбора (PER-935): «•» без пробела, потому что подпись дня с
-// числом и так занимает пять знаков, а четыре кнопки в ряд держат до шести.
-const currentMark = "•";
-
-function marked(label: string, current: boolean): string {
-  return current ? `${currentMark}${label}` : label;
+function preset(label: string, current: boolean, callback_data: string) {
+  return current
+    ? { text: `✓ ${label}`, style: "primary" as const, callback_data }
+    : { text: label, callback_data };
 }
 
 function sameDay(left: CommunityDay, right: CommunityDay): boolean {
@@ -152,12 +151,12 @@ export function dayPresetKeyboard(
       month: date.getUTCMonth() + 1,
       day: date.getUTCDate(),
     };
-    keyboard.text(
-      marked(
+    keyboard.add(
+      preset(
         dayButtonLabel(date),
         current !== undefined && sameDay(current, day),
+        whenData(picker, dayDigits(date)),
       ),
-      whenData(picker, dayDigits(date)),
     );
   }
   const weekends = Array.from(
@@ -173,13 +172,28 @@ export function dayPresetKeyboard(
       month: date.getUTCMonth() + 1,
       day: date.getUTCDate(),
     };
-    keyboard.text(
-      marked(
+    keyboard.add(
+      preset(
         dayButtonLabel(date),
         current !== undefined && sameDay(current, day),
+        whenData(picker, dayDigits(date)),
       ),
-      whenData(picker, dayDigits(date)),
     );
+  }
+  if (current !== undefined) {
+    const date = addDays(current, 0);
+    if (
+      ![...near, ...weekends].some((day) => day.getTime() === date.getTime())
+    ) {
+      // Вне ближайших двух недель одного числа недостаточно.
+      nextRow(keyboard).add(
+        preset(
+          `${dayButtonLabel(date)}.${pad(current.month)}.${current.year}`,
+          true,
+          whenData(picker, dayDigits(date)),
+        ),
+      );
+    }
   }
   return withExit(keyboard, picker);
 }
@@ -194,11 +208,26 @@ export function timePresetKeyboard(
   for (const row of timePresets) {
     nextRow(keyboard);
     for (const time of row) {
-      keyboard.text(
-        marked(time, time === currentTime),
-        whenData(picker, `${digits}${time.replace(":", "")}`),
+      keyboard.add(
+        preset(
+          time,
+          time === currentTime,
+          whenData(picker, `${digits}${time.replace(":", "")}`),
+        ),
       );
     }
+  }
+  if (
+    currentTime !== undefined &&
+    !timePresets.flat().some((time) => time === currentTime)
+  ) {
+    nextRow(keyboard).add(
+      preset(
+        currentTime,
+        true,
+        whenData(picker, `${digits}${currentTime.replace(":", "")}`),
+      ),
+    );
   }
   nextRow(keyboard).text(otherDayLabel, whenData(picker));
   return withExit(keyboard, picker, digits);
@@ -208,10 +237,11 @@ export function timePresetKeyboard(
  * Экран выбора даты. `picked` — выбранный день: с ним экран спрашивает время.
  * `lead` — что стоит над вопросом: текущее значение или причина, по которой
  * прошлый выбор не принят; это текст, а не разметка. `current` — текущее
- * значение сходки: совпавший день или время отмечается «•» (PER-935).
+ * значение сходки: совпавший день или время отмечается «✓» и цветом (PER-956).
  */
 export function datePresetsScreen(view: {
   picker: DatePicker;
+  meetup: MeetupHeading;
   today: CommunityDay;
   picked?: { digits: string; day: CommunityDay } | undefined;
   lead?: string | undefined;
@@ -236,7 +266,7 @@ export function datePresetsScreen(view: {
   return {
     id: "date-presets",
     text: [
-      heading(publication ? "Публикация" : "Дата и время"),
+      submenuText(publication ? "Публикация" : "Дата и время", view.meetup),
       ...(lead === undefined || lead === "" ? [] : [escapeHtml(lead)]),
       ask,
     ].join("\n\n"),

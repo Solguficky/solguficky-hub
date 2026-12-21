@@ -191,6 +191,7 @@ import type {
   MeetupSummary,
   PendingAttendanceClaim,
 } from "../meetups/port.js";
+import { type FormattedText, formatting } from "../meetups/text.js";
 import type { NotificationCategory } from "../notifications/port.js";
 import {
   parseAnnouncementHtmlPreview,
@@ -231,7 +232,7 @@ import {
   descriptionEditText,
   descriptionHtml,
   descriptionLimit,
-  descriptionSourceText,
+  legacyDescription,
   visibleDescription,
 } from "./description-markup.js";
 import {
@@ -289,10 +290,12 @@ import {
   communityPostRef,
   communityRightsError,
   createAnnouncementPosts,
+  customEmojiRejected,
   isCommunitySupergroup,
   parseCommunityPostLink,
   postTooLongError,
   withCustomEmojiFallback,
+  withoutCustomEmoji,
 } from "./meetup-announcement.js";
 import {
   meetupStartLink,
@@ -541,6 +544,7 @@ import {
   exitToMeetups,
   finishData,
   heading,
+  type MeetupHeading,
   outcomeText,
   type Parent,
   pageSize,
@@ -551,7 +555,7 @@ import {
   refusalText,
   retryLabel,
   screenText,
-  subjectLine,
+  submenuText,
   toAttendees,
   toAttendeesManage,
   toCard,
@@ -622,6 +626,7 @@ import {
   type AnnouncementEntry,
   archiveScreen,
   cardScreen,
+  descriptionMessage,
   draftScreen,
   hiddenScreen,
   materialsScreen,
@@ -740,6 +745,7 @@ import {
   type ScreenPhoto,
   type ShownScreen,
   screenMark,
+  screenTag,
   showScreen,
 } from "./screens/show.js";
 import {
@@ -1156,6 +1162,7 @@ type PendingEditTextRetry = {
   chatId: number;
   messageId: number;
   body: string;
+  source: FormattedText;
   /** Готовый HTML поста с футером: повтор не пересобирает его заново. */
   postHtml: string;
   /** Момент правки: тот же во всех повторах одного действия (PER-958). */
@@ -1709,6 +1716,58 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
       .catch(() => {});
   }
   bot.use(async (ctx, next) => {
+    // У экранов и вопросов emoji могут быть и в шапке. Повторяем только
+    // явный отказ Telegram. Публичный пост имеет свой повтор и журнал.
+    ctx.api.config.use(async (prev, method, payload, signal) => {
+      const result = await prev(method, payload, signal);
+      if (
+        result.ok ||
+        !(screenTag in payload) ||
+        payload[screenTag] === "meetup-announcement-post" ||
+        !customEmojiRejected(result.description)
+      )
+        return result;
+      if (
+        "text" in payload &&
+        typeof payload.text === "string" &&
+        payload.text.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          { ...payload, text: withoutCustomEmoji(payload.text) },
+          signal,
+        );
+      if (
+        "caption" in payload &&
+        typeof payload.caption === "string" &&
+        payload.caption.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          { ...payload, caption: withoutCustomEmoji(payload.caption) },
+          signal,
+        );
+      if (
+        "rich_message" in payload &&
+        typeof payload.rich_message === "object" &&
+        payload.rich_message !== null &&
+        "html" in payload.rich_message &&
+        typeof payload.rich_message.html === "string" &&
+        payload.rich_message.html.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          {
+            ...payload,
+            rich_message: {
+              ...payload.rich_message,
+              html: withoutCustomEmoji(payload.rich_message.html),
+            },
+          },
+          signal,
+        );
+      return result;
+    });
     ctx.today = runtime.today ?? utcToday;
     ctx.communityTimeZone = runtime.communityTimeZone ?? "UTC";
     ctx.announceEnabled =
@@ -2119,6 +2178,7 @@ async function handleMessage(
         outcome = materialForbiddenOutcome(identity.person, pending.meetupId);
         return;
       }
+      const readHeading = headingReader(ctx, runtime, identity.person, useCase);
       if (pending.kind === "material-source") {
         const source = parseMaterialInput(ctx.message);
         if (source === undefined) {
@@ -2213,6 +2273,7 @@ async function handleMessage(
                 const token = uuidToToken(createUuidV7());
                 if (
                   !materialAlbums.put(albumKey, token, {
+                    meetup: current.meetup,
                     meetupId: pending.meetupId,
                     version: pending.version,
                     origin: pending.origin,
@@ -2232,18 +2293,21 @@ async function handleMessage(
                   );
                   return;
                 }
-                await ctx.reply(albumConfirmationHtml(titles, escapeHtml), {
-                  ...screenMark("material-confirm"),
-                  parse_mode: "HTML",
-                  reply_markup: materialConfirmationKeyboard(
-                    pending.origin,
-                    uuidToToken(pending.meetupId),
-                    token,
-                    pending.version,
-                    source,
-                    "Изменить названия",
-                  ),
-                });
+                await ctx.reply(
+                  albumConfirmationHtml(titles, escapeHtml, current.meetup),
+                  {
+                    ...screenMark("material-confirm"),
+                    parse_mode: "HTML",
+                    reply_markup: materialConfirmationKeyboard(
+                      pending.origin,
+                      uuidToToken(pending.meetupId),
+                      token,
+                      pending.version,
+                      source,
+                      "Изменить названия",
+                    ),
+                  },
+                );
                 await answered();
               } catch (cause) {
                 writeBoundary(
@@ -2306,6 +2370,7 @@ async function handleMessage(
           await answered();
           await sendMaterialConfirmation(
             ctx,
+            current.meetup,
             pending.meetupId,
             pending.version,
             `Фото ${nextPhotoNumber(current.meetup.materials)}`,
@@ -2325,6 +2390,7 @@ async function handleMessage(
           await answered();
           await sendMaterialConfirmation(
             ctx,
+            await readHeading(pending.meetupId),
             pending.meetupId,
             pending.version,
             caption.clipped,
@@ -2344,6 +2410,7 @@ async function handleMessage(
           await answered();
           await sendMaterialConfirmation(
             ctx,
+            await readHeading(pending.meetupId),
             pending.meetupId,
             pending.version,
             caption.title,
@@ -2380,8 +2447,14 @@ async function handleMessage(
             source,
             telegramUserId: pending.telegramUserId,
           },
-          titleQuestion,
+          submenuText(
+            "Название материала",
+            await readHeading(pending.meetupId),
+            escapeHtml(titleQuestion),
+          ),
           replyId,
+          undefined,
+          "HTML",
         );
         outcome = {
           level: "info",
@@ -2460,18 +2533,21 @@ async function handleMessage(
           };
           return;
         }
-        await ctx.reply(albumConfirmationHtml(updated.titles, escapeHtml), {
-          ...screenMark("material-confirm"),
-          parse_mode: "HTML",
-          reply_markup: materialConfirmationKeyboard(
-            updated.origin,
-            uuidToToken(updated.meetupId),
-            nextAlbumToken,
-            updated.version,
-            { kind: "file", fileId: "", fileKind: "photo" },
-            "Изменить названия",
-          ),
-        });
+        await ctx.reply(
+          albumConfirmationHtml(updated.titles, escapeHtml, updated.meetup),
+          {
+            ...screenMark("material-confirm"),
+            parse_mode: "HTML",
+            reply_markup: materialConfirmationKeyboard(
+              updated.origin,
+              uuidToToken(updated.meetupId),
+              nextAlbumToken,
+              updated.version,
+              { kind: "file", fileId: "", fileKind: "photo" },
+              "Изменить названия",
+            ),
+          },
+        );
         outcome = {
           level: "info",
           message: "material album titles updated",
@@ -2511,6 +2587,7 @@ async function handleMessage(
       await answered();
       await sendMaterialConfirmation(
         ctx,
+        await readHeading(pending.meetupId),
         pending.meetupId,
         pending.version,
         title,
@@ -2620,7 +2697,7 @@ async function handleMessage(
         pending.meetupId,
         current.meetup.version,
         checked.html,
-        current.meetup.title,
+        current.meetup,
       );
       await answered();
       outcome = {
@@ -2751,9 +2828,7 @@ async function handleMessage(
       const print = announcementPrintOfMessage(preview.value, preview.html);
       const confirmation = await ctx.reply(
         [
-          heading("Изменить текст анонса?"),
-          "",
-          subjectLine(meetupTitleLabel(target.meetup.title)),
+          submenuText("Изменить текст анонса?", target.meetup),
           "",
           escapeHtml(
             "Выше — новый текст поста. Бот заменит его в чате сообщества на месте, сохранив исходные подпись и кнопку, и новый пост не опубликует.",
@@ -4425,22 +4500,17 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      // Описание хранится HTML Telegram с разметкой ответа (PER-902). Когда
-      // вопрос показал блок исходника (PER-911), ответ — и копия без правок, и
-      // изменённый текст — читается как разметка (PER-935). Признак вопроса
-      // переживает рестарт, поэтому непустое поле черновика сохраняет
-      // оформление и после него. Без показанного исходника ответ переводится
-      // из текста и сущностей, как при создании.
       const description = pending.field === "description";
       // «Ввести время»: ответ — только время выбранного дня (PER-907), момент
       // собирается здесь и уходит форме в том же виде, что и написанный текст.
       let value = ctx.message.text;
-      if (description) {
-        value =
-          pending.sourceShown === true
-            ? descriptionEditText(ctx.message.text, ctx.message.entities)
-            : descriptionHtml(ctx.message.text, ctx.message.entities);
-      } else if (pending.day !== undefined) {
+      // Ответ на старый вопрос с исходником ещё может прийти после выкладки.
+      const legacy =
+        description && pending.sourceShown === true
+          ? legacyDescription(descriptionEditText(value, ctx.message.entities))
+          : undefined;
+      if (legacy !== undefined) value = legacy.text;
+      else if (pending.day !== undefined) {
         const time = parseTimeOfDay(ctx.message.text);
         if (time === undefined) {
           await refuseAnswer(ctx, questions, pending, timeFormatHint, replyId);
@@ -4455,12 +4525,7 @@ async function handleMessage(
         }
         value = momentOf(pending.day, time);
       }
-      // Предел — по видимому тексту: теги и сущности HTML в сообщение Telegram
-      // не идут. Так вставленный исходник с разметкой не отвергается зря.
-      if (
-        description &&
-        [...visibleDescription(value)].length > descriptionLimit
-      ) {
+      if (description && [...value].length > descriptionLimit) {
         await refuseAnswer(
           ctx,
           questions,
@@ -4483,6 +4548,9 @@ async function handleMessage(
           pending.mode === "edit" ? "update-meetup-field" : "set-meetup-field",
         field: pending.field,
         value,
+        ...(description || pending.field === "title"
+          ? { entities: legacy?.entities ?? formatting(ctx.message.entities) }
+          : {}),
         meetupId: pending.meetupId,
         ...(pending.fresh === undefined ? {} : { fresh: true as const }),
         ...rpcCall(ctx, useCase),
@@ -4779,6 +4847,23 @@ async function handleMessage(
   }
 }
 
+function headingReader(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  identity: Person,
+  useCase: ProductUseCase,
+) {
+  return async (meetupId: string): Promise<MeetupHeading> => {
+    const result = await runtime.dispatcher.execute({
+      identity,
+      intent: "view-meetup",
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    return result.kind === "meetup-card" ? result.meetup : { title: "Сходка" };
+  };
+}
+
 async function handleCallback(
   ctx: UpdateContext,
   runtime: BotRuntime,
@@ -4944,6 +5029,7 @@ async function handleCallback(
       return;
     }
     const person = identity.person;
+    const readHeading = headingReader(ctx, runtime, person, useCase);
     // Вход в управление и его пункты бот показывает по правам (ADR-064,
     // пункт 6), но старая кнопка остаётся в чате, а нажатие можно подделать.
     // Меню сервиса за собой не имеет, а вопрос отказал бы лишь после набора
@@ -5327,9 +5413,7 @@ async function handleCallback(
       const userId = ctx.from?.id ?? 0;
       const album = materialAlbums.peek(action.materialToken, meetupId, userId);
       if (album !== undefined) {
-        const currentList = album.titles
-          .map((title, index) => `${index + 1}. ${title}`)
-          .join("\n");
+        const currentList = album.titles.join("\n");
         await askQuestion(
           ctx,
           questions,
@@ -5342,7 +5426,14 @@ async function handleCallback(
             photoCount: album.photos.length,
             telegramUserId: userId,
           },
-          `Сейчас названия такие:\n${currentList}\n\nНапиши 1 строку — она станет основой («Название (1)», «Название (2)», …) — или ровно ${album.photos.length} строк через перенос, по одной на каждое фото.`,
+          submenuText(
+            "Названия фото",
+            album.meetup,
+            `Сейчас названия такие:\n<pre>${escapeHtml(currentList)}</pre>\n\nНапиши 1 строку — она станет основой («Название (1)», «Название (2)», …) — или ровно ${album.photos.length} строк через перенос, по одной на каждое фото.`,
+          ),
+          undefined,
+          undefined,
+          "HTML",
         );
         outcome = {
           level: "info",
@@ -5403,7 +5494,14 @@ async function handleCallback(
           source: single.source,
           telegramUserId: userId,
         },
-        `Как назвать фото в карточке? Сейчас: «${single.title}». Напиши новое название (до 200 символов).`,
+        submenuText(
+          "Название фото",
+          await readHeading(meetupId),
+          `Как назвать фото в карточке? Сейчас: <code>${escapeHtml(single.title)}</code>. Напиши новое название (до 200 символов).`,
+        ),
+        undefined,
+        undefined,
+        "HTML",
       );
       outcome = {
         level: "info",
@@ -5447,7 +5545,7 @@ async function handleCallback(
       }
       await showScreen(ctx, {
         id: "material-confirm",
-        text: albumConfirmationHtml(album.titles, escapeHtml),
+        text: albumConfirmationHtml(album.titles, escapeHtml, album.meetup),
         keyboard: materialConfirmationKeyboard(
           album.origin,
           uuidToToken(meetupId),
@@ -6004,7 +6102,14 @@ async function handleCallback(
             origin: action.origin,
             telegramUserId: ctx.from?.id ?? 0,
           },
-          "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+          submenuText(
+            "Добавить материал",
+            current.meetup,
+            "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+          ),
+          undefined,
+          undefined,
+          "HTML",
         );
       } else {
         const materialId = tokenToUuid(action.materialToken);
@@ -6024,6 +6129,7 @@ async function handleCallback(
           await showScreen(
             ctx,
             removeConfirmScreen({
+              meetup: current.meetup,
               token: action.token,
               origin: action.origin,
               materialToken: action.materialToken,
@@ -7071,6 +7177,8 @@ async function handleCallback(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup:
+            read.kind === "meetup-card" ? read.meetup : { title: "Сходка" },
           picker: { token: action.token, mode: action.mode },
           today: communityToday(ctx),
           picked: action.picked,
@@ -7119,13 +7227,22 @@ async function handleCallback(
         ctx,
         questions,
         pending,
-        origin === undefined
-          ? time
-            ? scheduleTimePrompt
-            : formPrompts.schedule
-          : time
-            ? publishMomentTimePrompt
-            : publishMomentPrompt,
+        submenuText(
+          origin === undefined ? "Дата и время" : "Публикация",
+          await readHeading(meetupId),
+          escapeHtml(
+            origin === undefined
+              ? time
+                ? scheduleTimePrompt
+                : formPrompts.schedule
+              : time
+                ? publishMomentTimePrompt
+                : publishMomentPrompt,
+          ),
+        ),
+        undefined,
+        undefined,
+        "HTML",
       );
       if (!(await deletePressed(ctx))) await clearCallbackKeyboard(ctx);
       outcome = {
@@ -7259,6 +7376,12 @@ async function handleCallback(
         outcome = target.outcome;
         return;
       }
+      const source = target.record.source;
+      if (source !== undefined)
+        await sendCurrent(
+          ctx,
+          descriptionHtml(source.text, source.entities, { customEmoji: true }),
+        );
       await askQuestion(
         ctx,
         questions,
@@ -7270,9 +7393,12 @@ async function handleCallback(
           version: target.meetup.version,
           telegramUserId: ctx.from?.id ?? 0,
         },
-        screenText(
+        submenuText(
           "Изменить текст",
-          `Пришли новый текст поста анонса сходки «${escapeHtml(meetupTitleLabel(target.meetup.title))}».`,
+          target.meetup,
+          source === undefined
+            ? "Исходный текст старого анонса не сохранён. Скопируй его из поста в чате и пришли с правками."
+            : "Пришли новый текст поста анонса.",
           "Бот заменит текст в чате сообщества на месте, сохранив исходные подпись и кнопку. Новый пост не публикуется, материал остаётся прежним.",
           "Я покажу предпросмотр и спрошу подтверждение.",
         ),
@@ -7412,7 +7538,12 @@ async function handleCallback(
           // (PER-940): список «Анонсы» показывает свежее начало.
           const committed =
             (await runtime.announcementPostsRegistry?.commitEdit(
-              withUpdatedPost(target.record, pending.body, pending.editedAt),
+              withUpdatedPost(
+                target.record,
+                pending.body,
+                pending.source,
+                pending.editedAt,
+              ),
               target.seq,
             )) ?? false;
           announcementEditFrames.delete(
@@ -7691,6 +7822,7 @@ async function handleCallback(
               chatId: target.ref.chatId,
               messageId: target.ref.messageId,
               body: preview.html,
+              source: preview.source,
               postHtml: postText,
               editedAt,
               keyboard: target.record.keyboard,
@@ -7718,7 +7850,12 @@ async function handleCallback(
             // Telegram уже держит этот текст — это подтверждённый успех повтора.
             const committed =
               (await runtime.announcementPostsRegistry?.commitEdit(
-                withUpdatedPost(target.record, preview.html, editedAt),
+                withUpdatedPost(
+                  target.record,
+                  preview.html,
+                  preview.source,
+                  editedAt,
+                ),
                 target.seq,
               )) ?? false;
             announcementEditFrames.delete(confirmKey);
@@ -7871,7 +8008,12 @@ async function handleCallback(
         }
         const committed =
           (await runtime.announcementPostsRegistry?.commitEdit(
-            withUpdatedPost(target.record, preview.html, editedAt),
+            withUpdatedPost(
+              target.record,
+              preview.html,
+              preview.source,
+              editedAt,
+            ),
             target.seq,
           )) ?? false;
         announcementEditFrames.delete(confirmKey);
@@ -8160,9 +8302,10 @@ async function handleCallback(
           meetupId: current.meetup.id,
           telegramUserId: ctx.from?.id ?? 0,
         },
-        screenText(
+        submenuText(
           "Новый анонс",
-          `Напиши текст анонса сходки «${escapeHtml(meetupTitleLabel(current.meetup.title))}».`,
+          current.meetup,
+          "Напиши текст анонса сходки.",
           "Бот опубликует его в чате сообщества от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это отдельный пост: прошлые анонсы он не заменит, а удалить его через бота нельзя — только в чате.",
           "Я покажу предпросмотр и спрошу подтверждение.",
         ),
@@ -8250,8 +8393,9 @@ async function handleCallback(
           key: action.key,
           telegramUserId: ctx.from?.id ?? 0,
         },
-        screenText(
+        submenuText(
           "Ссылка на пост",
+          await readHeading(tokenToUuid(action.token)),
           "Пришли ссылку на пост из чата сообщества вида https://t.me/c/…",
           "Я добавлю её материалом сходки и не буду публиковать пост заново.",
         ),
@@ -8285,7 +8429,14 @@ async function handleCallback(
       }
       const nonce = announcementKey();
       announcementPosts.setResendNonce(action.key, nonce);
-      await showScreen(ctx, announcementResendScreen({ ...action, nonce }));
+      await showScreen(
+        ctx,
+        announcementResendScreen({
+          ...action,
+          nonce,
+          meetup: await readHeading(tokenToUuid(action.token)),
+        }),
+      );
       outcome = {
         level: "info",
         message: "meetup announcement resend confirmation shown",
@@ -8324,7 +8475,7 @@ async function handleCallback(
           print: "00000",
         },
         useCase,
-        { body: stored.body, version: stored.version },
+        { body: stored.body, source: stored.source, version: stored.version },
       );
       return;
     }
@@ -9069,6 +9220,7 @@ function materialConfirmationKeyboard(
 
 async function sendMaterialConfirmation(
   ctx: UpdateContext,
+  meetup: MeetupHeading,
   meetupId: string,
   version: number,
   title: string,
@@ -9090,7 +9242,7 @@ async function sendMaterialConfirmation(
         : undefined,
     ),
   };
-  const text = materialConfirmationHtml(title, escapeHtml);
+  const text = materialConfirmationHtml(title, escapeHtml, meetup);
   if (source.kind === "message-link") {
     await ctx.reply(text, other);
   } else if (source.fileKind === "document") {
@@ -9102,6 +9254,7 @@ async function sendMaterialConfirmation(
 
 // Подтверждение удаления: исчезнет только привязка, оригинал остаётся.
 function removeConfirmScreen(confirm: {
+  meetup: MeetupHeading;
   token: string;
   origin: MaterialsOrigin;
   materialToken: string;
@@ -9111,7 +9264,7 @@ function removeConfirmScreen(confirm: {
   return {
     id: "material-remove-confirm",
     text: [
-      heading("Убрать материал?"),
+      submenuText("Убрать материал?", confirm.meetup),
       "",
       `${confirm.title === "" ? "Привязка" : `«${escapeHtml(confirm.title)}»`} исчезнет из сходки. Оригинал в Telegram останется на месте.`,
     ].join("\n"),
@@ -10905,7 +11058,7 @@ async function sendAnnouncementConfirmation(
   meetupId: string,
   version: number,
   html: string,
-  meetupTitle: string,
+  meetupTitle: MeetupHeading,
 ): Promise<void> {
   const preview = await withCustomEmojiFallback(
     html,
@@ -10914,7 +11067,7 @@ async function sendAnnouncementConfirmation(
   );
   const token = uuidToToken(meetupId);
   await ctx.reply(
-    `${heading("Опубликовать анонс?")}\n\n${subjectLine(meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это новый отдельный пост: он не заменит прошлые анонсы, а удалить его через бота нельзя — только в чате.")}`,
+    `${submenuText("Опубликовать анонс?", meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это новый отдельный пост: он не заменит прошлые анонсы, а удалить его через бота нельзя — только в чате.")}`,
     {
       reply_parameters: { message_id: preview.value.message_id },
       parse_mode: "HTML",
@@ -10988,13 +11141,16 @@ function announcementUnknownScreen(action: {
 
 /** Явное подтверждение новой отправки после проверки чата. */
 function announcementResendScreen(action: {
+  meetup: MeetupHeading;
   token: string;
   key: string;
   nonce: string;
 }): ShownScreen {
   return {
     id: "meetup-announcement-confirm",
-    text: outcomeText(
+    text: submenuText(
+      "Отправить заново?",
+      action.meetup,
       "Проверь чат ещё раз и подтверди отправку. Если пост там уже есть, второй появится рядом, а удалить его через бота нельзя — только в чате.",
     ),
     format: "HTML",
@@ -11067,12 +11223,14 @@ function inAnnouncementEditQueue<T>(
 function withUpdatedPost(
   record: AnnouncementPostRecord,
   html: string,
+  source: FormattedText,
   editedAt: number,
 ): AnnouncementPostRecord {
   const { preview: _previous, ...rest } = record;
   const preview = announcementPreview(html);
   return {
     ...rest,
+    source,
     editedAt,
     ...(preview === undefined ? {} : { preview }),
   };
@@ -11154,7 +11312,11 @@ async function publishMeetupAnnouncement(
   person: Person,
   action: { token: string; version: number; key: string; print: string },
   useCase: ProductUseCase,
-  options: { body?: string; version?: number } = {},
+  options: {
+    body?: string;
+    source?: FormattedText | undefined;
+    version?: number;
+  } = {},
 ): Promise<BoundaryOutcome> {
   const chat = runtime.communityChat;
   if (chat === undefined) {
@@ -11194,6 +11356,7 @@ async function publishMeetupAnnouncement(
   // Сохранённый номер поста или явная новая отправка не нуждаются в исходном
   // предпросмотре: кнопка повтора может прийти из нового сообщения.
   let body = options.body;
+  let source = options.source;
   if (knownPost === undefined && body === undefined) {
     if (unknown !== undefined) {
       await showScreen(ctx, announcementUnknownScreen(action));
@@ -11225,6 +11388,7 @@ async function publishMeetupAnnouncement(
       };
     }
     body = preview.html;
+    source = preview.source;
   }
   const current = await runtime.dispatcher.execute({
     identity: person,
@@ -11248,6 +11412,7 @@ async function publishMeetupAnnouncement(
         options.body,
         options.version ?? action.version,
         unknown?.publishedAt ?? (runtime.now ?? Date.now)(),
+        source,
       );
       await showScreen(ctx, announcementUnknownScreen(action));
     } else {
@@ -11395,7 +11560,13 @@ async function publishMeetupAnnouncement(
       // Исход отправки неизвестен: ответ Telegram мог потеряться после того,
       // как сервер принял пост. Автоматическая повторная отправка создала бы
       // второй пост, поэтому предлагаем проверить чат и привязать найденный.
-      posts.markUnknown(action.key, body ?? "", expectedVersion, attemptedAt);
+      posts.markUnknown(
+        action.key,
+        body ?? "",
+        expectedVersion,
+        attemptedAt,
+        source,
+      );
       await showScreen(ctx, announcementUnknownScreen(action));
       return {
         level: "warn",
@@ -11422,6 +11593,7 @@ async function publishMeetupAnnouncement(
       messageId,
       meetupId,
       signature: organizer,
+      source,
       keyboard: {
         text: "Открыть сходку",
         url: meetupStartLink(ctx.me.username, meetupId),
@@ -19640,6 +19812,15 @@ function pastScheduleDigits(value: MeetupSchedule): string {
   return `${pad(value.day)}${pad(value.month)}${pad(value.year, 4)}${pad(value.hours)}${pad(value.minutes)}`;
 }
 
+async function sendCurrent(ctx: UpdateContext, html: string) {
+  await withCustomEmojiFallback(html, (text) =>
+    ctx.reply(text, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    }),
+  );
+}
+
 async function renderFormResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
@@ -19664,6 +19845,7 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: result.meetup,
           picker: {
             token: uuidToToken(result.meetup.id),
             mode: result.kind === "edit-ask" ? "e" : "c",
@@ -19701,43 +19883,34 @@ async function renderFormResult(
       await refuseAnswer(ctx, questions, pending, result.error);
       return;
     }
-    // Название, место и описание показывают текущее значение копируемым
-    // блоком (PER-911) и на правке, и в непустом поле черновика (PER-935);
-    // пустое поле создания и дата спрашиваются как прежде.
-    const fieldValue =
-      result.field === "schedule" ? "" : result.meetup[result.field];
-    if (
-      result.field !== "schedule" &&
-      (result.kind === "edit-ask" || fieldValue !== "")
-    ) {
-      const source =
-        result.field === "description"
-          ? descriptionSourceText(fieldValue)
-          : fieldValue;
-      const question = meetupFieldEditQuestion(
-        result.field,
-        fieldValue,
-        source,
-      );
-      await askQuestion(
+    const field = result.field;
+    const meetup = result.meetup;
+    const value = field === "schedule" ? "" : meetup[field];
+    if (field === "description" && value !== "")
+      await sendCurrent(ctx, descriptionMessage(meetup));
+    if (field === "title" && meetup.titleEntities?.length)
+      await sendCurrent(
         ctx,
-        questions,
-        question.sourceShown === true
-          ? { ...pending, sourceShown: true }
-          : pending,
-        question.text,
-        undefined,
-        undefined,
-        question.format,
+        descriptionHtml(value, meetup.titleEntities, { customEmoji: true }),
       );
-      return;
-    }
-    const ask = formPrompts[result.field];
+    const question =
+      field !== "schedule" && (result.kind === "edit-ask" || value !== "")
+        ? meetupFieldEditQuestion(field, value)
+        : escapeHtml(formPrompts[field]);
+    const step = {
+      title: "Название",
+      venue: "Место",
+      description: "Описание",
+      schedule: "Дата и время",
+    }[field];
     await askQuestion(
       ctx,
       questions,
       pending,
-      result.kind === "edit-ask" ? `Сейчас: ${currentValue}\n${ask}` : ask,
+      submenuText(step, meetup, question),
+      undefined,
+      undefined,
+      "HTML",
     );
     return;
   }
@@ -19751,13 +19924,12 @@ async function renderFormResult(
       stored.venue,
       // Экран конфликта экранирует строки целиком: описание идёт видимым
       // текстом, без тегов (PER-902).
-      visibleDescription(stored.description),
+      stored.descriptionEntities?.length
+        ? stored.description
+        : visibleDescription(stored.description),
       ...(result.input === undefined
         ? []
-        : [
-            "",
-            `Твоё значение: ${result.field === "description" ? visibleDescription(result.input) : result.input}`,
-          ]),
+        : ["", `Твоё значение: ${result.input}`]),
     ];
     // Публикация выбирается повторно по обновлённым данным: кнопки снова
     // несут снимок, который человек только что видел.
@@ -19780,6 +19952,7 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: stored,
           picker: {
             token: uuidToToken(stored.id),
             mode: result.editing === true ? "e" : "c",
@@ -19816,7 +19989,7 @@ async function renderFormResult(
     const value = formatLocalMoment(result.schedule);
     await showScreen(ctx, {
       id: "past-date-confirm",
-      text: `${heading("Сохранить прошедшую дату?")}\n\nДата ${value} уже прошла. Сходка с этой датой сразу уйдёт в архив и не появится в «Сходках».`,
+      text: `${submenuText("Сохранить прошедшую дату?", result.meetup)}\n\nДата ${value} уже прошла. Сходка с этой датой сразу уйдёт в архив и не появится в «Сходках».`,
       // «Нет» задаёт вопрос о дате заново: человек чаще ошибся в дате, чем
       // передумал её менять.
       keyboard: confirmKeyboard({
@@ -19905,6 +20078,7 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: result.meetup,
           picker: {
             token: uuidToToken(result.meetup.id),
             mode: origin === "draft" ? "d" : "p",
@@ -19936,7 +20110,14 @@ async function renderFormResult(
       ctx,
       questions,
       pending,
-      `${current}${publishMomentPrompt}`,
+      submenuText(
+        "Публикация",
+        result.meetup,
+        escapeHtml(current + publishMomentPrompt),
+      ),
+      undefined,
+      undefined,
+      "HTML",
     );
     return;
   }
@@ -20853,8 +21034,21 @@ async function askQuestion(
     cancelLabel,
     questionData(stepOf(pending), pending.telegramUserId),
   );
+  const editing =
+    pending.kind === "meetup"
+      ? pending.fresh === undefined
+      : [
+          "publish-moment",
+          "material-source",
+          "material-title",
+          "material-rename-album",
+          "material-rename-single",
+          "meetup-announcement-body",
+          "meetup-announcement-link",
+          "edit-material-text-body",
+        ].includes(pending.kind);
   const prompt = await ctx.reply(text, {
-    ...screenMark("question"),
+    ...screenMark(editing ? "meetup-edit-question" : "question"),
     ...(format === undefined ? {} : { parse_mode: format }),
     reply_markup: {
       force_reply: true,

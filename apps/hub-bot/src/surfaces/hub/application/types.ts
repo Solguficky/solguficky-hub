@@ -362,6 +362,7 @@ export type ExecuteRequest =
       intent: "set-meetup-field";
       field: FormField;
       value: string;
+      entities?: MeetupSnapshot["titleEntities"];
       meetupId: string;
       // Название новой сходки с кнопки «Создать сходку»: сходку рождает этот
       // ответ (прогон 14.10, №14).
@@ -378,6 +379,7 @@ export type ExecuteRequest =
       intent: "update-meetup-field";
       field: FormField;
       value: string;
+      entities?: MeetupSnapshot["titleEntities"];
       meetupId: string;
       confirmedPast?: true;
       requestId?: string;

@@ -26,7 +26,11 @@ import type {
   MeetupSnapshot,
   MeetupSummary,
 } from "../../meetups/port.js";
-import { plainDescription, richDescription } from "../description-markup.js";
+import {
+  descriptionHtml,
+  plainDescription,
+  richDescription,
+} from "../description-markup.js";
 import { uuidToToken } from "../meetup-deep-link.js";
 import { telegramTextLimit } from "../notification-message.js";
 import {
@@ -61,6 +65,7 @@ import {
   screenText,
   subjectLine,
   submenuText,
+  titleHtml,
   toArchive,
   toCard,
   toHidden,
@@ -140,7 +145,7 @@ function listLine(
   today: CommunityDay,
   marks?: string | readonly string[],
 ): string {
-  const title = escapeHtml(meetupTitleLabel(meetup.title));
+  const title = titleHtml(meetup);
   const list =
     marks === undefined ? [] : typeof marks === "string" ? [marks] : marks;
   const tail = list.length === 0 ? "" : ` (${list.join(", ")})`;
@@ -380,6 +385,19 @@ function contactName(
   return `@${escapeHtml(contact.telegramUsername)}`;
 }
 
+export function descriptionMessage(meetup: MeetupSnapshot) {
+  return meetup.descriptionEntities?.length
+    ? descriptionHtml(meetup.description, meetup.descriptionEntities, {
+        customEmoji: true,
+      })
+    : plainDescription(meetup.description);
+}
+
+function renderDescription(meetup: MeetupSnapshot, presentation: string) {
+  const html = descriptionMessage(meetup);
+  return presentation === "rich" ? richDescription(html) : html;
+}
+
 /**
  * Строки карточки без заголовка и материалов: статус, люди, когда, где и
  * описание. Текст уже экранирован. Видимость — «видна» или «скрыта» — в
@@ -439,13 +457,9 @@ function cardLines(
     ),
     "",
     ...(extensions.length === 0 ? [] : [...extensions, ""]),
-    // Описание хранится HTML Telegram (PER-902): rich-карточка раскладывает
-    // его строками и блоками, плоская берёт как есть.
     meetup.description === ""
       ? emptyDescription
-      : presentation === "rich"
-        ? richDescription(meetup.description)
-        : plainDescription(meetup.description),
+      : renderDescription(meetup, presentation),
   ];
 }
 
@@ -687,7 +701,7 @@ export function cardScreen(view: CardView): ShownScreen {
   // либо файл, и с файлом оно перестало бы правиться на месте.
   const photos =
     presentation === "rich" && view.posters !== false ? posters(meetup) : [];
-  const title = escapeHtml(meetupTitleLabel(meetup.title));
+  const title = titleHtml(meetup);
   // Подсказка о подписке стоит под карточкой. Автору и организатору из
   // состава её нет: сообщения организатора этой сходки — их собственные
   // (прогон 14.10, №101).
@@ -823,7 +837,7 @@ export function draftScreen(view: {
       // `d` — источник вопроса: «Отмена» под ним вернёт на черновик.
       `v1:manage:publish-later:${token}:d`,
     );
-  const title = escapeHtml(meetupTitleLabel(meetup.title));
+  const title = titleHtml(meetup);
   const facts = cardLines(meetup, undefined, today, true, presentation);
   // Список материалов — в тексте черновика, но не за пределом сообщения:
   // описание до 3000 знаков и длинные названия материалов не должны ронять
@@ -946,7 +960,7 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   // открывается в «Материалах» (PER-937, находка внешнего ревью).
   const baseLength = submenuText(
     "Управление",
-    meetupTitleLabel(meetup.title),
+    meetup,
     state,
     facts.join("\n"),
   ).length;
@@ -954,7 +968,7 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
     id: "meetup-manage",
     text: submenuText(
       "Управление",
-      meetupTitleLabel(meetup.title),
+      meetup,
       state,
       [
         ...facts,
@@ -1104,7 +1118,7 @@ export function meetupAnnouncementsScreen(view: {
   }
   return {
     id: "meetup-announcements",
-    text: submenuText("Анонсы", meetupTitleLabel(meetup.title), ...body),
+    text: submenuText("Анонсы", meetup, ...body),
     keyboard: withNav(keyboard, toMeetupManage(token)),
     format: "HTML",
   };
@@ -1136,7 +1150,7 @@ export function meetupAnnouncementScreen(view: {
     id: "meetup-announcement",
     text: submenuText(
       "Анонс",
-      meetupTitleLabel(meetup.title),
+      meetup,
       date === undefined
         ? `Пост №${view.number} в чате сообщества.`
         : `Пост в чате сообщества от ${date}.`,
@@ -1168,7 +1182,7 @@ export function meetupEditScreen(meetup: MeetupSnapshot): ShownScreen {
     id: "meetup-edit",
     text: submenuText(
       "Редактировать",
-      meetupTitleLabel(meetup.title),
+      meetup,
       "Выбери поле: бот покажет текущее значение и спросит новое.",
     ),
     keyboard: withNav(
@@ -1299,7 +1313,7 @@ export function meetupStatusScreen(
     id: "meetup-status",
     text: submenuText(
       "Статус и публикация",
-      meetupTitleLabel(meetup.title),
+      meetup,
       manageStateLine(meetup),
       meetup.publishAt === undefined
         ? undefined
@@ -1484,7 +1498,7 @@ export function materialsScreen(
     id: "materials",
     text: submenuText(
       pagedTitle("Материалы", page),
-      meetupTitleLabel(meetup.title),
+      meetup,
       meetup.materials.length === 0
         ? "Пока ничего не прикреплено."
         : page.items

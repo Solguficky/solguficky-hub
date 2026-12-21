@@ -5,6 +5,7 @@ import {
   materialCaptionCandidate,
   materialTitleLimit,
 } from "./material-input.js";
+import { type MeetupHeading, submenuText } from "./screens/kit.js";
 
 const PhotoInput = z.object({
   photo: z
@@ -163,9 +164,11 @@ export function parseAlbumTitlesInput(
 export function albumConfirmationHtml(
   titles: readonly string[],
   escapeHtml: (value: string) => string,
+  meetup: MeetupHeading,
 ): string {
-  const list = titles
-    .map((title, index) => `${index + 1}. ${escapeHtml(title)}`)
-    .join("\n");
-  return `<b>Прикрепить альбом?</b>\n\nФотографий: ${titles.length}\n${list}`;
+  return submenuText(
+    "Прикрепить альбом?",
+    meetup,
+    `Фотографий: ${titles.length}\n<pre>${escapeHtml(titles.join("\n"))}</pre>`,
+  );
 }

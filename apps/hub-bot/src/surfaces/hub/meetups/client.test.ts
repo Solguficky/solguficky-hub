@@ -7,6 +7,7 @@ import {
   MeetupMaterialFileKind,
   MeetupMaterialSchema,
   MeetupVisibility,
+  TextEntityKind,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
 import {
   AcknowledgeClaimedAttendanceResponseSchema,
@@ -255,6 +256,59 @@ describe("Meetups client", () => {
 
     await expect(meetups.get(person, "meetup-id")).resolves.toEqual({
       kind: "not-found",
+    });
+  });
+
+  it("maps UTF-16 spans in both directions", async () => {
+    const rpc = rpcWithList(vi.fn());
+    const wire = {
+      kind: TextEntityKind.CUSTOM_EMOJI,
+      offset: 1,
+      length: 2,
+      customEmojiId: "123",
+    };
+    const pre = {
+      kind: TextEntityKind.PRE,
+      offset: 0,
+      length: 3,
+      language: "ts",
+    };
+    rpc.changeMeetupAttributes.mockResolvedValue(
+      create(MeetupSnapshotSchema, {
+        id: "meetup-id",
+        title: "A🎲",
+        titleEntities: [wire],
+        description: "foo",
+        descriptionEntities: [pre],
+        lifecycle: MeetupLifecycle.PLANNED,
+        visibility: MeetupVisibility.HIDDEN,
+        version: 8n,
+      }),
+    );
+    const titleEntities = [
+      {
+        type: "custom_emoji" as const,
+        offset: 1,
+        length: 2,
+        custom_emoji_id: "123",
+      },
+    ];
+    const descriptionEntities = [
+      { type: "pre" as const, offset: 0, length: 3, language: "ts" },
+    ];
+    const result = await createMeetupsAdapter(rpc).changeAttributes(person, {
+      ...storedMeetup(7),
+      title: "A🎲",
+      titleEntities,
+      description: "foo",
+      descriptionEntities,
+    });
+    expect(rpc.changeMeetupAttributes.mock.calls[0]?.[0]).toMatchObject({
+      titleEntities: [wire],
+      descriptionEntities: [pre],
+    });
+    expect(result).toMatchObject({
+      meetup: { titleEntities, descriptionEntities },
     });
   });
 
