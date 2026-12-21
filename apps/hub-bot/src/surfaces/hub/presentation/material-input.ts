@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MeetupMaterialSource } from "../meetups/port.js";
+import { type MeetupHeading, submenuText } from "./screens/kit.js";
 
 const FileSchema = z.object({ file_id: z.string().min(1) });
 const MaterialInputSchema = z.object({
@@ -268,8 +269,13 @@ export function parseMaterialInput(
 export function materialConfirmationHtml(
   title: string,
   escapeHtml: (value: string) => string,
+  meetup: MeetupHeading,
 ): string {
-  return `<b>${confirmationQuestion}</b>\n\nНазвание: ${escapeHtml(title)}`;
+  return submenuText(
+    confirmationQuestion,
+    meetup,
+    `Название: ${escapeHtml(title)}`,
+  );
 }
 
 export function materialConfirmationText(title: string): string {
@@ -282,10 +288,13 @@ export function parseMaterialConfirmation(
   const parsed = ConfirmationSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   const label = parsed.data.caption ?? parsed.data.text;
-  if (label === undefined || !label.startsWith(confirmationPrefix)) {
-    return undefined;
-  }
-  const title = label.slice(confirmationPrefix.length).trim();
+  // Подтверждения до PER-956 не содержат второй строки.
+  const title =
+    label
+      ?.match(
+        /^Прикрепить материал\?(?:\n[^\n]+)?\n\nНазвание: ([\s\S]+)$/,
+      )?.[1]
+      ?.trim() ?? "";
   if (title === "") return undefined;
   const document = parsed.data.document;
   if (document !== undefined) {

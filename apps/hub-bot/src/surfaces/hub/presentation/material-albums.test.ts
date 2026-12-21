@@ -22,6 +22,7 @@ describe("material album drafts", () => {
     expect(
       albums.put("group", "token", {
         meetupId: "m",
+        meetup: { title: "Сходка" },
         version: 1,
         origin: "card",
         telegramUserId: 1,
@@ -69,6 +70,7 @@ describe("material album drafts", () => {
     const photo = { fileId: "one", uniqueId: "one", messageId: 1 };
     const album = {
       meetupId: "m",
+      meetup: { title: "Сходка" },
       version: 1,
       origin: "card" as const,
       telegramUserId: 1,

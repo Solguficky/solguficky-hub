@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { checkAnnouncementText } from "../../../core/notifications/organizer-announcement.js";
 import { fingerprint } from "../application/fingerprint.js";
+import { type FormattedText, formatting } from "../meetups/text.js";
 import { announcementHtml } from "./meetup-announcement.js";
 import { announcementTextLead } from "./screens/auction-announcement.js";
 
@@ -35,6 +36,7 @@ const EntitySchema = z.object({
   type: z.string(),
   offset: z.number().int().nonnegative(),
   length: z.number().int().nonnegative(),
+  language: z.string().optional(),
   url: z.string().optional(),
   custom_emoji_id: z.string().optional(),
 });
@@ -85,6 +87,7 @@ export function parsePreviewText(
 }
 
 export type AnnouncementHtmlPreview = {
+  source: FormattedText;
   html: string;
   messageId: number;
   sentAt: number;
@@ -109,7 +112,12 @@ export function parseAnnouncementHtmlPreview(
   if (checked.kind !== "ok") return undefined;
   const html = announcementHtml(text, preview.entities ?? []);
   return fingerprint(html) === print
-    ? { html, messageId: preview.message_id, sentAt: preview.date * 1000 }
+    ? {
+        html,
+        source: { text, entities: formatting(preview.entities) },
+        messageId: preview.message_id,
+        sentAt: preview.date * 1000,
+      }
     : undefined;
 }
 

@@ -1359,7 +1359,7 @@ describe("presentation adapter", () => {
     )?.[0];
     if (callback === undefined) throw new Error("album callback missing");
     expect(String(confirmation.payload.text)).toContain(
-      "1. Афиша (1)\n2. Афиша (2)\n3. Афиша (3)",
+      "<pre>Афиша (1)\nАфиша (2)\nАфиша (3)</pre>",
     );
     expect(meetup.materials).toHaveLength(0);
     await bot.handleUpdate(
@@ -1544,7 +1544,7 @@ describe("presentation adapter", () => {
       sendMessageText(call)?.includes("Прикрепить альбом?"),
     );
     expect(sendMessageText(firstConfirm)).toContain(
-      "1. Фото 1\n2. Фото 2\n3. Фото 3",
+      "<pre>Фото 1\nФото 2\nФото 3</pre>",
     );
     const renameData = JSON.stringify(firstConfirm?.payload).match(
       /v1:md:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
@@ -1593,7 +1593,7 @@ describe("presentation adapter", () => {
       reply_markup?: unknown;
     };
     expect(restoredPayload.text).toContain("Прикрепить альбом?");
-    expect(restoredPayload.text).toContain("1. Фото 1\n2. Фото 2\n3. Фото 3");
+    expect(restoredPayload.text).toContain("<pre>Фото 1\nФото 2\nФото 3</pre>");
     expect(JSON.stringify(restoredPayload.reply_markup)).toContain("v1:md:ca:");
     expect(JSON.stringify(restoredPayload.reply_markup)).toContain(
       "Изменить названия",
@@ -1613,7 +1613,7 @@ describe("presentation adapter", () => {
       sendMessageText(call)?.includes("Прикрепить альбом?"),
     );
     expect(sendMessageText(baseConfirm)).toContain(
-      "1. Зал (1)\n2. Зал (2)\n3. Зал (3)",
+      "<pre>Зал (1)\nЗал (2)\nЗал (3)</pre>",
     );
 
     // 3. Ровно N строк -> индивидуальные имена по порядку и сохранение 1-в-1.
@@ -1636,7 +1636,7 @@ describe("presentation adapter", () => {
       sendMessageText(call)?.includes("Прикрепить альбом?"),
     );
     expect(sendMessageText(finalConfirm)).toContain(
-      "1. Вход\n2. Сцена\n3. Бар",
+      "<pre>Вход\nСцена\nБар</pre>",
     );
     const finalPayload = finalConfirm?.payload as {
       text: string;
@@ -2329,7 +2329,7 @@ describe("presentation adapter", () => {
 
   // PER-957: инструкция прикрепления — одна строка и не повторяет название
   // сходки.
-  it("asks for a material in one line without the meetup title", async () => {
+  it("asks for a material under the meetup title", async () => {
     const meetup = publishedMeetup();
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
@@ -2345,10 +2345,9 @@ describe("presentation adapter", () => {
       (question?.payload as { text?: string } | undefined)?.text,
     );
     expect(text).toBe(
-      "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+      "<b>Добавить материал</b>\n<i>Настолки</i>\n\nПришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
     );
-    expect(text).not.toContain(meetup.title);
-    expect(text).not.toContain("\n");
+    expect(text).toContain(meetup.title);
   });
 
   it("passes a confirmed file id to Meetups", async () => {
@@ -7754,7 +7753,7 @@ describe("confirmations", () => {
     );
 
     expect(calls.at(-1)?.payload).toMatchObject({
-      text: "<b>Убрать материал?</b>\n\n«Афиша» исчезнет из сходки. Оригинал в Telegram останется на месте.",
+      text: "<b>Убрать материал?</b>\n<i>Настолки</i>\n\n«Афиша» исчезнет из сходки. Оригинал в Telegram останется на месте.",
     });
     expect(keyboardOf(calls.at(-1))).toEqual([
       [
@@ -9722,7 +9721,7 @@ describe("deferred publication frames", () => {
 
     const question = calls.findLast((call) => call.method === "sendMessage");
     expect(question?.payload).toMatchObject({
-      text: "Где встречаемся?",
+      text: "<b>Место</b>\n<i>Без названия</i>\n\nГде встречаемся?",
       reply_markup: {
         force_reply: true,
         inline_keyboard: [
@@ -9766,7 +9765,14 @@ describe("deferred publication frames", () => {
     it("keeps the answer's formatting and shows it on the draft card", async () => {
       const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
         request.intent === "set-meetup-field"
-          ? { kind: "draft", meetup: { ...draft, description: request.value } }
+          ? {
+              kind: "draft",
+              meetup: {
+                ...draft,
+                description: request.value,
+                descriptionEntities: request.entities ?? [],
+              },
+            }
           : { kind: "meetup-card", meetup: draft },
       );
       const { bot, calls } = createHarness(resolvedIdentity("admin"), {
@@ -9803,8 +9809,17 @@ describe("deferred publication frames", () => {
       )?.[0];
       expect(answer).toMatchObject({
         field: "description",
-        value:
-          '<b>Берём игры</b>, правила <a href="https://example.org/rules">тут</a>\n<blockquote>До встречи!</blockquote>',
+        value: text,
+        entities: [
+          { type: "bold", offset: 0, length: 10 },
+          {
+            type: "text_link",
+            offset: 20,
+            length: 3,
+            url: "https://example.org/rules",
+          },
+          { type: "blockquote", offset: 24, length: 11 },
+        ],
       });
       const card = calls.findLast((call) => call.method === "sendRichMessage");
       const html = (
@@ -9871,32 +9886,35 @@ describe("deferred publication frames", () => {
         callbackUpdate(`v1:manage:draft:${draftToken}:description`),
       );
       const question = calls.findLast((call) => call.method === "sendMessage");
-      expect(question?.payload).toMatchObject({
+      expect(sentMessages(calls).at(-2)?.payload).toMatchObject({
+        text: filled.description,
         parse_mode: "HTML",
-        text: expect.stringContaining(
-          "<pre>&lt;b&gt;Свои&lt;/b&gt; игры\n&lt;blockquote&gt;и чай&lt;/blockquote&gt;</pre>",
-        ),
       });
+      expect(sendMessageText(question)).toBe(
+        "<b>Описание</b>\n<i>Без названия</i>\n\nНовое описание сходки?",
+      );
 
-      const edited = "<b>Свои</b> игры\n<blockquote>и чай в 20:00</blockquote>";
+      const edited = "Свои игры\nи чай в 20:00";
       await bot.handleUpdate(
         replyUpdate({
           text: edited,
           fromId: 42,
           replyMessageId: lastQuestionId(calls),
           replyFromId: 1,
-          entities: [{ type: "pre", offset: 0, length: edited.length }],
+          entities: [{ type: "bold", offset: 0, length: 4 }],
         }),
       );
       const answer = execute.mock.calls.find(
         ([request]) => request.intent === "set-meetup-field",
       )?.[0];
-      expect(answer).toMatchObject({ field: "description", value: edited });
+      expect(answer).toMatchObject({
+        field: "description",
+        value: edited,
+        entities: [{ type: "bold", offset: 0, length: 4 }],
+      });
     });
 
-    // Ревью CodeRabbit: признак показанного исходника едет в кнопке вопроса,
-    // поэтому ответ на черновик остаётся разметкой и после рестарта процесса.
-    it("keeps a draft description source across a restart", async () => {
+    it("keeps a draft description and its entities across a restart", async () => {
       const filled = { ...draft, description: "<b>Свои</b> игры" };
       const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
         request.intent === "set-meetup-field"
@@ -9921,7 +9939,7 @@ describe("deferred publication frames", () => {
       const restarted = createHarness(resolvedIdentity("admin"), { execute });
       await restarted.bot.init();
 
-      const edited = "<b>Свои</b> игры и чай";
+      const edited = "Свои игры и чай";
       await restarted.bot.handleUpdate(
         replyUpdate({
           text: edited,
@@ -9998,7 +10016,9 @@ describe("deferred publication frames", () => {
       const question = calls.findLast((call) => call.method === "sendMessage");
       const text = sendMessageText(question);
       expect(text).not.toContain("<pre>");
-      expect(text).toContain("слишком длинное");
+      expect(sendMessageText(sentMessages(calls).at(-2))).toBe(
+        filled.description,
+      );
 
       await bot.handleUpdate(
         replyUpdate({
@@ -10033,10 +10053,8 @@ describe("deferred publication frames", () => {
 
       const question = calls.findLast((call) => call.method === "sendMessage");
       expect(question?.payload).toMatchObject({
-        text:
-          "Новое описание сходки?\n" +
-          "нажми, чтобы скопировать:\n" +
-          "<pre>&lt;b&gt;Свои&lt;/b&gt; игры &amp;amp; чай</pre>",
+        text: "<b>Описание</b>\n<i>Настолки</i>\n\nНовое описание сходки?",
+
         parse_mode: "HTML",
       });
     });
@@ -10059,15 +10077,24 @@ describe("deferred publication frames", () => {
       await bot.handleUpdate(
         callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
       );
-      const question = calls.findLast((call) => call.method === "sendMessage");
-      const text = sendMessageText(question);
-      // То, что человек скопировал одним нажатием: видимый текст блока `<pre>`.
-      const copied = meetup.description;
-      expect(text).toContain(`<pre>${escapeHtml(copied)}</pre>`);
+      expect(sendMessageText(sentMessages(calls).at(-2))).toBe(
+        meetup.description,
+      );
+      const copied = "Свои игры тут";
+      const entities = [
+        { type: "bold" as const, offset: 0, length: 4 },
+        {
+          type: "text_link" as const,
+          offset: 10,
+          length: 3,
+          url: "https://example.org/rules",
+        },
+      ];
 
       await bot.handleUpdate(
         replyUpdate({
           text: copied,
+          entities,
           fromId: 42,
           replyMessageId: lastQuestionId(calls),
           replyFromId: 1,
@@ -10076,10 +10103,14 @@ describe("deferred publication frames", () => {
       const answer = execute.mock.calls.find(
         ([request]) => request.intent === "update-meetup-field",
       )?.[0];
-      expect(answer).toMatchObject({ field: "description", value: copied });
+      expect(answer).toMatchObject({
+        field: "description",
+        value: copied,
+        entities,
+      });
     });
 
-    it("takes an edited source back with its markup and without an extra code block", async () => {
+    it("keeps literal tags inside a native pre entity", async () => {
       const meetup = {
         ...publishedMeetup(),
         description: "<b>Свои</b> игры\n<blockquote>и чай в 19:00</blockquote>",
@@ -10096,8 +10127,6 @@ describe("deferred publication frames", () => {
       await bot.handleUpdate(
         callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
       );
-      // Desktop копирует блок `<pre>` сообщением с сущностью `pre` на весь
-      // текст: это обёртка вставки, а не оформление.
       const edited = "<b>Свои</b> игры\n<blockquote>и чай в 20:00</blockquote>";
       await bot.handleUpdate(
         replyUpdate({
@@ -10145,7 +10174,7 @@ describe("deferred publication frames", () => {
       });
     });
 
-    it("escapes a line that does not fold into markup", async () => {
+    it("stores an unmatched tag as plain text", async () => {
       const meetup = { ...publishedMeetup(), description: "Берём свои игры" };
       const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
         kind: "meetup-card",
@@ -10172,12 +10201,51 @@ describe("deferred publication frames", () => {
       )?.[0];
       expect(answer).toMatchObject({
         field: "description",
-        value: "&lt;b&gt;текст",
+        value: "<b>текст",
       });
     });
   });
 
   describe("meetup field edit questions", () => {
+    it("retries the question without the custom emoji rejected in its heading", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        title: "🎲",
+        titleEntities: [
+          {
+            type: "custom_emoji" as const,
+            offset: 0,
+            length: 2,
+            custom_emoji_id: "1",
+          },
+        ],
+      };
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      const reject = vi.fn(() => ({
+        ok: false as const,
+        error_code: 400,
+        description: "CUSTOM_EMOJI_INVALID",
+      }));
+      bot.api.config.use((prev, method, payload, signal) =>
+        "text" in payload && String(payload.text).includes("<tg-emoji ")
+          ? Promise.resolve(reject())
+          : prev(method, payload, signal),
+      );
+      await bot.init();
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:venue`),
+      );
+      expect(reject).toHaveBeenCalledOnce();
+      expect(sendMessageText(sentMessages(calls).at(-1))).toContain(
+        "<b>Место</b>\n<i>🎲</i>",
+      );
+    });
+
     it("asks «Добавь …» without a value block for an empty field", async () => {
       const meetup = { ...publishedMeetup(), venue: "", description: "" };
       const execute = vi
@@ -10194,7 +10262,7 @@ describe("deferred publication frames", () => {
       const descriptionQuestion = sendMessageText(
         calls.findLast((call) => call.method === "sendMessage"),
       );
-      expect(descriptionQuestion).toBe("Добавь короткое описание сходки.");
+      expect(descriptionQuestion).toContain("Добавь короткое описание сходки.");
 
       await bot.handleUpdate(
         callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:venue`),
@@ -10202,7 +10270,7 @@ describe("deferred publication frames", () => {
       const venueQuestion = sendMessageText(
         calls.findLast((call) => call.method === "sendMessage"),
       );
-      expect(venueQuestion).toBe("Добавь место встречи?");
+      expect(venueQuestion).toContain("Добавь место встречи?");
       expect(venueQuestion).not.toContain("<code>");
     });
 
@@ -10314,7 +10382,7 @@ describe("deferred publication frames", () => {
         payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
       });
       expect(labels(dayScreen)).toEqual([
-        ["чт 1", "пт 2", "•сб 3", "вс 4"],
+        ["чт 1", "пт 2", "✓ сб 3", "вс 4"],
         ["сб 10", "вс 11"],
         ["Ввести дату"],
         ["Отмена"],
@@ -10330,7 +10398,7 @@ describe("deferred publication frames", () => {
       });
       expect(labels(timeScreen)?.[1]).toEqual([
         "19:00",
-        "•19:30",
+        "✓ 19:30",
         "20:00",
         "21:00",
       ]);
@@ -10385,7 +10453,7 @@ describe("deferred publication frames", () => {
         method: "editMessageText",
         payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
       });
-      expect(labels(screen)?.[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
+      expect(labels(screen)?.[0]).toEqual(["чт 1", "пт 2", "✓ сб 3", "вс 4"]);
 
       // Нажатие дня не теряет «Сейчас» и отметку времени (PER-935).
       await bot.handleUpdate(
@@ -10398,7 +10466,7 @@ describe("deferred publication frames", () => {
       });
       expect(labels(timeScreen)?.[1]).toEqual([
         "19:00",
-        "•19:30",
+        "✓ 19:30",
         "20:00",
         "21:00",
       ]);
@@ -10410,7 +10478,12 @@ describe("deferred publication frames", () => {
         method: "editMessageText",
         payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
       });
-      expect(labels(dayScreen)?.[0]).toEqual(["чт 1", "пт 2", "•сб 3", "вс 4"]);
+      expect(labels(dayScreen)?.[0]).toEqual([
+        "чт 1",
+        "пт 2",
+        "✓ сб 3",
+        "вс 4",
+      ]);
     });
 
     it("asks the date as text from the other date button", async () => {
@@ -10427,14 +10500,16 @@ describe("deferred publication frames", () => {
       );
 
       // Экран выбора уступает место вопросу: он удаляется, вопрос приходит новым.
-      expect(execute).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "view-meetup" }),
+      );
       expect(
         calls.find((call) => call.method === "deleteMessage")?.payload,
       ).toMatchObject({ message_id: 9 });
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
         payload: {
-          text: "Когда встречаемся? Напиши дату и время: ДД.ММ.ГГГГ ЧЧ:ММ",
+          text: "<b>Дата и время</b>\n<i>Без названия</i>\n\nКогда встречаемся? Напиши дату и время: ДД.ММ.ГГГГ ЧЧ:ММ",
           reply_markup: {
             force_reply: true,
             inline_keyboard: [
@@ -10720,7 +10795,7 @@ describe("deferred publication frames", () => {
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
         payload: {
-          text: "Во сколько встречаемся? Напиши время: ЧЧ:ММ",
+          text: "<b>Дата и время</b>\n<i>Сходка</i>\n\nВо сколько встречаемся? Напиши время: ЧЧ:ММ",
           reply_markup: {
             force_reply: true,
             inline_keyboard: [
@@ -10887,7 +10962,9 @@ describe("deferred publication frames", () => {
 
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
-        payload: { text: "Во сколько встречаемся? Напиши время: ЧЧ:ММ" },
+        payload: {
+          text: "<b>Дата и время</b>\n<i>Сходка</i>\n\nВо сколько встречаемся? Напиши время: ЧЧ:ММ",
+        },
       });
     });
 
@@ -10924,7 +11001,7 @@ describe("deferred publication frames", () => {
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
         payload: {
-          text: "Во сколько опубликовать? Напиши время: ЧЧ:ММ",
+          text: "<b>Публикация</b>\n<i>Настолки</i>\n\nВо сколько опубликовать? Напиши время: ЧЧ:ММ",
           reply_markup: {
             force_reply: true,
             inline_keyboard: [
@@ -11023,7 +11100,9 @@ describe("deferred publication frames", () => {
       await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}:title`));
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
-        payload: { text: "Как называется сходка?" },
+        payload: {
+          text: "<b>Название</b>\n<i>Без названия</i>\n\nКак называется сходка?",
+        },
       });
 
       await bot.handleUpdate(

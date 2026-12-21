@@ -125,12 +125,14 @@ describe("material photos", () => {
     });
   });
 
-  it("formats album confirmation HTML with numbered planned titles", () => {
-    const html = albumConfirmationHtml(["А < Б", "В"], (s) =>
-      s.replaceAll("<", "&lt;"),
+  it("formats album confirmation HTML with copyable planned titles", () => {
+    const html = albumConfirmationHtml(
+      ["А < Б", "В"],
+      (s) => s.replaceAll("<", "&lt;"),
+      { title: "Зал" },
     );
     expect(html).toBe(
-      "<b>Прикрепить альбом?</b>\n\nФотографий: 2\n1. А &lt; Б\n2. В",
+      "<b>Прикрепить альбом?</b>\n<i>Зал</i>\n\nФотографий: 2\n<pre>А &lt; Б\nВ</pre>",
     );
   });
 });

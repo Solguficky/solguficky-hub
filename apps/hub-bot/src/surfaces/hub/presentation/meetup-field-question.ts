@@ -24,51 +24,13 @@ const emptyPrompts: Record<EditableMeetupField, string> = {
 // билетов (auction-raffle-winner.ts).
 const copyHint = "нажми, чтобы скопировать:";
 
-// Bot API принимает текст сообщения до 4096 знаков после разбора разметки
-// (entry-screen.ts). Считаем по итоговой HTML-строке — это запас и под сущности,
-// которые Telegram разберёт, и под клавиатуру вопроса.
-const questionMessageLimit = 4096;
-
-export type MeetupFieldQuestion = {
-  text: string;
-  // Блок исходника показан целиком: ответ на описание читается как разметка
-  // (PER-935), в том числе после рестарта процесса.
-  sourceShown?: true;
-  format?: "HTML";
-};
-
-// Слишком длинный исходник не показывается усечённым: вернуть такой блок без
-// правок значило бы заменить полное описание его началом (ревью CodeRabbit).
-const descriptionTooLong =
-  "Описание слишком длинное, чтобы показать его здесь целиком. Пришли новое описание — или сократи текущее.";
-
-/**
- * Текст вопроса правки поля. Пустое поле получает только «Добавь …», без блока
- * значения; непустое — копируемый блок `<code>` для названия и места и `<pre>`
- * для описания. `source` — неэкранированный исходник, показанный человеку.
- */
+// Лимит Telegram относится к видимому тексту. Оставляем место шапке,
+// сокращаем само значение до экранирования, чтобы не рассечь &amp;.
 export function meetupFieldEditQuestion(
   field: EditableMeetupField,
   value: string,
-  source: string,
-): MeetupFieldQuestion {
-  if (value === "") return { text: emptyPrompts[field] };
-  const tag = field === "description" ? "pre" : "code";
-  const prefix = `${escapeHtml(filledPrompts[field])}\n${escapeHtml(copyHint)}\n<${tag}>`;
-  const suffix = `</${tag}>`;
-  const budget = questionMessageLimit - prefix.length - suffix.length;
-  const escaped = escapeHtml(source);
-  if (field === "description" && escaped.length > budget) {
-    return {
-      text: `${escapeHtml(filledPrompts[field])}\n${escapeHtml(descriptionTooLong)}`,
-      format: "HTML",
-    };
-  }
-  const shown = truncate(escaped, budget);
-  return {
-    text: `${prefix}${shown}${suffix}`,
-    // Признак нужен только описанию: остальные поля хранятся простой строкой.
-    ...(field === "description" ? { sourceShown: true as const } : {}),
-    format: "HTML",
-  };
+): string {
+  if (value === "") return emptyPrompts[field];
+  if (field === "description") return filledPrompts[field];
+  return `${filledPrompts[field]}\n${copyHint}\n<code>${escapeHtml(truncate(value, 3000))}</code>`;
 }

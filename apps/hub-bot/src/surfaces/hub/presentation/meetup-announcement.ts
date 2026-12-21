@@ -4,6 +4,7 @@ import { uuidV7Of } from "../../../core/uuid-v7.js";
 import { checkBroadcastBody } from "../application/broadcasts.js";
 import { fingerprint } from "../application/fingerprint.js";
 import { type CommunityDay, communityLocalTime } from "../community-time.js";
+import type { FormattedText } from "../meetups/text.js";
 import {
   descriptionHtml,
   previewDescription,
@@ -78,13 +79,13 @@ export function withoutCustomEmoji(html: string): string {
  * `ENTITY_CUSTOM_EMOJI_INVALID`, `PREMIUM_ACCOUNT_REQUIRED`), поэтому смотрим
  * на описание, а не на одно значение.
  */
-export function customEmojiError(cause: unknown): boolean {
-  return (
-    cause instanceof GrammyError &&
-    /(?:custom[ _-]?emoji|tg-emoji|tg:\/\/emoji|emoji-id|premium_account_required)/i.test(
-      cause.description,
-    )
+export function customEmojiRejected(description: string): boolean {
+  return /(?:custom[ _-]?emoji|tg-emoji|tg:\/\/emoji|emoji-id|premium_account_required)/i.test(
+    description,
   );
+}
+export function customEmojiError(cause: unknown): boolean {
+  return cause instanceof GrammyError && customEmojiRejected(cause.description);
 }
 
 /**
@@ -250,6 +251,11 @@ export function announcementPostText(
  * проверяем видимый текст с футером и пометкой правки, а разметка остаётся в
  * посте.
  */
+function plainBlocks(html: string) {
+  return withoutCustomEmoji(html)
+    .replace(/<pre><code class="language-[a-zA-Z0-9_+#.-]+">/g, "<pre>")
+    .replaceAll("</code></pre>", "</pre>");
+}
 export function announcementFits(
   organizer: string,
   html: string,
@@ -257,7 +263,7 @@ export function announcementFits(
 ): boolean {
   const footer = announcementFooter(organizer, options).visible;
   return (
-    `${visibleDescription(withoutCustomEmoji(html))}\n\n${footer}`.length <=
+    `${visibleDescription(plainBlocks(html))}\n\n${footer}`.length <=
     telegramTextLimit
   );
 }
@@ -271,7 +277,7 @@ export function announcementFits(
 export const announcementPreviewLimit = 45;
 
 export function announcementPreview(html: string): string | undefined {
-  const line = previewDescription(withoutCustomEmoji(html))
+  const line = previewDescription(plainBlocks(html))
     .split(/\r?\n/)
     .map((each) => each.replace(/\s+/g, " ").trim())
     .find((each) => each !== "");
@@ -379,6 +385,7 @@ type AnnouncementRecord =
   | {
       kind: "unknown";
       body: string;
+      source?: FormattedText | undefined;
       version: number;
       publishedAt?: number;
       nonce?: string;
@@ -386,6 +393,7 @@ type AnnouncementRecord =
 
 export type UnknownAnnouncement = {
   body: string;
+  source?: FormattedText | undefined;
   version: number;
   publishedAt?: number;
   nonce?: string;
@@ -416,6 +424,7 @@ export type AnnouncementPosts = {
     body: string,
     version: number,
     publishedAt?: number,
+    source?: FormattedText,
   ): void;
   unknown(key: string): UnknownAnnouncement | undefined;
   setResendNonce(key: string, nonce: string): void;
@@ -459,10 +468,11 @@ export function createAnnouncementPosts(limit = 1_000): AnnouncementPosts {
         ...(record.preview === undefined ? {} : { preview: record.preview }),
       };
     },
-    markUnknown(key, body, version, publishedAt) {
+    markUnknown(key, body, version, publishedAt, source) {
       put(key, {
         kind: "unknown",
         body,
+        source,
         version,
         ...(publishedAt === undefined ? {} : { publishedAt }),
       });
@@ -472,6 +482,7 @@ export function createAnnouncementPosts(limit = 1_000): AnnouncementPosts {
       return record?.kind === "unknown"
         ? {
             body: record.body,
+            source: record.source,
             version: record.version,
             ...(record.publishedAt === undefined
               ? {}

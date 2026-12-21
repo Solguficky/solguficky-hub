@@ -1,5 +1,6 @@
 import type { RpcMetadata } from "../../../core/rpc-metadata.js";
 import type { Person } from "../application/types.js";
+import type { TextEntity } from "./text.js";
 
 export type MeetupCalendarDate = {
   year: number;
@@ -33,6 +34,8 @@ export type MeetupSnapshot = {
   // карточка спрашивает у Identity отдельно (PER-404).
   author: string;
   title: string;
+  titleEntities?: TextEntity[];
+  descriptionEntities?: TextEntity[];
   description: string;
   venue: string;
   schedule?: MeetupSchedule;
@@ -64,6 +67,7 @@ export type MeetupSnapshot = {
 export type MeetupSummary = {
   id: string;
   title: string;
+  titleEntities?: TextEntity[];
   schedule?: MeetupCalendarDate;
   // Скрытую сходку Meetups отдаёт только автору, людям из состава и
   // администратору (ADR-022, ADR-076, п. 9):

@@ -3,12 +3,35 @@ import {
   descriptionEditText,
   descriptionHtml,
   descriptionSourceText,
+  legacyDescription,
   plainDescription,
   richDescription,
   visibleDescription,
 } from "./description-markup.js";
 
 describe("description markup", () => {
+  it("retains expandable quotes and code language in rich paragraphs", () => {
+    const html = descriptionHtml("abc\ndef", [
+      { type: "expandable_blockquote", offset: 0, length: 3 },
+      { type: "pre", offset: 4, length: 3, language: "ts" },
+    ]);
+    expect(richDescription(html)).toContain(
+      "<blockquote expandable>abc</blockquote>",
+    );
+    expect(richDescription(html)).toContain(
+      '<pre><code class="language-ts">def</code></pre>',
+    );
+  });
+  it("migrates a legacy answer without counting tags or encoded characters", () => {
+    expect(
+      legacyDescription('🎲 &amp; <a href="https://e.org">тут</a>'),
+    ).toEqual({
+      text: "🎲 & тут",
+      entities: [
+        { type: "text_link", url: "https://e.org", offset: 5, length: 3 },
+      ],
+    });
+  });
   it("turns supported entities into Telegram HTML and drops the rest", () => {
     expect(
       descriptionHtml("жирно курсив @owl код", [

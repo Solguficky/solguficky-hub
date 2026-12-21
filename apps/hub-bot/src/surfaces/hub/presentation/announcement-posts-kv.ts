@@ -3,6 +3,7 @@ import { connect, type NatsConnection } from "@nats-io/transport-node";
 import { z } from "zod";
 import { natsConnectOptions } from "../../../core/delivery/index.js";
 import type { Logger } from "../../../core/logging.js";
+import { formattedTextSchema } from "../meetups/text.js";
 
 function reportRegistryFailure(
   logger: Logger,
@@ -26,6 +27,7 @@ export const announcementPostsBucket = (service: string): string =>
   `${service}-announcement-posts`;
 
 const RecordSchema = z.object({
+  source: formattedTextSchema.optional(),
   chatId: z.number().int(),
   messageId: z.number().int(),
   meetupId: z.string().min(1),

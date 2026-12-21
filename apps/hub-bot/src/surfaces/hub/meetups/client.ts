@@ -9,6 +9,8 @@ import {
   MeetupMaterialFileKind,
   MeetupVisibility,
   type Schedule,
+  TextEntityKind,
+  type TextEntity as WireEntity,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
 import {
   MeetupsService,
@@ -40,6 +42,7 @@ import type {
   MeetupSummary,
   Meetups,
 } from "./port.js";
+import { formatting, type TextEntity } from "./text.js";
 
 type MeetupsRpc = Pick<
   Client<typeof MeetupsService>,
@@ -292,6 +295,10 @@ export function createMeetupsAdapter(
               expectedVersion: BigInt(meetup.version),
               title: meetup.title,
               description: meetup.description,
+              titleEntities: (meetup.titleEntities ?? []).map(wireEntity),
+              descriptionEntities: (meetup.descriptionEntities ?? []).map(
+                wireEntity,
+              ),
               venue: meetup.venue,
               kind: "",
               calendarLink: "",
@@ -602,6 +609,41 @@ function fromMaterialSource(source: MeetupMaterialSource) {
       };
 }
 
+const kinds = {
+  bold: TextEntityKind.BOLD,
+  italic: TextEntityKind.ITALIC,
+  underline: TextEntityKind.UNDERLINE,
+  strikethrough: TextEntityKind.STRIKETHROUGH,
+  spoiler: TextEntityKind.SPOILER,
+  code: TextEntityKind.CODE,
+  pre: TextEntityKind.PRE,
+  blockquote: TextEntityKind.BLOCKQUOTE,
+  expandable_blockquote: TextEntityKind.EXPANDABLE_BLOCKQUOTE,
+  text_link: TextEntityKind.TEXT_LINK,
+  custom_emoji: TextEntityKind.CUSTOM_EMOJI,
+} satisfies Record<TextEntity["type"], TextEntityKind>;
+
+function wireEntity(entity: TextEntity) {
+  return {
+    kind: kinds[entity.type],
+    offset: entity.offset,
+    length: entity.length,
+    url: entity.type === "text_link" ? entity.url : "",
+    language: entity.type === "pre" ? (entity.language ?? "") : "",
+    customEmojiId: entity.type === "custom_emoji" ? entity.custom_emoji_id : "",
+  };
+}
+
+function spans(entities: readonly WireEntity[] = []) {
+  return formatting(
+    entities.map((entity) => ({
+      ...entity,
+      type: TextEntityKind[entity.kind]?.toLowerCase(),
+      custom_emoji_id: entity.customEmojiId,
+    })),
+  );
+}
+
 function toSummary(
   value: Awaited<
     ReturnType<MeetupsRpc["listVisibleMeetups"]>
@@ -610,6 +652,9 @@ function toSummary(
   const summary: MeetupSummary = {
     id: value.id,
     title: value.title,
+    ...(value.titleEntities?.length
+      ? { titleEntities: spans(value.titleEntities) }
+      : {}),
     visibility: toVisibility(value.visibility),
   };
   const date = scheduleDate(value.schedule);
@@ -676,7 +721,13 @@ function toSnapshot(
     id: value.id,
     author: value.author,
     title: value.title,
+    ...(value.titleEntities?.length
+      ? { titleEntities: spans(value.titleEntities) }
+      : {}),
     description: value.description,
+    ...(value.descriptionEntities?.length
+      ? { descriptionEntities: spans(value.descriptionEntities) }
+      : {}),
     venue: value.venue,
     lifecycle: toLifecycle(value.lifecycle),
     visibility: toVisibility(value.visibility),
