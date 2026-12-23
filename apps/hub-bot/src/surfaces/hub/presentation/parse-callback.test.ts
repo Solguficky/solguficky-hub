@@ -96,7 +96,11 @@ import {
   questionData,
   traceCallback,
 } from "./parse-callback.js";
-import { attendeesManageData, attendeesViewData } from "./screens/kit.js";
+import {
+  attendeesManageData,
+  attendeesRemoveData,
+  attendeesViewData,
+} from "./screens/kit.js";
 import {
   addAttendeeBoundData,
   askAttendeeSearchData,
@@ -2611,6 +2615,14 @@ describe("meetup attendees callbacks", () => {
         attendeesManageData(token, 3),
         { kind: "meetup-attendees-manage", token, page: 3 },
       ],
+      [
+        attendeesRemoveData(token),
+        { kind: "meetup-attendees-remove", token, page: 0 },
+      ],
+      [
+        attendeesRemoveData(token, 2),
+        { kind: "meetup-attendees-remove", token, page: 2 },
+      ],
       [askAttendeeSearchData(token), { kind: "ask-attendee-search", token }],
       [
         askAttendeeUsernameData(token),
@@ -2625,8 +2637,35 @@ describe("meetup attendees callbacks", () => {
         { kind: "remove-attendee-bound", token, person: personToken },
       ],
       [
+        removeAttendeeBoundData(token, personToken, 2),
+        {
+          kind: "remove-attendee-bound",
+          token,
+          person: personToken,
+          page: 2,
+        },
+      ],
+      [
         removeAttendeeUnboundData(token, maxUsername),
         { kind: "remove-attendee-unbound", token, username: maxUsername },
+      ],
+      [
+        removeAttendeeUnboundData(token, maxUsername, 2),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: maxUsername,
+          page: 2,
+        },
+      ],
+      [
+        removeAttendeeUnboundData(token, "alice_1", 27),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: "alice_1",
+          page: 27,
+        },
       ],
     ];
 
@@ -2658,8 +2697,12 @@ describe("meetup attendees callbacks", () => {
       `v1:at:r:short`,
       `v1:at:ab:${token}:short`,
       `v1:at:rb:${token}`,
+      `v1:at:rb:${token}:${personToken}:abc`,
       `v1:at:u:${token}:UpperCase`,
       `v1:at:u:${token}:${"a".repeat(33)}`,
+      `v1:at:u:${token}:aliceA1`,
+      `v1:at:rm:short`,
+      `v1:at:rm:${token}:abc`,
       `v1:at:x:${token}`,
     ]) {
       expect(parseCallback(broken)).toEqual({ kind: "malformed" });

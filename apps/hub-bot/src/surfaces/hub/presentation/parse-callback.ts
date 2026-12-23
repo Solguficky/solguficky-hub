@@ -196,7 +196,6 @@ export const removableUsernamePattern = /^[A-Za-z0-9_]{1,32}$/;
 // Ник непривязанного пришедшего в `callback_data` (ADR-088, п. 1; PER-959):
 // строгий нижний регистр без `@`, до 32 символов.
 export const normalizedUsernamePattern = /^[a-z0-9_]{1,32}$/;
-const NormalizedUsernameSchema = z.string().regex(normalizedUsernamePattern);
 
 // Место в списке состава (PER-547): фильтр и страница. Карточка человека и
 // действия с неё несут его, чтобы «‹ Состав» вернул на ту же страницу.
@@ -340,18 +339,31 @@ type PlainAction =
   // (без токена, только номер), `r` — «Вернуться в состав», `m` — правка из
   // «Управления», `s` — вопрос поиска участников, `n` — вопрос добавления по
   // нику, `ab` — добавить найденного участника, `rb` — убрать привязанного,
-  // `u` — убрать непривязанного по нику.
+  // `u` — убрать непривязанного по нику, `rm` — подэкран «Убрать из состава»
+  // (необязательная страница); у `rb` и `u` необязательная страница —
+  // хвост списка, с которого нажато удаление.
   | { kind: "meetup-attendees"; token: string; page: number }
   | { kind: "decline-own-attendance"; token: string }
   | { kind: "decline-claimed-attendance"; token: string }
   | { kind: "attendance-claim-page"; page: number }
   | { kind: "return-own-attendance"; token: string }
   | { kind: "meetup-attendees-manage"; token: string; page: number }
+  | { kind: "meetup-attendees-remove"; token: string; page: number }
   | { kind: "ask-attendee-search"; token: string }
   | { kind: "ask-attendee-username"; token: string }
   | { kind: "add-attendee-bound"; token: string; person: string }
-  | { kind: "remove-attendee-bound"; token: string; person: string }
-  | { kind: "remove-attendee-unbound"; token: string; username: string }
+  | {
+      kind: "remove-attendee-bound";
+      token: string;
+      person: string;
+      page?: number;
+    }
+  | {
+      kind: "remove-attendee-unbound";
+      token: string;
+      username: string;
+      page?: number;
+    }
   // Отказанные: токен — заявки, а не человека; страница — куда вернуть список.
   // Очередь называет домен кнопки: `cm` — сообщество, `aq` — аукцион.
   | { kind: "refused-applications"; queue: ApplicationQueue; page: number }
@@ -4316,17 +4328,42 @@ function parseOrganizers(parts: readonly string[]): CallbackAction {
   }
 }
 
-// Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962):
+// Состав пришедших на сходку (ADR-088, пп. 2–5; PER-962; PER-973):
 // `v` — просмотр с карточки (опциональная страница), `d` — «Я не был»,
 // `cl` — «Я не был» на экране привязки по нику (PER-963), `cp` — его страница
 // (первый сегмент — номер, а не токен), `r` — «Вернуться в состав», `m` — экран
-// правки (опциональная страница), `s` — вопрос поиска участников, `n` — вопрос
-// ввода ника, `ab` — добавить привязанного, `rb` — убрать привязанного,
-// `u` — убрать непривязанного по нормализованному нику (до 63 байт).
+// правки (опциональная страница), `rm` — подэкран «Убрать из состава»
+// (опциональная страница), `s` — вопрос поиска участников, `n` — вопрос
+// ввода ника, `ab` — добавить привязанного, `rb` — убрать привязанного
+// (необязательная страница), `u` — убрать непривязанного по нормализованному
+// нику (до 63 байт, страница — хвостом заглавных букв, до 64 байт).
+function parseAttendeeUnboundUsername(
+  segment: string | undefined,
+): { username: string; page: number } | undefined {
+  if (segment === undefined) return undefined;
+  if (normalizedUsernamePattern.test(segment)) {
+    return { username: segment, page: 0 };
+  }
+  const match = /^([a-z0-9_]{1,32})([A-Z]{1,3})$/.exec(segment);
+  if (match === null) return undefined;
+  const username = match[1] ?? "";
+  const suffix = match[2] ?? "";
+  // Страница хвостом — биективная база 26: A=1, Z=26, AA=27.
+  let page = 0;
+  for (const char of suffix) {
+    page = page * 26 + (char.charCodeAt(0) - 64);
+  }
+  return normalizedUsernamePattern.test(username) && page > 0
+    ? { username, page }
+    : undefined;
+}
+
 function parseAttendees(parts: readonly string[]): CallbackAction {
   const malformed = { kind: "malformed" } as const;
   const [, , verb, first, second, ...rest] = parts;
-  if (rest.length > 0) return malformed;
+  if (rest.length > 0 && !(verb === "rb" && rest.length === 1)) {
+    return malformed;
+  }
   if (verb === "cp") {
     const page = PageSchema.safeParse(first);
     if (second !== undefined || !page.success) return malformed;
@@ -4334,34 +4371,49 @@ function parseAttendees(parts: readonly string[]): CallbackAction {
   }
   const token = TokenSchema.safeParse(first);
   if (!token.success) return malformed;
-  if (verb === "v" || verb === "m") {
+  if (verb === "v" || verb === "m" || verb === "rm") {
     const page =
       second === undefined
         ? { success: true as const, data: 0 }
         : PageSchema.safeParse(second);
     if (!page.success) return malformed;
-    return verb === "v"
-      ? { kind: "meetup-attendees", token: token.data, page: page.data }
-      : { kind: "meetup-attendees-manage", token: token.data, page: page.data };
+    if (verb === "v") {
+      return { kind: "meetup-attendees", token: token.data, page: page.data };
+    }
+    return verb === "m"
+      ? { kind: "meetup-attendees-manage", token: token.data, page: page.data }
+      : { kind: "meetup-attendees-remove", token: token.data, page: page.data };
   }
   if (verb === "ab" || verb === "rb") {
     const person = TokenSchema.safeParse(second);
     if (!person.success) return malformed;
-    return verb === "ab"
-      ? { kind: "add-attendee-bound", token: token.data, person: person.data }
-      : {
-          kind: "remove-attendee-bound",
-          token: token.data,
-          person: person.data,
-        };
+    if (verb === "ab") {
+      return {
+        kind: "add-attendee-bound",
+        token: token.data,
+        person: person.data,
+      };
+    }
+    const page =
+      rest.length === 0
+        ? { success: true as const, data: 0 }
+        : PageSchema.safeParse(rest[0]);
+    if (!page.success) return malformed;
+    return {
+      kind: "remove-attendee-bound",
+      token: token.data,
+      person: person.data,
+      ...(page.data === 0 ? {} : { page: page.data }),
+    };
   }
   if (verb === "u") {
-    const username = NormalizedUsernameSchema.safeParse(second);
-    if (!username.success) return malformed;
+    const parsed = parseAttendeeUnboundUsername(second);
+    if (parsed === undefined) return malformed;
     return {
       kind: "remove-attendee-unbound",
       token: token.data,
-      username: username.data,
+      username: parsed.username,
+      ...(parsed.page === 0 ? {} : { page: parsed.page }),
     };
   }
   if (second !== undefined) return malformed;
