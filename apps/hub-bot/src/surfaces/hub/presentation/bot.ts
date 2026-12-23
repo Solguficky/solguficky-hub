@@ -649,6 +649,8 @@ import {
   askAttendeeUsernameData,
   attendanceClaimScreen,
   attendanceClaimTitleLabel,
+  attendeeAddedOutcome,
+  attendeeCountOf,
   attendeeDeclinedBySelfText,
   attendeeSearchFailedText,
   attendeeSearchInvalidText,
@@ -658,6 +660,7 @@ import {
   attendeesManageScreen,
   attendeesOutcomeScreen,
   attendeesPreconditionUnknownText,
+  attendeesRemoveScreen,
   attendeesScreen,
   attendeesSearchScreen,
   attendeeUsernameFailedText,
@@ -4351,10 +4354,10 @@ async function handleMessage(
       if (added.kind === "meetup-attendees") {
         await showScreen(ctx, {
           ...attendeesOutcomeScreen({
-            outcome:
-              found.kind === "bound"
-                ? "Участник добавлен в состав. Ник совпал с профилем участника сообщества — строка сразу привязана."
-                : "Человек добавлен по нику. Когда он откроет бот сообщества, строка привяжется к его профилю.",
+            outcome: attendeeAddedOutcome(
+              found.kind,
+              attendeeCountOf(added.attendees),
+            ),
             subject: `@${found.normalizedUsername}`,
             parent: toAttendeesManage(token),
             action: {
@@ -9787,6 +9790,7 @@ type AttendeesAction = Extract<
       | "attendance-claim-page"
       | "return-own-attendance"
       | "meetup-attendees-manage"
+      | "meetup-attendees-remove"
       | "ask-attendee-search"
       | "ask-attendee-username"
       | "add-attendee-bound"
@@ -9802,6 +9806,7 @@ const attendeesActionKinds: readonly AttendeesAction["kind"][] = [
   "attendance-claim-page",
   "return-own-attendance",
   "meetup-attendees-manage",
+  "meetup-attendees-remove",
   "ask-attendee-search",
   "ask-attendee-username",
   "add-attendee-bound",
@@ -10449,6 +10454,28 @@ async function handleAttendeesAction(
       );
       return ok("meetup attendees manage sent");
     }
+    case "meetup-attendees-remove": {
+      const resolved = await resolveAttendeeUsernames(
+        ctx,
+        runtime,
+        person,
+        meetupId,
+        current.attendees,
+        useCase,
+      );
+      await showScreen(
+        ctx,
+        attendeesRemoveScreen({
+          meetup: current.meetup,
+          attendees: current.attendees,
+          viewerId: person.identityId,
+          usernames: resolved.usernames,
+          identityDegraded: resolved.identityDegraded,
+          requestedPage: action.page,
+        }),
+      );
+      return ok("meetup attendees remove sent");
+    }
     case "ask-attendee-search":
     case "ask-attendee-username": {
       if (current.meetup.lifecycle === "cancelled") {
@@ -10726,7 +10753,7 @@ async function handleAttendeesAction(
             viewerId: person.identityId,
             usernames: resolved.usernames,
             identityDegraded: resolved.identityDegraded,
-            requestedPage: 0,
+            requestedPage: action.page ?? 0,
           }),
         );
         return ok("attendee removed");
@@ -21808,6 +21835,7 @@ function callbackUseCase(
     | "attendance-claim-page"
     | "return-own-attendance"
     | "meetup-attendees-manage"
+    | "meetup-attendees-remove"
     | "ask-attendee-search"
     | "ask-attendee-username"
     | "add-attendee-bound"
@@ -21880,6 +21908,7 @@ function callbackUseCase(
     case "attendance-claim-page":
     case "return-own-attendance":
     case "meetup-attendees-manage":
+    case "meetup-attendees-remove":
     case "ask-attendee-search":
     case "ask-attendee-username":
     case "add-attendee-bound":

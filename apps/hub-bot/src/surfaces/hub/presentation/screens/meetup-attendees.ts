@@ -14,6 +14,7 @@ import {
 } from "../parse-callback.js";
 import {
   attendeesManageData,
+  attendeesRemoveData,
   attendeesViewData,
   bullet,
   buttonText,
@@ -38,14 +39,14 @@ import { meetupTitleLabel } from "./meetup.js";
 import type { ShownScreen } from "./show.js";
 
 // Состав пришедших на сходку (ADR-088, пп. 2–5; решения D-2 и D-4 эпика
-// PER-898; PER-962):
+// PER-898; PER-962; PER-973):
 // - просмотр `meetup-attendees` (открывается с карточки сходки) показывает
 //   привязанных участников («ты», `@ник`, нейтральную подпись без ника) и
 //   непривязанных по нику, а самому участнику — «Я не был» / «Вернуться в
 //   состав»;
 // - правка `meetup-attendees-manage` (открывается из «Управления» сходкой)
-//   позволяет организатору сходки и администратору искать участников бота,
-//   добавлять по Telegram-нику и убирать строки.
+//   показывает размер состава и контекст сходки, ведёт в поиск участников,
+//   добавление по нику и отдельный подэкран удаления `meetup-attendees-remove`.
 
 /** «Я не был» на экране просмотра: 29 байт. */
 export function declineOwnAttendanceData(token: string): string {
@@ -85,20 +86,42 @@ export function addAttendeeBoundData(
   return `v1:at:ab:${token}:${personToken}`;
 }
 
-/** Удаление привязанной строки на экране правки: 54 байта. */
+/** Удаление привязанной строки на экране правки: 54–59 байт. */
 export function removeAttendeeBoundData(
   token: string,
   personToken: string,
+  page?: number,
 ): string {
-  return `v1:at:rb:${token}:${personToken}`;
+  const data = `v1:at:rb:${token}:${personToken}`;
+  return page === undefined || page === 0 ? data : `${data}:${page}`;
 }
 
-/** Удаление непривязанной строки по нормализованному нику: до 63 байт. */
+// Номер страницы для длинного непривязанного ника не помещается в callback
+// двоеточием: база уже до 63 байт. Пишем его хвостом из заглавных букв
+// (A=1, …, Z=26, AA=27, …), которых в нормализованном нике не бывает.
+function unboundPageSuffix(page: number): string {
+  let rest = page;
+  let suffix = "";
+  while (rest > 0) {
+    rest -= 1;
+    suffix = String.fromCharCode(65 + (rest % 26)) + suffix;
+    rest = Math.floor(rest / 26);
+  }
+  return suffix;
+}
+
+/** Удаление непривязанной строки по нику: до 63 байт без страницы, до 64 с ней. */
 export function removeAttendeeUnboundData(
   token: string,
   normalizedUsername: string,
+  page?: number,
 ): string {
-  return `v1:at:u:${token}:${normalizedUsername}`;
+  const data = `v1:at:u:${token}:${normalizedUsername}`;
+  if (page === undefined || page === 0) return data;
+  const withPage = `${data}${unboundPageSuffix(page)}`;
+  // На предельном 32-символьном нике и далёкой странице (больше 26) хвост не
+  // помещается в 64 байта: без страницы важнее не потерять саму кнопку.
+  return Buffer.byteLength(withPage, "utf8") <= 64 ? withPage : data;
 }
 
 export const attendeeSearchPrompt =
@@ -358,6 +381,27 @@ export function buildAttendeeItems(
   return [...selfItems, ...namedBound, ...unnamedBound, ...unbound];
 }
 
+/** Точный размер состава из ответа Meetups: привязанные и строки по нику. */
+export function attendeeCountOf(attendees: MeetupAttendeesSnapshot): number {
+  return attendees.identityIds.length + attendees.normalizedUsernames.length;
+}
+
+/**
+ * Нейтральный исход добавления по нику (PER-973): заголовок «Ник в списке»
+ * не обещает новой строки, потому что повторяемая команда Meetups не говорит,
+ * создана ли она этим вызовом. Счётчик берётся из ответа Meetups.
+ */
+export function attendeeAddedOutcome(
+  kind: "bound" | "unbound",
+  count: number,
+): string {
+  const explanation =
+    kind === "bound"
+      ? "Строка привязана к профилю участника сообщества."
+      : "Когда человек откроет бот сообщества, строка привяжется к его профилю.";
+  return `Ник в списке. Всего в составе: ${count}.\n${explanation}`;
+}
+
 function viewItemLabel(item: AttendeeItem): string {
   if (item.kind === "unbound") {
     return `@${item.normalizedUsername}`;
@@ -383,7 +427,14 @@ function removeButtonLabel(item: AttendeeItem): string {
   if (item.telegramUsername !== undefined) {
     return buttonText(removeLabel(`Убрать @${item.telegramUsername}`));
   }
-  return removeLabel(`Убрать №${item.unnamedIndex ?? 1}`);
+  const place = item.unnamedIndex ?? 1;
+  return buttonText(
+    removeLabel(
+      item.resolved
+        ? `Убрать участника №${place} (без ника)`
+        : `Убрать участника №${place}`,
+    ),
+  );
 }
 
 export type AttendeesView = {
@@ -460,7 +511,9 @@ export function attendeesScreen(view: AttendeesView): ShownScreen {
 /**
  * Экран правки состава пришедших в «Управлении» сходкой
  * (`meetup-attendees-manage`, родитель — «Управление»).
- * До 8 строк на странице + листание + 2 кнопки добавления + возврат = 12 рядов.
+ * С-3А столбиком (PER-973): заголовок `Пришедшие (N)` с числом состава,
+ * список до восьми строк на страницу, кнопки добавления и входа в удаление
+ * столбиком, листание и возврат — 4 ряда без листания, 5 с листанием.
  */
 export function attendeesManageScreen(view: AttendeesView): ShownScreen {
   const { meetup, attendees, viewerId, usernames, identityDegraded } = view;
@@ -469,20 +522,18 @@ export function attendeesManageScreen(view: AttendeesView): ShownScreen {
   const page = paginate(items, view.requestedPage);
   const keyboard = new InlineKeyboard();
 
-  for (const item of page.items) {
-    const data =
-      item.kind === "bound"
-        ? removeAttendeeBoundData(token, uuidToToken(item.identityId))
-        : removeAttendeeUnboundData(token, item.normalizedUsername);
-    nextRow(keyboard).text(removeButtonLabel(item), data);
-  }
-
-  withPager(keyboard, page, (to) => attendeesManageData(token, to));
-
   if (meetup.lifecycle !== "cancelled") {
     nextRow(keyboard).text("Найти участника", askAttendeeSearchData(token));
     nextRow(keyboard).text("Добавить по нику", askAttendeeUsernameData(token));
   }
+  if (items.length > 0) {
+    nextRow(keyboard).text(
+      removeLabel("Убрать из состава"),
+      attendeesRemoveData(token, page.page),
+    );
+  }
+
+  withPager(keyboard, page, (to) => attendeesManageData(token, to));
 
   const paragraphs: string[] = [];
   if (items.length === 0) {
@@ -492,9 +543,6 @@ export function attendeesManageScreen(view: AttendeesView): ShownScreen {
         : "Пока никого не отметили. Найди участников бота или добавь человека по нику.",
     );
   } else {
-    if (page.pageCount > 1) {
-      paragraphs.push(`Всего: ${items.length}`);
-    }
     paragraphs.push(
       page.items
         .map((item) => bullet(escapeHtml(manageItemLabel(item))))
@@ -513,7 +561,7 @@ export function attendeesManageScreen(view: AttendeesView): ShownScreen {
   return {
     id: "meetup-attendees-manage",
     text: submenuText(
-      pagedTitle("Пришедшие", page),
+      pagedTitle(`Пришедшие (${items.length})`, page),
       meetupTitleLabel(meetup.title),
       ...paragraphs,
     ),
@@ -523,6 +571,56 @@ export function attendeesManageScreen(view: AttendeesView): ShownScreen {
 }
 
 const searchLimit = 8;
+
+/**
+ * Подэкран удаления состава (`meetup-attendees-remove`, родитель — правка
+ * пришедших; PER-973): выбор одного человека кнопкой на текущей странице
+ * списка, сохранение страницы при возврате «‹ Пришедшие» без изменений.
+ */
+export function attendeesRemoveScreen(view: AttendeesView): ShownScreen {
+  const { meetup, attendees, viewerId, usernames, identityDegraded } = view;
+  const token = uuidToToken(meetup.id);
+  const items = buildAttendeeItems(attendees, viewerId, usernames);
+  const page = paginate(items, view.requestedPage);
+  const keyboard = new InlineKeyboard();
+
+  for (const item of page.items) {
+    const data =
+      item.kind === "bound"
+        ? removeAttendeeBoundData(
+            token,
+            uuidToToken(item.identityId),
+            page.page,
+          )
+        : removeAttendeeUnboundData(token, item.normalizedUsername, page.page);
+    nextRow(keyboard).text(removeButtonLabel(item), data);
+  }
+
+  withPager(keyboard, page, (to) => attendeesRemoveData(token, to));
+
+  const paragraphs: string[] = [];
+  if (items.length === 0) {
+    paragraphs.push("В составе некого убирать: список пуст.");
+  } else {
+    paragraphs.push(
+      `Выбери, кого убрать из списка (${items.length}). При нескольких страницах открывается текущая страница списка.`,
+    );
+  }
+  if (identityDegraded) {
+    paragraphs.push(attendeesDegradedNote);
+  }
+
+  return {
+    id: "meetup-attendees-remove",
+    text: submenuText(
+      pagedTitle("Убрать из состава", page),
+      meetupTitleLabel(meetup.title),
+      ...paragraphs,
+    ),
+    keyboard: withNav(keyboard, toAttendeesManage(token, page.page)),
+    format: "HTML",
+  };
+}
 
 /**
  * Результаты поиска участников сообщества (`meetup-attendees-search`).
