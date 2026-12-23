@@ -161,17 +161,45 @@ const prefixStopWords = new Set([
   "у",
 ]);
 const suffixStopTokens = new Set(["—", "–", "-", "•"]);
+// Минимальное начало, которое остаётся, если целому последнему слову нужно
+// занять больше половины бюджета подписи (например, «Петербург»).
+const minimumSuffixStart = 3;
+const graphemeSegmenter = new Intl.Segmenter("ru", {
+  granularity: "grapheme",
+});
 
 function pointsLength(value: string): number {
   return [...value].length;
 }
 
+function graphemes(value: string): string[] {
+  return Array.from(graphemeSegmenter.segment(value), ({ segment }) => segment);
+}
+
 function takeStart(value: string, limit: number): string {
-  return [...value].slice(0, Math.max(1, limit)).join("");
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value)) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept += segment;
+    used += size;
+  }
+  return kept;
 }
 
 function takeEnd(value: string, limit: number): string {
-  return [...value].slice(-Math.max(1, limit)).join("");
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value).reverse()) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept = segment + kept;
+    used += size;
+  }
+  return kept;
 }
 
 function fitPrefix(tokens: readonly string[], budget: number): string {
@@ -198,23 +226,43 @@ function fitPrefix(tokens: readonly string[], budget: number): string {
   return chosen.join(" ");
 }
 
-function fitSuffix(tokens: readonly string[], budget: number): string {
+function fitSuffix(
+  tokens: readonly string[],
+  halfBudget: number,
+  maxBudget: number,
+): string {
+  let last = tokens.length - 1;
+  while (last >= 0 && suffixStopTokens.has(tokens[last] ?? "")) {
+    last -= 1;
+  }
+  if (last < 0) return "";
+  const lastToken = tokens[last] ?? "";
+  if (pointsLength(lastToken) > halfBudget) {
+    const parts = lastToken.split(/[-‑–—]/u);
+    const unit = parts.length > 1 ? (parts.at(-1) ?? lastToken) : lastToken;
+    if (pointsLength(unit) > halfBudget && pointsLength(unit) <= maxBudget) {
+      return unit;
+    }
+  }
   const chosen: string[] = [];
   let used = 0;
-  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+  for (let index = last; index >= 0; index -= 1) {
     const token = tokens[index] ?? "";
-    if (suffixStopTokens.has(token)) break;
+    if (suffixStopTokens.has(token)) {
+      if (chosen.length === 0) continue;
+      break;
+    }
     const add =
       chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
-    if (used + add <= budget) {
+    if (used + add <= halfBudget) {
       chosen.unshift(token);
       used += add;
       continue;
     }
-    if (chosen.length === 0 && budget > 0) {
+    if (chosen.length === 0 && halfBudget > 0) {
       const tail = token.split(/[-‑–—]/u).at(-1) ?? token;
       chosen.unshift(
-        pointsLength(tail) <= budget ? tail : takeEnd(token, budget),
+        pointsLength(tail) <= halfBudget ? tail : takeEnd(token, halfBudget),
       );
     }
     break;
@@ -225,16 +273,19 @@ function fitSuffix(tokens: readonly string[], budget: number): string {
 /**
  * Серединная обрезка подписи кнопки списка сходок (С-1А): начало и конец
  * названия остаются видны, город в конце названия не теряется. Предел —
- * знаки, а не единицы UTF-16, чтобы эмодзи организатора не разрезать.
+ * знаки, а не единицы UTF-16; срез идёт по целым графемам, чтобы не разрезать
+ * эмодзи организатора.
  */
 function truncateMiddle(value: string, limit: number): string {
-  if (pointsLength(value) <= limit) return value;
-  if (limit <= 1) return listEllipsis;
   const normalized = value.replace(/\s+/gu, " ").trim();
+  if (pointsLength(normalized) <= limit) return normalized;
+  if (limit <= 1) return listEllipsis;
   const tokens = normalized.split(" ").filter((token) => token !== "");
   if (tokens.length === 0) return listEllipsis;
   const budget = limit - 1;
-  const suffix = fitSuffix(tokens, Math.ceil(budget / 2));
+  const halfBudget = Math.ceil(budget / 2);
+  const maxSuffixBudget = Math.max(halfBudget, budget - minimumSuffixStart);
+  const suffix = fitSuffix(tokens, halfBudget, maxSuffixBudget);
   const prefix = fitPrefix(tokens, budget - pointsLength(suffix));
   if (prefix !== "") return `${prefix}${listEllipsis}${suffix}`;
   return `${takeStart(normalized, budget)}${listEllipsis}`;

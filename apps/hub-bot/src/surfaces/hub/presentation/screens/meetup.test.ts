@@ -676,6 +676,112 @@ describe("lists of meetups (С-1А)", () => {
     );
     expect(rows(screen)[1]).toEqual(["1 · 26 дек · 🎄 Ёлка…Москва"]);
   });
+
+  it.each([1, 10, 100])(
+    "keeps both capitals whole on a next-year button №%i",
+    (number) => {
+      for (const city of ["Москва", "Петербург"]) {
+        const title = city === "Москва" ? moscow.title : petersburg.title;
+        const items: MeetupSummary[] = Array.from(
+          { length: number },
+          (_, index) => ({
+            id: `0198f2a4-7c1e-7d3a-9b21-${(index + 1).toString(16).padStart(12, "0")}`,
+            title: index === number - 1 ? title : `Сходка ${index + 1}`,
+            schedule: { year: 2027, month: 6, day: 12 },
+            visibility: "visible",
+          }),
+        );
+        const screen = meetupsScreen(
+          items,
+          Math.floor((number - 1) / 8),
+          today,
+        );
+        const label =
+          rows(screen).find((row) => row[0]?.startsWith(`${number} · `))?.[0] ??
+          "";
+        expect(label.startsWith(`${number} · 12 июн 2027 · `)).toBe(true);
+        expect(label.endsWith(city)).toBe(true);
+        expect(label).toContain("…");
+        expect([...label].length).toBeLessThanOrEqual(33);
+      }
+    },
+  );
+
+  it("keeps the city when the title ends with a separator", () => {
+    const screen = meetupsScreen(
+      [
+        {
+          ...moscow,
+          title: "Новогодняя встреча сообщества — Москва —",
+        },
+      ],
+      0,
+      today,
+    );
+
+    expect(rows(screen)[1]).toEqual(["1 · 26 дек · Новогодняя…Москва"]);
+  });
+
+  it("collapses whitespace before checking the button limit", () => {
+    const spaced = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000d1",
+          title: `А${" ".repeat(13)}Б${" ".repeat(6)}В`,
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+    expect(rows(spaced)[1]).toEqual(["1 · А Б В"]);
+
+    const lined = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000d2",
+          title: "Клуб\nдрузей",
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+    expect(rows(lined)[1]).toEqual(["1 · Клуб друзей"]);
+  });
+
+  it.each([
+    [
+      "ZWJ",
+      "1234567👩‍💻праздниквзале1234567890",
+      "1 · 26 дек · 1234567…1234567890",
+    ],
+    [
+      "flag",
+      "12345678🇷🇺праздниквзале1234567890",
+      "1 · 26 дек · 12345678…1234567890",
+    ],
+    [
+      "skin tone",
+      "1234567890123456👍🏽123456789",
+      "1 · 26 дек · 1234567890…123456789",
+    ],
+    [
+      "variation selector",
+      "1234567890123456❤️123456789",
+      "1 · 26 дек · 1234567890…123456789",
+    ],
+  ])("cuts long titles by whole graphemes (%s)", (_, title, expected) => {
+    const screen = meetupsScreen([{ ...moscow, title }], 0, today);
+    const label = rows(screen)[1]?.[0] ?? "";
+
+    expect(label).toBe(expected);
+    expect([...label].length).toBeLessThanOrEqual(33);
+    expect(label).not.toContain("\u200d");
+    expect(label).not.toContain("\ufe0f");
+    expect(label).not.toMatch(/[\u{1F1E6}-\u{1F1FF}]/u);
+    expect(label).not.toContain("🏽");
+  });
 });
 
 describe("hiddenScreen", () => {
