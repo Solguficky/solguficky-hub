@@ -4348,12 +4348,14 @@ function parseAttendeeUnboundUsername(
   if (match === null) return undefined;
   const username = match[1] ?? "";
   const suffix = match[2] ?? "";
-  // Страница хвостом — биективная база 26: A=1, Z=26, AA=27.
+  // Страница хвостом — биективная база 26: A=1, Z=26, AA=27. Верхний предел
+  // тот же, что у `PageSchema` (0..9999), иначе повреждённый callback увёл бы
+  // удаление на страницу вне диапазона списка.
   let page = 0;
   for (const char of suffix) {
     page = page * 26 + (char.charCodeAt(0) - 64);
   }
-  return normalizedUsernamePattern.test(username) && page > 0
+  return normalizedUsernamePattern.test(username) && page > 0 && page <= 9999
     ? { username, page }
     : undefined;
 }

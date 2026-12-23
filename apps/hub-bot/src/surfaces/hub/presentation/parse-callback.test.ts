@@ -2667,6 +2667,15 @@ describe("meetup attendees callbacks", () => {
           page: 27,
         },
       ],
+      [
+        removeAttendeeUnboundData(token, "alice_1", 9999),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: "alice_1",
+          page: 9999,
+        },
+      ],
     ];
 
     for (const [data, expected] of cases) {
@@ -2701,6 +2710,8 @@ describe("meetup attendees callbacks", () => {
       `v1:at:u:${token}:UpperCase`,
       `v1:at:u:${token}:${"a".repeat(33)}`,
       `v1:at:u:${token}:aliceA1`,
+      `v1:at:u:${token}:aliceNTP`,
+      `v1:at:u:${token}:aliceZZZ`,
       `v1:at:rm:short`,
       `v1:at:rm:${token}:abc`,
       `v1:at:x:${token}`,
