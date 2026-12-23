@@ -4,7 +4,12 @@ import type {
   AuctionSummaryView,
 } from "../../../../auction-ui/index.js";
 import type { MeetupSummary } from "../../meetups/port.js";
+import { uuidToToken } from "../meetup-deep-link.js";
 import { type MenuState, menuScreen } from "./menu.js";
+
+const uuid = (n: number) =>
+  `0198f2a4-7c1e-7d3a-9b21-4f8e12ab34${n.toString(16).padStart(2, "0")}`;
+const cardData = (id: string) => `v1:view:${uuidToToken(id)}`;
 
 const today = { year: 2026, month: 12, day: 23 };
 const timeZone = "Europe/Moscow";
@@ -93,16 +98,20 @@ describe("menuScreen", () => {
             kind: "ok",
             meetups: [
               meetup(
-                "hidden",
+                uuid(1),
                 "Репетиция финала",
                 { year: 2026, month: 12, day: 24 },
                 "hidden",
               ),
-              meetup("past", "Прошедшая", { year: 2026, month: 12, day: 22 }),
-              meetup("nodate", "Без даты"),
-              meetup("far", "Позже", { year: 2026, month: 12, day: 28 }),
+              meetup(uuid(2), "Прошедшая", {
+                year: 2026,
+                month: 12,
+                day: 22,
+              }),
+              meetup(uuid(3), "Без даты"),
+              meetup(uuid(4), "Позже", { year: 2026, month: 12, day: 28 }),
               meetup(
-                "near",
+                uuid(5),
                 "Новогодняя встреча сообщества солегуфиков 2026 — Москва",
                 { year: 2026, month: 12, day: 26 },
               ),
@@ -113,6 +122,15 @@ describe("menuScreen", () => {
       expect(screen.text).toBe(
         "<b>Меню</b>\n\n<b>Ближайшая сходка</b>\n📅 26 декабря, сб — Новогодняя встреча сообщества солегуфиков 2026 — Москва",
       );
+      expect(rows(screen)[0]).toEqual([
+        { text: "Сходки", data: "v1:nav:hub" },
+        { text: "Ближайшая", data: cardData(uuid(5)) },
+      ]);
+      expect(
+        rows(screen)
+          .flat()
+          .map(({ text }) => text),
+      ).not.toContain("События");
       expect(screen.text).not.toContain("Репетиция финала");
       expect(screen.text).not.toContain("Прошедшая");
       expect(screen.text).not.toContain("Без даты");
@@ -154,9 +172,9 @@ describe("menuScreen", () => {
           kind: "ok",
           meetups: [
             ...Array.from({ length: count }, (_, index) =>
-              meetup(`visible-${index}`, `Сходка ${index + 1}`),
+              meetup(uuid(index + 1), `Сходка ${index + 1}`),
             ),
-            meetup("hidden", "Скрытая без даты", undefined, "hidden"),
+            meetup(uuid(99), "Скрытая без даты", undefined, "hidden"),
           ],
         },
       }),
@@ -165,6 +183,10 @@ describe("menuScreen", () => {
       `<b>Меню</b>\n\nСходок с датой пока нет — в списке ${count} ${phrase} без даты.`,
     );
     expect(screen.text).not.toContain("Ближайшая сходка");
+    expect(rows(screen)[0]).toEqual([
+      { text: "Сходки", data: "v1:nav:hub" },
+      { text: "Ближайшая", data: "v1:nav:next" },
+    ]);
   });
 
   // Состояние 4: несколько событий и встреча; кнопка «События» ведёт в раздел.
@@ -175,7 +197,7 @@ describe("menuScreen", () => {
         meetups: {
           kind: "ok",
           meetups: [
-            meetup("near", "Новогодняя встреча", {
+            meetup(uuid(1), "Новогодняя встреча", {
               year: 2026,
               month: 12,
               day: 26,
@@ -184,10 +206,7 @@ describe("menuScreen", () => {
         },
         events: {
           kind: "ok",
-          events: [
-            event("prebidding"),
-            event("scheduled", "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2"),
-          ],
+          events: [event("prebidding"), event("scheduled", uuid(2))],
         },
       }),
     );
@@ -206,7 +225,7 @@ describe("menuScreen", () => {
     expect(rows(screen)).toEqual([
       [
         { text: "Сходки", data: "v1:nav:hub" },
-        { text: "Ближайшая", data: "v1:nav:next" },
+        { text: "Ближайшая", data: cardData(uuid(1)) },
       ],
       [{ text: "События", data: "v1:nav:events" }],
       [
@@ -249,7 +268,7 @@ describe("menuScreen", () => {
         meetups: {
           kind: "ok",
           meetups: [
-            meetup("near", "Новогодняя встреча", {
+            meetup(uuid(1), "Новогодняя встреча", {
               year: 2026,
               month: 12,
               day: 26,
@@ -266,6 +285,10 @@ describe("menuScreen", () => {
         "<i>Текущие события сейчас не загрузились — проверь раздел <code>/events</code> позже.</i>",
       ].join("\n\n"),
     );
+    expect(rows(screen)[0]).toEqual([
+      { text: "Сходки", data: "v1:nav:hub" },
+      { text: "Ближайшая", data: cardData(uuid(1)) },
+    ]);
     expect(screen.text).not.toContain(
       "Ближайших сходок и активных событий сейчас нет.",
     );
@@ -332,7 +355,7 @@ describe("menuScreen", () => {
       state({
         meetups: {
           kind: "ok",
-          meetups: [meetup("long", long, { year: 2026, month: 12, day: 26 })],
+          meetups: [meetup(uuid(1), long, { year: 2026, month: 12, day: 26 })],
         },
       }),
     );
@@ -340,6 +363,10 @@ describe("menuScreen", () => {
     expect(screen.text).toContain("📅 26 декабря, сб — Очень длинное");
     expect(screen.text.endsWith("…")).toBe(true);
     expect(screen.text.length).toBeLessThan(600);
+    expect(rows(screen)[0]?.[1]).toEqual({
+      text: "Ближайшая",
+      data: cardData(uuid(1)),
+    });
   });
 
   // Права: «🛠 Управление» своим рядом, парные кнопки без пиктограмм.

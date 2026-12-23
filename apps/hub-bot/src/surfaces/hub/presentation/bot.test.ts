@@ -459,6 +459,24 @@ function buttonLabels(call: RecordedCall | undefined): string[] {
   return (markup?.inline_keyboard ?? []).flat().map((button) => button.text);
 }
 
+function buttonData(
+  call: RecordedCall | undefined,
+  label: string,
+): string | undefined {
+  const markup = (
+    call?.payload as
+      | {
+          reply_markup?: {
+            inline_keyboard?: { text: string; callback_data?: string }[][];
+          };
+        }
+      | undefined
+  )?.reply_markup;
+  return (markup?.inline_keyboard ?? [])
+    .flat()
+    .find((button) => button.text === label)?.callback_data;
+}
+
 // Подсказка на сообщение, которое бот не читает (PER-592).
 const strayText = (() => {
   const hint = strayHintText(false);
@@ -6793,9 +6811,10 @@ describe("presentation adapter", () => {
         });
         await bot.init();
         await bot.handleUpdate(messageUpdate("/start"));
-        const menu = sendMessageText(
-          calls.findLast((call) => call.method === "sendMessage"),
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
         );
+        const menu = sendMessageText(menuCall);
         expect(menu).toBe(
           "<b>Меню</b>\n\n<b>Ближайшая сходка</b>\n📅 15 августа, сб — Ближе",
         );
@@ -6803,14 +6822,84 @@ describe("presentation adapter", () => {
         expect(menu).not.toContain("Прошедшая");
         expect(menu).not.toContain("Позже");
         expect(menu).not.toMatch(/\d{2}:\d{2}/);
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(nearestId)}`);
 
-        await bot.handleUpdate(callbackUpdate("v1:nav:next"));
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
         expect(execute).toHaveBeenLastCalledWith(
           expect.objectContaining({
             intent: "view-meetup",
             meetupId: nearestId,
           }),
         );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // PER-970, F-2: при равных датах порядок списка Meetups не определён
+    // (ADR-022). Показанную встречу A кнопка открывает по её токену и не
+    // перечитывает список, иначе при перестановке [B, A] открылась бы B.
+    it("opens the shown meetup when two visible meetups share a date", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-08-10T12:00Z"),
+      });
+      try {
+        const firstId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1";
+        const secondId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2";
+        const sameDay = (
+          id: string,
+          title: string,
+        ): {
+          id: string;
+          title: string;
+          schedule: { year: number; month: number; day: number };
+          visibility: "visible";
+        } => ({
+          id,
+          title,
+          schedule: { year: 2026, month: 8, day: 15 },
+          visibility: "visible",
+        });
+        const first = sameDay(firstId, "Первая");
+        const second = sameDay(secondId, "Вторая");
+        let listReads = 0;
+        const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+          if (request.intent === "list-visible-meetups") {
+            listReads += 1;
+            return {
+              kind: "meetup-list",
+              meetups: listReads === 1 ? [first, second] : [second, first],
+            } as const;
+          }
+          if (request.intent === "view-meetup") {
+            return { kind: "meetup-card", meetup: publishedMeetup() } as const;
+          }
+          return Promise.reject(new Error(`unexpected ${request.intent}`));
+        });
+        const { bot, calls } = createHarness(resolvedIdentity(), {
+          execute,
+        });
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/menu"));
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
+        );
+        expect(sendMessageText(menuCall)).toContain(
+          "📅 15 августа, сб — Первая",
+        );
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(firstId)}`);
+
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            intent: "view-meetup",
+            meetupId: firstId,
+          }),
+        );
+        expect(listReads).toBe(1);
       } finally {
         vi.useRealTimers();
       }

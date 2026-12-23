@@ -20,7 +20,8 @@ import type { CommunityDay } from "../../community-time.js";
 import type { MeetupSummary } from "../../meetups/port.js";
 import { botCommands, managerCommands } from "../commands.js";
 import type { CurrentEvents } from "../current-events.js";
-import { nextMeetupOf } from "../next-meetup.js";
+import { uuidToToken } from "../meetup-deep-link.js";
+import { type DatedMeetup, nextMeetupOf } from "../next-meetup.js";
 import { eventLines } from "./events.js";
 import { settingsExtensionsData } from "./extensions.js";
 import {
@@ -33,6 +34,7 @@ import {
   readableDay,
   screenText,
   titleHtml,
+  toCard,
   toEvents,
   toManage,
   toMeetups,
@@ -139,6 +141,7 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
   const paragraphs: string[] = [];
   let hasMeetupSummary = false;
   let visibleDateless = 0;
+  let nearest: DatedMeetup | undefined;
   if (current.meetups.kind === "unavailable") {
     paragraphs.push(
       `<i>${escapeHtml(meetupsUnavailableText)}${
@@ -148,7 +151,7 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
       }</i>`,
     );
   } else {
-    const nearest = nextMeetupOf(current.meetups.meetups, current.today);
+    nearest = nextMeetupOf(current.meetups.meetups, current.today);
     if (nearest !== undefined) {
       hasMeetupSummary = true;
       paragraphs.push(
@@ -202,9 +205,15 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
     paragraphs.push(quietMenuText, quietMenuHint);
   }
 
+  // Показанная встреча уже выбрана: кнопка открывает её карточку и не
+  // перечитывает список, где равные даты не упорядочены (ADR-022, F-2).
+  const nearestButton =
+    nearest === undefined
+      ? "v1:nav:next"
+      : toCard(uuidToToken(nearest.id)).data;
   const keyboard = new InlineKeyboard()
     .text("Сходки", toMeetups.data)
-    .text("Ближайшая", "v1:nav:next");
+    .text("Ближайшая", nearestButton);
   if (eventTexts.length > 0) {
     nextRow(keyboard).text(toEvents.name, toEvents.data);
   }
