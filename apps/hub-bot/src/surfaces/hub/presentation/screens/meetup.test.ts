@@ -3,6 +3,7 @@ import type { AuctionSummaryView } from "../../../../auction-ui/index.js";
 import type { MeetupPeople } from "../../application/types.js";
 import type {
   ArchivedMeetupSummary,
+  MeetupMaterial,
   MeetupSnapshot,
   MeetupSummary,
 } from "../../meetups/port.js";
@@ -13,6 +14,7 @@ import {
   cardScreen,
   draftScreen,
   hiddenScreen,
+  materialsOrderScreen,
   materialsScreen,
   meetupEditScreen,
   meetupManageScreen,
@@ -39,7 +41,9 @@ it("moves materials across page boundaries with stable ids and the shown version
     },
   }));
   const value = meetup({ materials, version: 999999999 });
-  const rows = materialsScreen(value, true, 0, "card").keyboard.inline_keyboard;
+  // Перестановка живёт в отдельном экране «Материалы · порядок» (PER-972).
+  const rows = materialsOrderScreen(value, true, 0, "card").keyboard
+    .inline_keyboard;
   const eighth = rows[7] ?? [];
   const down = eighth.find((button) => button.text === "↓");
   expect(down).toHaveProperty("callback_data");
@@ -72,7 +76,7 @@ it("moves materials across page boundaries with stable ids and the shown version
     ),
   ).toBe(true);
   expect(rows.length).toBeLessThanOrEqual(12);
-  const lastDown = materialsScreen(
+  const lastDown = materialsOrderScreen(
     value,
     true,
     1,
@@ -87,7 +91,7 @@ it("moves materials across page boundaries with stable ids and the shown version
     });
   }
   expect(
-    materialsScreen(value, false, 0, "card")
+    materialsOrderScreen(value, false, 0, "card")
       .keyboard.inline_keyboard.flat()
       .some((button) => button.text === "↓"),
   ).toBe(false);
@@ -144,6 +148,14 @@ const rows = (screen: {
   screen.keyboard.inline_keyboard.map((row) =>
     row.map((button) => button.text),
   );
+
+const callbackOf = (button: unknown): string | undefined =>
+  typeof button === "object" &&
+  button !== null &&
+  "callback_data" in button &&
+  typeof button.callback_data === "string"
+    ? button.callback_data
+    : undefined;
 
 function visibleLength(html: string): number {
   return html
@@ -2026,8 +2038,39 @@ describe("materialsScreen", () => {
           }
         : { kind: "message-link" as const, url: `https://t.me/c/1/${index}` },
   }));
+  // Пример владельца: ссылка, два фото и документ (4 материала).
+  const four: MeetupMaterial[] = [
+    {
+      id: "0199c0de-0000-7000-8000-000000000001",
+      title: "Анонс от 21 декабря",
+      source: {
+        kind: "message-link",
+        url: "https://t.me/c/1234567890/77",
+      },
+    },
+    {
+      id: "0199c0de-0000-7000-8000-000000000002",
+      title: "Афиша встречи (Москва)",
+      source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
+    },
+    {
+      id: "0199c0de-0000-7000-8000-000000000003",
+      title: "Схема прохода от метро",
+      source: { kind: "file", fileId: "photo-2", fileKind: "photo" },
+    },
+    {
+      id: "0199c0de-0000-7000-8000-000000000004",
+      title: "Программа и правила.pdf",
+      source: {
+        kind: "file",
+        fileId: "document-1",
+        fileKind: "document",
+      },
+    },
+  ];
+  const token = uuidToToken(meetup().id);
 
-  it("opens a file by a button and marks a link, with uniform organizer grid and typed full titles in body", () => {
+  it("opens a file by a full-width numbered button and marks a link, with typed full titles in body", () => {
     const withPhoto = [
       ...materials.slice(0, 1),
       {
@@ -2049,9 +2092,10 @@ describe("materialsScreen", () => {
       "card",
     );
 
-    expect(rows(screen)[0]).toEqual(["1", "↑", "↓", "🗑"]);
-    expect(rows(screen)[1]).toEqual(["2", "↑", "↓", "🗑"]);
-    expect(rows(screen)[7]).toEqual(["8", "↑", "↓", "🗑"]);
+    expect(rows(screen)[0]).toEqual(["1 · 📄 Материал 1"]);
+    expect(rows(screen)[1]?.[0]).toMatch(/^2 · 🖼 Очень длинное/);
+    expect(rows(screen)[1]?.[0]).toHaveLength(62);
+    expect(rows(screen)[7]).toEqual(["8 · 🔗 Материал 8"]);
     expect(screen.text).toContain("1. 📄 Материал 1");
     expect(screen.text).toContain(
       "2. 🖼 Очень длинное название фотографии со сходки которое не должно резаться в теле экрана",
@@ -2062,23 +2106,23 @@ describe("materialsScreen", () => {
     expect(screen.text).not.toContain("(ссылка)");
     expect(rows(screen).slice(-3)).toEqual([
       ["→"],
-      ["Прикрепить материал"],
+      ["📎 Прикрепить", "↕️ Порядок"],
       ["‹ Сходка"],
     ]);
     expect(
       rows(materialsScreen(meetup({ materials }), true, 1, "card"))[0],
-    ).toEqual(["9", "↑", "↓", "🗑"]);
+    ).toEqual(["9 · 🔗 Материал 9"]);
   });
 
   it("shows a participant the materials without management", () => {
     const screen = materialsScreen(meetup({ materials }), false, 1, "card");
 
-    expect(rows(screen)).toEqual([["Материал 9"], ["←"], ["‹ Сходка"]]);
+    expect(rows(screen)).toEqual([["9 · 🔗 Материал 9"], ["←"], ["‹ Сходка"]]);
     expect(screen.text).toContain("<b>Материалы · 2 из 2</b>\n<i>Настолки</i>");
     expect(screen.text).toContain("9. 🔗 Материал 9");
   });
 
-  it("hides remove, arrows, and attach on a cancelled meetup", () => {
+  it("hides management on a cancelled meetup", () => {
     const screen = materialsScreen(
       meetup({ materials: materials.slice(0, 2), lifecycle: "cancelled" }),
       true,
@@ -2087,10 +2131,189 @@ describe("materialsScreen", () => {
     );
 
     expect(rows(screen)).toEqual([
-      ["Материал 1"],
-      ["Материал 2"],
+      ["1 · 📄 Материал 1"],
+      ["2 · 🔗 Материал 2"],
       ["‹ Сходка"],
     ]);
+  });
+
+  it("opens the selected material from its numbered button before and after reorder", () => {
+    const view = materialsScreen(meetup({ materials: four }), true, 0, "card");
+    const viewRows = view.keyboard.inline_keyboard;
+    // 6 рядов на 4 материалах: 4 открытия, пара действий, возврат.
+    expect(rows(view)).toHaveLength(6);
+    expect(rows(view).slice(0, 4)).toEqual([
+      ["1 · 🔗 Анонс от 21 декабря"],
+      ["2 · 🖼 Афиша встречи (Москва)"],
+      ["3 · 🖼 Схема прохода от метро"],
+      ["4 · 📄 Программа и правила.pdf"],
+    ]);
+    expect(viewRows[0]?.[0]).toMatchObject({
+      url: "https://t.me/c/1234567890/77",
+    });
+    const firstPhotoData = callbackOf(viewRows[1]?.[0]);
+    expect(firstPhotoData).toBeDefined();
+    expect(parseCallback(firstPhotoData)).toEqual({
+      kind: "open-material-file",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(four[1]?.id ?? ""),
+    });
+    const orderButton = viewRows[4]?.[1];
+    expect(parseCallback(callbackOf(orderButton))).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "card",
+    });
+    expect(parseCallback(callbackOf(viewRows[4]?.[0]))).toEqual({
+      kind: "begin-attach-material",
+      token,
+      origin: "card",
+    });
+
+    const reordered = [four[1], four[0], four[2], four[3]].filter(
+      (material): material is MeetupMaterial => material !== undefined,
+    );
+    const after = materialsScreen(
+      meetup({ materials: reordered }),
+      true,
+      0,
+      "card",
+    );
+    const afterRows = after.keyboard.inline_keyboard;
+    expect(rows(after).slice(0, 4)).toEqual([
+      ["1 · 🖼 Афиша встречи (Москва)"],
+      ["2 · 🔗 Анонс от 21 декабря"],
+      ["3 · 🖼 Схема прохода от метро"],
+      ["4 · 📄 Программа и правила.pdf"],
+    ]);
+    expect(parseCallback(callbackOf(afterRows[0]?.[0]))).toEqual({
+      kind: "open-material-file",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(four[1]?.id ?? ""),
+    });
+    expect(afterRows[1]?.[0]).toMatchObject({
+      url: "https://t.me/c/1234567890/77",
+    });
+  });
+
+  it("orders materials in a separate screen with compact rows and canonical return", () => {
+    const screen = materialsOrderScreen(
+      meetup({ materials: four }),
+      true,
+      0,
+      "card",
+    );
+
+    expect(rows(screen)).toEqual([
+      ["1", "↑", "↓", "🗑"],
+      ["2", "↑", "↓", "🗑"],
+      ["3", "↑", "↓", "🗑"],
+      ["4", "↑", "↓", "🗑"],
+      ["‹ Материалы"],
+    ]);
+    expect(screen.text).toContain(
+      "<b>Материалы · порядок</b>\n<i>Настолки</i>",
+    );
+    expect(screen.text).toContain("1. 🔗 Анонс от 21 декабря");
+    expect(screen.text).toContain("4. 📄 Программа и правила.pdf");
+    const board = screen.keyboard.inline_keyboard;
+    expect(parseCallback(callbackOf(board[0]?.[1]))).toEqual({
+      kind: "material-edge",
+      token,
+      origin: "card",
+    });
+    expect(parseCallback(callbackOf(board[1]?.[1]))).toEqual({
+      kind: "move-material",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(four[1]?.id ?? ""),
+      direction: "up",
+      version: 1,
+    });
+    expect(parseCallback(callbackOf(board[3]?.[2]))).toEqual({
+      kind: "material-edge",
+      token,
+      origin: "card",
+    });
+    expect(parseCallback(callbackOf(board[1]?.[0]))).toEqual({
+      kind: "open-material-file",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(four[1]?.id ?? ""),
+    });
+    expect(parseCallback(callbackOf(board[1]?.[3]))).toEqual({
+      kind: "remove-material",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(four[1]?.id ?? ""),
+    });
+    expect(parseCallback(callbackOf(board[4]?.[0]))).toEqual({
+      kind: "manage-materials",
+      token,
+      origin: "card",
+    });
+
+    const draft = materialsOrderScreen(
+      meetup({ materials: four, visibility: "hidden" }),
+      true,
+      0,
+      "draft",
+    );
+    expect(
+      parseCallback(callbackOf(draft.keyboard.inline_keyboard.at(-1)?.[0])),
+    ).toEqual({
+      kind: "manage-materials",
+      token,
+      origin: "draft",
+    });
+  });
+
+  it("hides the order entry at zero materials and leaves only attach", () => {
+    const screen = materialsScreen(meetup(), true, 0, "card");
+
+    expect(rows(screen)).toEqual([["📎 Прикрепить"], ["‹ Сходка"]]);
+    expect(screen.text).toContain("Пока ничего не прикреплено.");
+    expect(
+      rows(materialsScreen(meetup({ visibility: "hidden" }), true, 0, "draft")),
+    ).toEqual([["📎 Прикрепить"], ["‹ Черновик"]]);
+    expect(rows(materialsScreen(meetup(), false, 0, "card"))).toEqual([
+      ["‹ Сходка"],
+    ]);
+  });
+
+  it("keeps the page in the order screen request and its return", () => {
+    const screen = materialsOrderScreen(meetup({ materials }), true, 1, "card");
+
+    expect(rows(screen)).toEqual([
+      ["9", "↑", "↓", "🗑"],
+      ["←"],
+      ["‹ Материалы"],
+    ]);
+    expect(screen.text).toContain(
+      "<b>Материалы · порядок · 2 из 2</b>\n<i>Настолки</i>",
+    );
+    const board = screen.keyboard.inline_keyboard;
+    expect(parseCallback(callbackOf(board[0]?.[3]))).toEqual({
+      kind: "remove-material",
+      token,
+      origin: "card",
+      materialToken: uuidToToken(materials[8]?.id ?? ""),
+      page: 1,
+    });
+    expect(parseCallback(callbackOf(board[1]?.[0]))).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "card",
+      page: 0,
+    });
+    expect(parseCallback(callbackOf(board[2]?.[0]))).toEqual({
+      kind: "manage-materials",
+      token,
+      origin: "card",
+      page: 1,
+    });
   });
 
   // PER-940: правка текста анонса переехала в «Анонсы», и даже у ссылки на

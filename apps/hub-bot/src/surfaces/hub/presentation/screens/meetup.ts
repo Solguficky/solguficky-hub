@@ -85,6 +85,7 @@ import {
   materialsFileData,
   materialsListData,
   materialsMoveData,
+  materialsOrderData,
   materialsRemoveData,
 } from "./materials-data.js";
 import type { ScreenPhoto, ShownScreen } from "./show.js";
@@ -1891,6 +1892,33 @@ function materialKindSign(material: MeetupMaterial): string {
     : pictogram.file;
 }
 
+/** Подпись полноширинной кнопки открытия: «№ · значок Название…» (PER-972). */
+function materialOpenLabel(material: MeetupMaterial, number: number): string {
+  return buttonText(
+    `${number} · ${materialKindSign(material)} ${materialTitle(material, number)}`,
+  );
+}
+
+function materialsBody(
+  meetup: MeetupSnapshot,
+  page: Page<MeetupMaterial>,
+  first: number,
+): string {
+  if (meetup.materials.length === 0) return "Пока ничего не прикреплено.";
+  return page.items
+    .map(
+      (material, index) =>
+        `${first + index + 1}. ${materialKindSign(material)} ${escapeHtml(materialTitle(material, first + index + 1))}`,
+    )
+    .join("\n");
+}
+
+/**
+ * Просмотр материалов (PER-972, С-4А): полноширинные кнопки открытия
+ * `№ · значок Название` и пара действий организатора под списком
+ * `[📎 Прикрепить] [↕️ Порядок]` (только при >= 1 материале; у участника и на
+ * отменённой сходке пары нет).
+ */
 export function materialsScreen(
   meetup: MeetupSnapshot,
   canManage: boolean,
@@ -1901,21 +1929,84 @@ export function materialsScreen(
   const page = paginate(meetup.materials, requestedPage);
   const first = page.page * pageSize;
   const keyboard = new InlineKeyboard();
-  // На отменённой сходке менять материалы нельзя: скрываем неработающие
-  // стрелки, удаление и прикрепление (PER-939).
+  // На отменённой сходке менять материалы нельзя: скрываем управляющие
+  // кнопки (PER-939, PER-972).
   const canEdit = canManage && meetup.lifecycle !== "cancelled";
-  const canReorder = canEdit && /^[1-9]\d{0,8}$/.test(String(meetup.version));
   for (const [index, material] of page.items.entries()) {
     const number = first + index + 1;
     const materialToken = uuidToToken(material.id);
-    const openLabel = canEdit
-      ? String(number)
-      : buttonText(displayMaterialTitle(material, number));
+    const openLabel = materialOpenLabel(material, number);
     if (material.source.kind === "message-link") {
       // С PER-940 правки текста поста здесь нет: она переехала в «Анонсы».
       keyboard.url(openLabel, material.source.url);
     } else {
       keyboard.text(openLabel, materialsFileData(origin, token, materialToken));
+    }
+    keyboard.row();
+  }
+  withPager(keyboard, page, (to) => materialsListData(origin, token, to));
+  if (canEdit) {
+    nextRow(keyboard);
+    keyboard.text(
+      marked(pictogram.materials, "Прикрепить"),
+      materialsAddData(origin, token),
+    );
+    if (meetup.materials.length > 0) {
+      keyboard.text(
+        marked(pictogram.order, "Порядок"),
+        materialsOrderData(
+          origin,
+          token,
+          page.page > 0 ? page.page : undefined,
+        ),
+      );
+    }
+  }
+  return {
+    id: "materials",
+    text: submenuText(
+      pagedTitle("Материалы", page),
+      meetup,
+      materialsBody(meetup, page, first),
+    ),
+    keyboard: withNav(
+      keyboard,
+      origin === "draft"
+        ? { name: "Черновик", data: `v1:manage:draft:${token}` }
+        : toCard(token),
+    ),
+    format: "HTML",
+  };
+}
+
+/**
+ * Режим порядка и удаления «Материалы · порядок» (PER-972, С-4А): плотные
+ * ряды `[N] [↑] [↓] [🗑]`, крайние стрелки остаются на месте, возврат —
+ * канонический «‹ Материалы» в тот же источник и ту же страницу.
+ */
+export function materialsOrderScreen(
+  meetup: MeetupSnapshot,
+  canManage: boolean,
+  requestedPage: number,
+  origin: MaterialsOrigin,
+): ShownScreen {
+  const token = uuidToToken(meetup.id);
+  const page = paginate(meetup.materials, requestedPage);
+  const first = page.page * pageSize;
+  const keyboard = new InlineKeyboard();
+  const canEdit = canManage && meetup.lifecycle !== "cancelled";
+  const canReorder = canEdit && /^[1-9]\d{0,8}$/.test(String(meetup.version));
+  const pageNumber = page.page > 0 ? page.page : undefined;
+  for (const [index, material] of page.items.entries()) {
+    const number = first + index + 1;
+    const materialToken = uuidToToken(material.id);
+    if (material.source.kind === "message-link") {
+      keyboard.url(String(number), material.source.url);
+    } else {
+      keyboard.text(
+        String(number),
+        materialsFileData(origin, token, materialToken),
+      );
     }
     if (canReorder) {
       keyboard.text(
@@ -1946,38 +2037,23 @@ export function materialsScreen(
     if (canEdit) {
       keyboard.text(
         pictogram.remove,
-        materialsRemoveData(origin, token, materialToken),
+        materialsRemoveData(origin, token, materialToken, pageNumber),
       );
     }
     keyboard.row();
   }
-  withPager(keyboard, page, (to) => materialsListData(origin, token, to));
-  if (canEdit) {
-    nextRow(keyboard).text(
-      "Прикрепить материал",
-      materialsAddData(origin, token),
-    );
-  }
+  withPager(keyboard, page, (to) => materialsOrderData(origin, token, to));
   return {
-    id: "materials",
+    id: "material-order",
     text: submenuText(
-      pagedTitle("Материалы", page),
+      pagedTitle("Материалы · порядок", page),
       meetup,
-      meetup.materials.length === 0
-        ? "Пока ничего не прикреплено."
-        : page.items
-            .map(
-              (material, index) =>
-                `${first + index + 1}. ${materialKindSign(material)} ${escapeHtml(materialTitle(material, first + index + 1))}`,
-            )
-            .join("\n"),
+      materialsBody(meetup, page, first),
     ),
-    keyboard: withNav(
-      keyboard,
-      origin === "draft"
-        ? { name: "Черновик", data: `v1:manage:draft:${token}` }
-        : toCard(token),
-    ),
+    keyboard: withNav(keyboard, {
+      name: "Материалы",
+      data: materialsListData(origin, token, pageNumber),
+    }),
     format: "HTML",
   };
 }

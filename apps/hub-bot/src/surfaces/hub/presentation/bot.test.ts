@@ -2457,7 +2457,9 @@ describe("presentation adapter", () => {
     );
     expect(calls.at(-1)).toMatchObject({
       method: "editMessageText",
-      payload: { text: expect.stringContaining("Материалы · 2 из 2") },
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
     });
   });
 
@@ -2507,6 +2509,11 @@ describe("presentation adapter", () => {
         text: expect.stringContaining("Оригинал в Telegram останется на месте"),
       },
     });
+    // «Нет» на подтверждении возвращает в «Материалы · порядок», откуда оно
+    // открыто (PER-972), а не в список просмотра.
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"✖️ Нет","callback_data":"v1:mm:ord:AZLzpLXGfY6fChssPU5fYA"',
+    );
     const confirm = `${data.replace("v1:mm:rm:", "v1:mm:cr:")}:6`;
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(confirm);
     await bot.handleUpdate(callbackUpdate(confirm));
@@ -2518,6 +2525,320 @@ describe("presentation adapter", () => {
         materialId: material.id,
         expectedVersion: 6,
       }),
+    );
+  });
+
+  it("opens a forged order button for a participant as read-only materials", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "file" as const,
+        fileId: "photo-1",
+        fileKind: "photo" as const,
+      },
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...publishedMeetup(), materials: [material] },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("member"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:ord:AZLzpLXGfY6fChssPU5fYA"));
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(payload).toContain("Материалы");
+    expect(payload).toContain("1 · 🖼 Афиша");
+    expect(payload).not.toContain("Материалы · порядок");
+    expect(payload).not.toContain("📎 Прикрепить");
+    expect(payload).not.toContain("↕️ Порядок");
+    expect(payload).not.toContain("↑");
+    expect(payload).not.toContain("🗑");
+  });
+
+  it("keeps the material order screen after a removal and shows actual numbering", async () => {
+    const materials = [
+      {
+        id: "0199c0de-0000-7000-8000-000000000001",
+        title: "Анонс",
+        source: {
+          kind: "message-link" as const,
+          url: "https://t.me/c/1234567890/77",
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title: "Афиша",
+        source: {
+          kind: "file" as const,
+          fileId: "photo-1",
+          fileKind: "photo" as const,
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000003",
+        title: "Программа",
+        source: {
+          kind: "file" as const,
+          fileId: "doc-1",
+          fileKind: "document" as const,
+        },
+      },
+    ];
+    const removed = {
+      ...publishedMeetup(),
+      version: 7,
+      materials: materials.slice(1),
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "material-removed",
+      meetup: removed,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAAE:6",
+      ),
+    );
+
+    const screen = calls.at(-1);
+    expect(screen).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining(
+          "<b>Материалы · порядок</b>\n<i>Настолки</i>",
+        ),
+      },
+    });
+    const payload = JSON.stringify(screen?.payload);
+    expect(payload).toContain("1. 🖼 Афиша");
+    expect(payload).toContain("2. 📄 Программа");
+    expect(payload).not.toContain("Анонс");
+    expect(payload).toContain('"text":"1"');
+    expect(payload).toContain('"text":"2"');
+    expect(payload).toContain('"text":"‹ Материалы"');
+  });
+
+  it("offers only attach when the order screen loses its last material", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "material-removed",
+      meetup: { ...publishedMeetup(), version: 7 },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAAE:6",
+      ),
+    );
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Пока ничего не прикреплено."),
+      },
+    });
+    expect(payload).toContain("📎 Прикрепить");
+    expect(payload).not.toContain("↕️ Порядок");
+  });
+
+  it("refuses stale move and remove buttons after the organizer right is revoked", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "message-link" as const,
+        url: "https://t.me/c/1234567890/78",
+      },
+    };
+    const meetup = {
+      ...publishedMeetup(),
+      version: 6,
+      materials: [material],
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup,
+    });
+    const { bot, calls } = createHarness(
+      resolvedIdentity("member", false, ["access-hub", "place-bids"]),
+      { execute },
+    );
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:u:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:6"),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:rm:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg"),
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "view-meetup" }),
+    );
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:6",
+      ),
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(
+      execute.mock.calls.some(
+        ([request]) => request.intent === "remove-material",
+      ),
+    ).toBe(false);
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+  });
+
+  it("opens the numbered material from the order screen before and after reorder", async () => {
+    const materials = [
+      {
+        id: "0199c0de-0000-7000-8000-000000000001",
+        title: "Анонс",
+        source: {
+          kind: "message-link" as const,
+          url: "https://t.me/c/1234567890/77",
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title: "Афиша",
+        source: {
+          kind: "file" as const,
+          fileId: "photo-1",
+          fileKind: "photo" as const,
+        },
+      },
+    ];
+    const reordered = [materials[1], materials[0]].filter(
+      (material): material is (typeof materials)[number] =>
+        material !== undefined,
+    );
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup: { ...publishedMeetup(), version: 6, materials },
+        };
+      }
+      if (request.intent === "move-material") {
+        return {
+          kind: "materials-reordered",
+          meetup: {
+            ...publishedMeetup(),
+            version: 7,
+            materials: reordered,
+          },
+        };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const token = uuidToToken(publishedMeetup().id);
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:mm:ord:${token}`));
+    const ordered = calls.at(-1);
+    expect(ordered).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining(
+          "<b>Материалы · порядок</b>\n<i>Настолки</i>",
+        ),
+      },
+    });
+    const board = JSON.stringify(ordered?.payload);
+    expect(board).toContain(`"text":"1","url":"https://t.me/c/1234567890/77"`);
+    expect(board).toContain(
+      `"text":"2","callback_data":"v1:mm:file:${token}:${uuidToToken(materials[1]?.id ?? "")}"`,
+    );
+    expect(board).toContain('"text":"‹ Материалы"');
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        `v1:mm:d:${token}:${uuidToToken(materials[0]?.id ?? "")}:6`,
+      ),
+    );
+    const after = calls.at(-1);
+    expect(after).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("1. 🖼 Афиша\n2. 🔗 Анонс"),
+      },
+    });
+    const afterBoard = JSON.stringify(after?.payload);
+    expect(afterBoard).toContain(
+      `"text":"1","callback_data":"v1:mm:file:${token}:${uuidToToken(reordered[0]?.id ?? "")}"`,
+    );
+    expect(afterBoard).toContain(
+      `"text":"2","url":"https://t.me/c/1234567890/77"`,
+    );
+    expect(afterBoard).toContain('"text":"‹ Материалы"');
+  });
+
+  it("returns to the material order page from the removal confirmation", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "message-link" as const,
+        url: "https://t.me/c/1234567890/78",
+      },
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: {
+        ...publishedMeetup(),
+        version: 6,
+        materials: [material],
+      },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:rm:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:1",
+      ),
+    );
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"✖️ Нет","callback_data":"v1:mm:ord:AZLzpLXGfY6fChssPU5fYA:1"',
     );
   });
 
@@ -7983,7 +8304,7 @@ describe("confirmations", () => {
           callback_data: `v1:mm:cr:${token}:${materialToken}:1`,
           style: "danger",
         },
-        { text: "✖️ Нет", callback_data: `v1:mm:list:${token}` },
+        { text: "✖️ Нет", callback_data: `v1:mm:ord:${token}` },
       ],
     ]);
   });

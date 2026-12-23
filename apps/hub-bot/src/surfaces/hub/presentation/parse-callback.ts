@@ -784,6 +784,14 @@ type PlainAction =
       origin: MaterialsOrigin;
       page?: number;
     }
+  // Режим порядка и удаления «Материалы · порядок» (PER-972): отдельный
+  // экран с каноническим возвратом «‹ Материалы».
+  | {
+      kind: "manage-material-order";
+      token: string;
+      origin: MaterialsOrigin;
+      page?: number;
+    }
   | { kind: "material-edge"; token: string; origin: MaterialsOrigin }
   | {
       kind: "move-material";
@@ -828,6 +836,7 @@ type PlainAction =
       token: string;
       origin: MaterialsOrigin;
       materialToken: string;
+      page?: number;
     }
   | {
       kind: "confirm-remove-material";
@@ -2728,6 +2737,24 @@ export function parseCallback(raw: unknown): CallbackAction {
         origin: materialsOrigin,
       };
     }
+    if ((parts.length === 4 || parts.length === 5) && parts[2] === "ord") {
+      if (parts[4] === undefined) {
+        return {
+          kind: "manage-material-order",
+          token: meetupToken.data,
+          origin: materialsOrigin,
+        };
+      }
+      const page = PageSchema.safeParse(parts[4]);
+      return page.success
+        ? {
+            kind: "manage-material-order",
+            token: meetupToken.data,
+            origin: materialsOrigin,
+            page: page.data,
+          }
+        : { kind: "malformed" };
+    }
     if (parts.length === 4 && parts[2] === "e") {
       return {
         kind: "material-edge",
@@ -2776,6 +2803,21 @@ export function parseCallback(raw: unknown): CallbackAction {
         materialToken: materialToken.data,
         version: version.data,
       };
+    }
+    // Удаление из «Материалов · порядок» (PER-972) несёт страницу режима:
+    // «Нет» на подтверждении возвращает на ту же страницу. Версия в это
+    // действие не входит, поэтому запас байт до 64 сохраняется.
+    if (parts.length === 6 && parts[2] === "rm") {
+      const page = PageSchema.safeParse(parts[5]);
+      return page.success
+        ? {
+            kind: "remove-material",
+            token: meetupToken.data,
+            origin: materialsOrigin,
+            materialToken: materialToken.data,
+            page: page.data,
+          }
+        : { kind: "malformed" };
     }
     // Прежняя шестисегментная форма подтверждения правки разбирается дальше.
     if (parts.length === 6 && parts[2] === "ee") {
