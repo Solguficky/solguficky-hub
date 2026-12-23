@@ -49,7 +49,7 @@ async function organizerConfirmingMaterial(scenario: string) {
 
   await organizer.opensLink(meetupId);
   await organizer.presses("📎 Материалы (0)");
-  await organizer.presses("Прикрепить материал");
+  await organizer.presses("📎 Прикрепить");
   await organizer.forwardsChannelPost("solguficky_contour", 77);
   await organizer.says("Программа вечера");
   expect(organizer.sees()).toContain("Прикрепить материал?");
@@ -64,14 +64,35 @@ describe("материалы сходки", () => {
     await organizer.presses("✔️ Да, прикрепить");
 
     expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining([
+        "1 · 🔗 Программа вечера",
+        "📎 Прикрепить",
+        "↕️ Порядок",
+        "‹ Сходка",
+      ]),
+    );
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);
 
+    await organizer.presses("↕️ Порядок");
+    expect(organizer.sees()).toContain("Материалы · порядок");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining(["1", "↑", "↓", "🗑", "‹ Материалы"]),
+    );
+
     await organizer.presses("🗑");
+    expect(organizer.sees()).toContain("Убрать материал?");
+    expect(organizer.sees()).toContain(
+      "Оригинал в Telegram останется на месте",
+    );
     await organizer.presses("✔️ Да, убрать материал");
 
     expect(organizer.sees()).toContain("Пока ничего не прикреплено.");
+    expect(organizer.buttons()).toContain("📎 Прикрепить");
+    expect(organizer.buttons()).not.toContain("↕️ Порядок");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([]);
   });
 
@@ -88,13 +109,21 @@ describe("материалы сходки", () => {
     await organizer.presses("Опубликовать и оповестить");
     await organizer.opensLink(meetupIdFromStartLink(organizer.sees()));
     await organizer.presses("📎 Материалы (0)");
-    await organizer.presses("Прикрепить материал");
+    await organizer.presses("📎 Прикрепить");
     await organizer.sendsPhoto("jpeg", "Афиша");
     // Подпись стала названием: подтверждение пришло без вопроса о названии.
     expect(organizer.sees()).toContain("Прикрепить материал?");
     expect(organizer.sees()).toContain("Название: Афиша");
     await organizer.presses("✔️ Да, прикрепить");
     expect(organizer.sees()).toContain("1. 🖼 Афиша");
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining([
+        "1 · 🖼 Афиша",
+        "📎 Прикрепить",
+        "↕️ Порядок",
+        "‹ Сходка",
+      ]),
+    );
 
     await organizer.presses("‹ Сходка");
 
@@ -116,6 +145,7 @@ describe("материалы сходки", () => {
     await organizer.presses("✔️ Да, прикрепить");
 
     expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    expect(organizer.buttons()).toContain("1 · 🔗 Программа вечера");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);
