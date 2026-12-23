@@ -5,6 +5,7 @@ import {
   confirmYesPrefix,
   lotGroupSigns,
   pictogram,
+  pictogramPatterns,
   pictogramWords,
   refreshLabel,
   sectionLabels,
@@ -181,7 +182,7 @@ export function inspectCall(
   if (typeof tag !== "string" || entry === undefined) {
     return [at(String(tag), "unknown-screen", "такой записи в каталоге нет")];
   }
-  const found = checkRules(config, entry, method, call, rows, asks)
+  const found = checkRules(config, entry, tag, method, call, rows, asks)
     .filter(([rule]) => !waived(entry, rule))
     .map(([rule, detail]) => at(tag, rule, detail));
   if (entry.legacy !== true) return found;
@@ -207,6 +208,7 @@ function waived(entry: ScreenEntry, rule: RuleName): boolean {
 function checkRules(
   config: LintConfig,
   entry: ScreenEntry,
+  screenId: string,
   method: string,
   call: Carried,
   rows: readonly (readonly Button[])[],
@@ -525,7 +527,7 @@ function checkRules(
         `цвет ${button.style} у «${button.text}»: красится только «${confirmYesPrefix}…» необратимого подтверждения (danger)`,
       ]);
     }
-    const sign = strayPictogram(button.text);
+    const sign = strayPictogram(button.text, { screenId, kind: "button" });
     if (sign !== undefined) {
       found.push(["emoji", `подпись «${button.text}»: ${sign}`]);
     }
@@ -581,7 +583,7 @@ function checkRules(
     }
   }
   for (const line of textLines(call)) {
-    const sign = strayPictogram(line);
+    const sign = strayPictogram(line, { screenId, kind: "line" });
     if (sign !== undefined) found.push(["emoji", `строка «${line}»: ${sign}`]);
   }
   // Строка о разделе стоит без отступа: поле записи списка с отступом —
@@ -637,16 +639,36 @@ const serviceSigns: ReadonlySet<string> = new Set([
 ]);
 const signWords: Readonly<Record<string, readonly string[]>> = pictogramWords;
 
-function strayPictogram(text: string): string | undefined {
+type PictogramPlace = {
+  screenId: string;
+  kind: "button" | "line";
+};
+
+function strayPictogram(
+  text: string,
+  place: PictogramPlace,
+): string | undefined {
   const match = leadingSign.exec(text);
   if (match === null) return undefined;
   const [, sign = "", rest = ""] = match;
   if (serviceSigns.has(sign) || lotGroupSigns.has(sign)) return undefined;
   const words = signWords[sign];
   if (words === undefined) return `эмодзи «${sign}» вне словаря`;
-  return words.some((word) => rest.startsWith(word))
-    ? undefined
-    : `«${sign}» стоит только перед ${words.map((word) => `«${word.trim()}»`).join(", ")}`;
+  const patterns = pictogramPatterns[sign];
+  const allowsMenuDate =
+    place.kind === "line" &&
+    place.screenId === "menu" &&
+    patterns !== undefined;
+  if (
+    words.some((word) => rest.startsWith(word)) ||
+    (allowsMenuDate && patterns.some((pattern) => pattern.test(rest)))
+  ) {
+    return undefined;
+  }
+  const expected = words.map((word) => `«${word.trim()}»`).join(", ");
+  return allowsMenuDate
+    ? `«${sign}» стоит только перед ${expected} или датой ближайшей сходки`
+    : `«${sign}» стоит только перед ${expected}`;
 }
 
 // Строки текста вызова: обычный текст делится переносом, rich-карточка — ещё
@@ -675,9 +697,20 @@ function titleProblem(
   subject = false,
 ): string | undefined {
   if (typeof call.rich_message?.html === "string") {
-    return call.rich_message.html.includes("<h1>")
-      ? undefined
-      : "rich-экран без заголовка <h1>";
+    const html = call.rich_message.html;
+    const heading = /<h1>(.*?)<\/h1>/.exec(html);
+    if (heading === null) return "rich-экран без заголовка <h1>";
+    const headingText = heading[1] ?? "";
+    if (title !== undefined && !headingText.startsWith(title)) {
+      return `заголовок «${headingText}», а в каталоге «${title}»`;
+    }
+    if (subject) {
+      const after = html.slice((heading.index ?? 0) + heading[0].length);
+      return /^<p><i>.+<\/i><\/p>/.test(after)
+        ? undefined
+        : "под заголовком rich-подменю нет строки <p><i>Название сходки</i></p>";
+    }
+    return undefined;
   }
   const text = textOf(call);
   if (text === undefined) return "экран без текста";

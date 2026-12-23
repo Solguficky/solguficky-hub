@@ -87,7 +87,7 @@ describe("сходка участника", () => {
     const edit = targetOf(author, "🛠 Управление");
     await author.presses("🛠 Управление");
     await author.presses("✏️ Изменить");
-    await author.presses("Название");
+    await author.presses("🔖 Название");
     await author.says(`${title} обновлена`);
 
     expect(author.sees()).toContain("Изменение сохранено");

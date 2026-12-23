@@ -94,6 +94,8 @@ import type { ScreenPhoto, ShownScreen } from "./show.js";
 /** Сколько материалов карточка перечисляет сама; остальное — в «Материалах». */
 const materialCardLimit = 20;
 const materialDisplayTitleLimit = 80;
+// Предел текста rich-сообщения Bot API (32768 символов).
+const richTextLimit = 32768;
 
 // Черновик получает название вторым шагом формы, и брошенный на первом вопросе
 // остаётся с пустым: Telegram не принимает кнопку без текста, а строка списка
@@ -799,28 +801,229 @@ function cardText(parts: {
   return hint === undefined ? card : `${card}\n\n${escapeHtml(hint)}`;
 }
 
+// Компактная шапка «Управления» и черновика (PER-971): одна строка людей —
+// организаторы, автор и счётчик пришедших, — а не отдельные абзацы карточки.
+function compactPeopleLine(
+  people: MeetupPeople | undefined,
+  attendeesCount?: number,
+): string | undefined {
+  const parts: string[] = [];
+  if (people !== undefined) {
+    const names = people.organizers.map((contact) =>
+      contact.kind === "self" ? "ты" : contactName(contact),
+    );
+    if (names.length > 0) {
+      parts.push(
+        `${names.length === 1 ? "Организатор" : "Организаторы"}: ${names.join(", ")}`,
+      );
+    }
+    if (people.author !== undefined) {
+      parts.push(
+        `Автор: ${people.author.kind === "self" ? "ты" : contactName(people.author)}`,
+      );
+    }
+  }
+  if (attendeesCount !== undefined) parts.push(`Были: ${attendeesCount}`);
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+/** Видимая длина HTML для предела Telegram: без тегов, сущности — один знак. */
+function visibleHtmlLength(html: string): number {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, "x").length;
+}
+
+// В rich-сообщении буквальный перевод строки внутри поля не рисуется:
+// пользовательский текст с переносами после `escapeHtml` становится `<br>`.
+function richLineBreaks(escaped: string): string {
+  return escaped.replace(/\r?\n/g, "<br>");
+}
+
+function compactHeaderLines(view: {
+  meetup: MeetupSnapshot;
+  today: CommunityDay;
+  people?: MeetupPeople | undefined;
+  auction?: AuctionSummaryView | undefined;
+  timeZone?: string | undefined;
+  attendeesCount?: number | undefined;
+  draft?: boolean;
+  rich?: boolean;
+}): string[] {
+  const { meetup, today } = view;
+  const state =
+    view.draft === true && meetup.lifecycle === "planned"
+      ? "Черновик · скрыта"
+      : manageStateLine(meetup);
+  const lines = [state];
+  if (meetup.publishAt !== undefined) {
+    lines.push(
+      marked(
+        pictogram.postpone,
+        `Публикация: ${readableMoment(meetup.publishAt, today)}`,
+      ),
+    );
+  }
+  lines.push(
+    marked(
+      pictogram.when,
+      `Когда: ${meetup.schedule === undefined ? "дата не задана" : readableMoment(meetup.schedule, today)}`,
+    ),
+  );
+  const venue = meetup.venue === "" ? "не указано" : escapeHtml(meetup.venue);
+  lines.push(
+    marked(
+      pictogram.where,
+      `Где: ${view.rich === true ? richLineBreaks(venue) : venue}`,
+    ),
+  );
+  const people = compactPeopleLine(view.people, view.attendeesCount);
+  if (people !== undefined) lines.push(people);
+  if (view.draft !== true) lines.push(...auctionLines(view));
+  return lines;
+}
+
+// Тело полного описания для rich-блока: `richDescription` рассчитан на
+// вставку внутрь `<p>` и сам закрывает/открывает абзац вокруг блоков.
+function richDescriptionBody(meetup: MeetupSnapshot): string {
+  return `<p>${richDescription(descriptionMessage(meetup))}</p>`.replaceAll(
+    "<p></p>",
+    "",
+  );
+}
+
+function richDescriptionSection(meetup: MeetupSnapshot): string {
+  return `<details><summary>${marked(pictogram.description, "Описание (развернуть)")}</summary>${richDescriptionBody(meetup)}</details>`;
+}
+
+// Строка списка материалов «Управления» и черновика: полное название без
+// обрезки до 80 знаков и знак вида материала (PER-971). `(фото)`/`(файл)` из
+// карточки здесь не нужны: вид уже назван знаком. В rich переводы строк
+// названия рисуются `<br>`, в plain остаются переносами.
+function summaryMaterialLine(
+  material: MeetupMaterial,
+  index: number,
+  rich: boolean,
+): string {
+  const escaped = escapeHtml(materialTitle(material, index));
+  const label = rich ? richLineBreaks(escaped) : escaped;
+  const sign = materialKindSign(material);
+  return material.source.kind === "message-link"
+    ? `${index}. ${sign} <a href="${escapeHtml(material.source.url)}">${label}</a>`
+    : `${index}. ${sign} ${label}`;
+}
+
+function summaryMaterialTail(hidden: number): string {
+  return `…и ещё ${hidden}. Открой раздел «Материалы».`;
+}
+
+// Список материалов обычного сообщения (plain fallback): полные названия,
+// режется только по остатку видимого текста Telegram 4096 с отсылкой в
+// «Материалы». Сначала проверяется весь список целиком, без хвоста.
+function summaryMaterialLines(
+  meetup: MeetupSnapshot,
+  budget: number,
+): string[] {
+  if (meetup.materials.length === 0) return [];
+  const header = `${marked(pictogram.materials, `Материалы (${meetup.materials.length})`)}:`;
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, false),
+  );
+  const full = [header, ...allLines];
+  if (Number.isFinite(budget) && visibleHtmlLength(full.join("\n")) <= budget) {
+    return full;
+  }
+  if (!Number.isFinite(budget)) return full;
+  const lines: string[] = [];
+  let blockLength = visibleHtmlLength(header);
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLength = blockLength + 1 + visibleHtmlLength(line);
+    const remaining = allLines.length - index - 1;
+    const reserve =
+      remaining > 0 ? 1 + visibleHtmlLength(summaryMaterialTail(remaining)) : 0;
+    if (candidateLength + reserve > budget) break;
+    lines.push(line);
+    blockLength = candidateLength;
+  }
+  const hidden = allLines.length - lines.length;
+  const tail = summaryMaterialTail(hidden);
+  const withTail = [header, ...lines, tail];
+  return visibleHtmlLength(withTail.join("\n")) <= budget ? withTail : [];
+}
+
+// Секция материалов rich-сообщения: сворачиваемый `<details>` с полными
+// названиями; сначала берётся весь список целиком, а при реальном превышении
+// предела rich-текста 32768 он режется с фактическим хвостом; полный список
+// остаётся в разделе «Материалы» карточки или черновика.
+function richSummaryMaterialSection(
+  meetup: MeetupSnapshot,
+  budget: number,
+): string {
+  if (meetup.materials.length === 0) return "";
+  const summary = marked(
+    pictogram.materials,
+    `Материалы (${meetup.materials.length})`,
+  );
+  const open = `<details><summary>${summary}</summary><p>`;
+  const close = "</p></details>";
+  const sectionOf = (lines: readonly string[]) =>
+    `${open}${lines.join("<br>")}${close}`;
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, true),
+  );
+  const full = sectionOf(allLines);
+  if (full.length <= budget) return full;
+  const lines: string[] = [];
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLines = [...lines, line];
+    const remaining = allLines.length - index - 1;
+    const candidate = sectionOf(
+      remaining > 0
+        ? [...candidateLines, summaryMaterialTail(remaining)]
+        : candidateLines,
+    );
+    if (candidate.length > budget) break;
+    lines.push(line);
+  }
+  const hidden = allLines.length - lines.length;
+  if (hidden === 0) return sectionOf(lines);
+  const withTail = sectionOf([...lines, summaryMaterialTail(hidden)]);
+  return withTail.length <= budget ? withTail : "";
+}
+
 /**
- * Черновик формы создания: та же карточка, а под ней — поля и публикация.
- * Заполненное видно всё время, порядок полей человек выбирает сам; выйти можно
- * в любой момент — черновик остаётся в «Скрытых» администратора, а у
- * организатора — в «Сходках» с пометкой «скрыта».
+ * Черновик формы создания (PER-937, PER-971): компактная шапка наверху,
+ * полное описание и материалы в сворачиваемых секциях rich-сообщения или их
+ * полным текстом в plain-режиме. Под ней — поля парами с едиными
+ * пиктограммами, материалы и публикация. Выйти можно в любой момент:
+ * черновик остаётся в «Скрытых» администратора, а у организатора — в
+ * «Сходках» с пометкой «скрыта».
  */
 export function draftScreen(view: {
   meetup: MeetupSnapshot;
   presentation: "rich" | "plain";
   today: CommunityDay;
+  people?: MeetupPeople | undefined;
   administrator?: boolean;
 }): ShownScreen {
   const { meetup, presentation, today } = view;
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard()
-    // Пары полей — решение владельца 09.12.2026 (PER-937): заполненное видно
-    // всё время, и пары держат черновик в пяти рядах.
-    .text("Название", `v1:manage:draft:${token}:title`)
-    .text("Описание", `v1:manage:draft:${token}:description`)
+    .text(marked(pictogram.title, "Название"), `v1:manage:draft:${token}:title`)
+    .text(
+      marked(pictogram.description, "Описание"),
+      `v1:manage:draft:${token}:description`,
+    )
     .row()
-    .text("Дата и время", `v1:manage:draft:${token}:schedule`)
-    .text("Место", `v1:manage:draft:${token}:venue`)
+    .text(
+      marked(pictogram.when, "Дата и время"),
+      `v1:manage:draft:${token}:schedule`,
+    )
+    .text(marked(pictogram.where, "Место"), `v1:manage:draft:${token}:venue`)
     .row()
     // Материалы прикрепляются до публикации тем же шагом, что с карточки
     // (PER-913). Возврат с их экрана — «‹ Черновик», поэтому домен `md`.
@@ -831,35 +1034,64 @@ export function draftScreen(view: {
     .row()
     // `d` — источник выбора: «Отмена» под ним вернёт на черновик. При
     // назначенном моменте пара называет перенос, а не отложенную публикацию.
-    .text("Опубликовать", `v1:manage:republish:${token}:d`)
     .text(
-      meetup.publishAt === undefined ? "Отложить" : "Перенести",
+      marked(pictogram.publish, "Опубликовать"),
+      `v1:manage:republish:${token}:d`,
+    )
+    .text(
+      marked(
+        pictogram.postpone,
+        meetup.publishAt === undefined ? "Отложить" : "Перенести",
+      ),
       // `d` — источник вопроса: «Отмена» под ним вернёт на черновик.
       `v1:manage:publish-later:${token}:d`,
     );
   const title = titleHtml(meetup);
-  const facts = cardLines(meetup, undefined, today, true, presentation);
-  // Список материалов — в тексте черновика, но не за пределом сообщения:
-  // описание до 3000 знаков и длинные названия материалов не должны ронять
-  // открытие черновика (PER-937, находка внешнего ревью).
-  const baseLength = cardText({
-    title,
-    body: facts,
-    presentation,
-  }).length;
+  const headerLines = compactHeaderLines({
+    meetup,
+    today,
+    people: view.people,
+    draft: true,
+    rich: presentation === "rich",
+  });
+  if (presentation === "rich") {
+    const parts = [`<h1>${title}</h1>`, `<p>${headerLines.join("<br>")}</p>`];
+    parts.push(
+      meetup.description === ""
+        ? `<p><em>${emptyDescription}</em></p>`
+        : richDescriptionSection(meetup),
+    );
+    if (meetup.materials.length > 0) {
+      const section = richSummaryMaterialSection(
+        meetup,
+        richTextLimit - parts.join("").length,
+      );
+      if (section !== "") parts.push(section);
+    }
+    return {
+      id: "draft",
+      text: parts.join(""),
+      keyboard: withNav(
+        keyboard,
+        hiddenParent(true, view.administrator ?? true),
+      ),
+      format: "rich",
+    };
+  }
+  const base = [
+    `<b>${title}</b>`,
+    headerLines.join("\n"),
+    meetup.description === "" ? emptyDescription : descriptionMessage(meetup),
+  ].join("\n\n");
+  const materials = summaryMaterialLines(
+    meetup,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
+  );
   return {
     id: "draft",
-    text: cardText({
-      title,
-      // Черновик видит только организатор.
-      body: [
-        ...facts,
-        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 1),
-      ],
-      presentation,
-    }),
+    text: materials.length === 0 ? base : `${base}\n\n${materials.join("\n")}`,
     keyboard: withNav(keyboard, hiddenParent(true, view.administrator ?? true)),
-    format: presentation === "rich" ? "rich" : "HTML",
+    format: "HTML",
   };
 }
 
@@ -876,14 +1108,16 @@ function manageStateLine(
 }
 
 /**
- * «Управление» сходкой (PER-910, PER-937): единственный вход её управления.
- * Экран показывает полный текст карточки без постеров — люди, когда и где,
- * строку аукциона, полное описание и материалы, — а действия стоят рядом:
- * «Редактировать» (подэкран с четырьмя полями), «Статус и публикация»
- * (обратимая публикация сверху, необратимые завершение и отмена снизу),
- * «Анонсы» с рассылкой и состав. У отменённой сходки остаются «Анонсы» и
- * рассылка с составом, у скрытой нет создания нового анонса. За «Анонсами» —
- * список постов сходки и правка их текста (PER-940).
+ * «Управление» сходкой (PER-910, PER-937, PER-971): единственный вход её
+ * управления. Компактная шапка наверху — статус, публикация, дата, место,
+ * люди, «Были: N» и строка аукциона; полное описание и материалы — в
+ * сворачиваемых секциях rich-сообщения или полным текстом в plain-режиме.
+ * Действия не зависят от раскрытия секций: «Редактировать» (подэкран с
+ * четырьмя полями), «Статус и публикация» (обратимая публикация сверху,
+ * необратимые завершение и отмена снизу), «Анонсы» с рассылкой и состав.
+ * У отменённой сходки остаются «Анонсы» и рассылка с составом, у скрытой нет
+ * ни анонсов, ни рассылки. За «Анонсами» — список постов сходки и правка их
+ * текста (PER-940).
  */
 export type ManageView = {
   meetup: MeetupSnapshot;
@@ -894,12 +1128,15 @@ export type ManageView = {
   timeZone?: string | undefined;
   /** Чат сообщества задан: вход «Анонсы» есть у опубликованной и отменённой. */
   announce: boolean;
-  /** Сводка состава пришедших для строки «Были: N» в теле управления (D-4). */
+  /** Сводка состава пришедших для строки «Были: N» в шапке (D-4). */
   attendees?: MeetupAttendeesSummary;
+  /** Режим представления процесса: rich со сворачиваемыми секциями или plain. */
+  presentation?: "rich" | "plain" | undefined;
 };
 
 export function meetupManageScreen(view: ManageView): ShownScreen {
   const { meetup, today, announce } = view;
+  const presentation = view.presentation ?? "plain";
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard();
   // У отменённой сходки полей, публикации и завершения нет: Meetups их и не
@@ -935,46 +1172,59 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   keyboard.text(organizersLabel, organizersData(token)).row();
   // Правка состава пришедших (ADR-088, п. 2; PER-962): доступна организатору и
   // администратору на Planned, Held, скрытой и Cancelled (на отменённой —
-  // удаление строк без добавления).
-  keyboard.text("Пришедшие", attendeesManageData(token)).row();
-  const state = [
-    manageStateLine(meetup),
-    ...(meetup.publishAt === undefined
-      ? []
-      : [`Публикация назначена на ${readableMoment(meetup.publishAt, today)}`]),
-  ].join("\n");
-  // Тело карточки без статуса и без постеров: статус уже строкой подменю.
-  const facts = cardLines(
+  // удаление строк без добавления). Счётчик — по макету PER-971.
+  const attendeesLabel =
+    view.attendees !== undefined && view.attendees.count > 0
+      ? `Пришедшие (${view.attendees.count})`
+      : "Пришедшие";
+  keyboard.text(attendeesLabel, attendeesManageData(token)).row();
+  const headerLines = compactHeaderLines({
     meetup,
-    view.people,
     today,
-    true,
-    "plain",
-    auctionLines(view),
-    false,
-    view.attendees?.count,
-  );
-  while (facts[0] === "") facts.shift();
-  // «Управление» показывает полное описание и материалы, но не выходит за
-  // предел сообщения: длинный список режется по остатку бюджета, полный
-  // открывается в «Материалах» (PER-937, находка внешнего ревью).
-  const baseLength = submenuText(
+    people: view.people,
+    auction: view.auction,
+    timeZone: view.timeZone,
+    attendeesCount: view.attendees?.count,
+    rich: presentation === "rich",
+  });
+  if (presentation === "rich") {
+    const parts = [
+      "<h1>Управление</h1>",
+      `<p><i>${titleHtml(meetup)}</i></p>`,
+      `<p>${headerLines.join("<br>")}</p>`,
+    ];
+    parts.push(
+      meetup.description === ""
+        ? `<p><em>${emptyDescription}</em></p>`
+        : richDescriptionSection(meetup),
+    );
+    if (meetup.materials.length > 0) {
+      const section = richSummaryMaterialSection(
+        meetup,
+        richTextLimit - parts.join("").length,
+      );
+      if (section !== "") parts.push(section);
+    }
+    return {
+      id: "meetup-manage",
+      text: parts.join(""),
+      keyboard: withNav(keyboard, toCard(token)),
+      format: "rich",
+    };
+  }
+  const base = submenuText(
     "Управление",
     meetup,
-    state,
-    facts.join("\n"),
-  ).length;
+    headerLines.join("\n"),
+    meetup.description === "" ? emptyDescription : descriptionMessage(meetup),
+  );
+  const materials = summaryMaterialLines(
+    meetup,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
+  );
   return {
     id: "meetup-manage",
-    text: submenuText(
-      "Управление",
-      meetup,
-      state,
-      [
-        ...facts,
-        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 2),
-      ].join("\n"),
-    ),
+    text: materials.length === 0 ? base : `${base}\n\n${materials.join("\n")}`,
     keyboard: withNav(keyboard, toCard(token)),
     format: "HTML",
   };
@@ -1187,11 +1437,23 @@ export function meetupEditScreen(meetup: MeetupSnapshot): ShownScreen {
     ),
     keyboard: withNav(
       new InlineKeyboard()
-        .text("Название", `v1:manage:field:${token}:title`)
-        .text("Описание", `v1:manage:field:${token}:description`)
+        .text(
+          marked(pictogram.title, "Название"),
+          `v1:manage:field:${token}:title`,
+        )
+        .text(
+          marked(pictogram.description, "Описание"),
+          `v1:manage:field:${token}:description`,
+        )
         .row()
-        .text("Дата и время", `v1:manage:field:${token}:schedule`)
-        .text("Место", `v1:manage:field:${token}:venue`)
+        .text(
+          marked(pictogram.when, "Дата и время"),
+          `v1:manage:field:${token}:schedule`,
+        )
+        .text(
+          marked(pictogram.where, "Место"),
+          `v1:manage:field:${token}:venue`,
+        )
         .row(),
       toMeetupManage(token),
     ),

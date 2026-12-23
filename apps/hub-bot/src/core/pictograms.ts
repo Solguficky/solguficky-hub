@@ -15,7 +15,10 @@ export const pictogram = {
   on: "🔔",
   /** Выключенный переключатель уведомлений. */
   off: "🔕",
-  /** Поле «Когда:» карточки сходки. */
+  /**
+   * Поле «Когда:» карточки сходки и дата ближайшей сходки в сводке меню
+   * (PER-970).
+   */
   when: "📅",
   /** Поле «Где:» карточки сходки. */
   where: "📍",
@@ -128,8 +131,8 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   // состояние, на подписке сходки — действие (PER-644).
   [pictogram.on]: ["Вкл · ", "Подписаться"],
   [pictogram.off]: ["Выкл · ", "Отписаться"],
-  [pictogram.when]: ["Когда: "],
-  [pictogram.where]: ["Где: "],
+  [pictogram.when]: ["Когда: ", "Дата и время"],
+  [pictogram.where]: ["Где: ", "Место"],
   [pictogram.materials]: ["Материалы"],
   [pictogram.extensions]: ["Расширения"],
   [pictogram.auction]: ["Аукцион", "Лоты"],
@@ -156,7 +159,7 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   [pictogram.mailing]: ["Рассылка"],
   [pictogram.organizers]: ["Организаторы"],
   [pictogram.publish]: ["Опубликовать"],
-  [pictogram.postpone]: ["Отложить", "Перенести"],
+  [pictogram.postpone]: ["Отложить", "Перенести", "Публикация:"],
   [pictogram.hide]: ["Скрыть"],
   [pictogram.cancel]: ["Отменить"],
   [pictogram.refresh]: ["Обновить"],
@@ -192,6 +195,18 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   // линтер их не читает, но берутся они из словаря (PER-957).
   [pictogram.file]: [],
   [pictogram.link]: [],
+};
+
+/**
+ * Начала строк со знаком, у которых слово не стоит впереди: дата ближайшей
+ * сходки в сводке меню — «📅 26 декабря, сб — Название» по форме `readableDay`
+ * с необязательным годом и разделителем перед названием (PER-970).
+ * Разрешены только в строках тела меню: не в кнопках и не на других экранах.
+ */
+export const pictogramPatterns: Readonly<Record<string, readonly RegExp[]>> = {
+  [pictogram.when]: [
+    /^(?:[1-9]|[12]\d|3[01])\s(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s\d{4})?,\s(?:пн|вт|ср|чт|пт|сб|вс)\s—\s/,
+  ],
 };
 
 /** Знаки групп лотов: линтер пропускает их перед любым названием лота. */

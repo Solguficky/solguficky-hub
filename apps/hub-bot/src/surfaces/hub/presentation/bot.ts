@@ -153,7 +153,7 @@ import type {
   WindowRef,
 } from "../application/types.js";
 import { type AuctionScreens, viewerOf } from "../auction/port.js";
-import { type CommunityDay, isBeforeDay } from "../community-time.js";
+import type { CommunityDay } from "../community-time.js";
 import { cursorAtApplication } from "../identity/application-cursor.js";
 import {
   type AccessRequester,
@@ -188,7 +188,6 @@ import type {
   MeetupMaterialSource,
   MeetupSchedule,
   MeetupSnapshot,
-  MeetupSummary,
   PendingAttendanceClaim,
 } from "../meetups/port.js";
 import { type FormattedText, formatting } from "../meetups/text.js";
@@ -309,6 +308,7 @@ import {
   withMeetupPeople,
 } from "./meetup-people.js";
 import { newLotId, newLotIdOf, newLotKey } from "./new-lot-id.js";
+import { nextMeetupOf } from "./next-meetup.js";
 import {
   renderNotification as renderOutgoingNotification,
   telegramTextLimit,
@@ -705,6 +705,7 @@ import {
   canRunAuctions,
   commandsFor,
   helpScreen,
+  type MenuMeetups,
   manageGroupScreen,
   manageGroups,
   manageItemParent,
@@ -6914,6 +6915,7 @@ async function handleCallback(
               ? {}
               : { timeZone: ctx.communityTimeZone }),
             announce: ctx.announceEnabled === true,
+            presentation: runtime.presentation ?? "rich",
           }),
         );
       } else if (action.kind === "manage-edit") {
@@ -6961,6 +6963,7 @@ async function handleCallback(
               meetup,
               presentation: runtime.presentation ?? "rich",
               today: communityToday(ctx),
+              people: current.people,
               administrator: current.viewer?.administrator ?? false,
             }),
           );
@@ -12979,28 +12982,43 @@ async function openMenu(
   person: Person,
   useCase: ProductUseCase,
 ): Promise<BoundaryOutcome> {
-  // Меню — горячий путь `/start` и «‹ Меню»: медленный Auction его не держит,
-  // а события после срока пропадают, как при отказе (PER-669).
-  const events = await within(
-    currentEvents(ctx, runtime, person, useCase),
-    menuEventsBudgetMs,
-    { kind: "unavailable" as const },
-  );
+  // Меню — горячий путь `/start` и «‹ Меню»: список сходок и Auction идут
+  // независимо и параллельно в одном бюджете меню (PER-669, PER-970).
+  // Медленный источник не держит меню и не ждёт второй такой же срок: после
+  // срока он пропадает, как при отказе, а доступный результат остаётся.
+  const [meetups, events] = await Promise.all([
+    within(currentMenuMeetups(ctx, runtime, person, useCase), menuBudgetMs, {
+      kind: "unavailable" as const,
+    }),
+    within(currentEvents(ctx, runtime, person, useCase), menuBudgetMs, {
+      kind: "unavailable" as const,
+    }),
+  ]);
   await showScreen(
     ctx,
     menuScreen(person, {
-      events: events.kind === "ok" ? events.events : [],
+      meetups,
+      events,
       timeZone: runtime.communityTimeZone ?? "UTC",
       today: communityToday(ctx),
     }),
   );
   return {
     level: "info",
-    message:
-      events.kind === "ok" ? "menu sent" : "menu sent; events unavailable",
+    message: menuSentMessage(meetups, events),
     result: "ok",
     use_case: useCase,
   };
+}
+
+function menuSentMessage(meetups: MenuMeetups, events: CurrentEvents): string {
+  if (meetups.kind === "ok" && events.kind === "ok") return "menu sent";
+  if (meetups.kind !== "ok" && events.kind !== "ok") {
+    return "menu sent; meetups unavailable; events unavailable";
+  }
+  return meetups.kind !== "ok"
+    ? "menu sent; meetups unavailable"
+    : "menu sent; events unavailable";
 }
 
 // Вход с привязкой отметок по нику (ADR-088, п. 6; PER-963): после допуска
@@ -13490,7 +13508,26 @@ async function currentEvents(
   return readCurrentEvents(runtime.auction, person, rpcCall(ctx, useCase));
 }
 
-const menuEventsBudgetMs = 1_500;
+// Видимые сходки для меню (PER-970): тот же список, что читает `/next`, без
+// запросов за деталями встречи. Отказ источника — отдельное состояние меню,
+// а не пустой список.
+async function currentMenuMeetups(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  useCase: ProductUseCase,
+): Promise<MenuMeetups> {
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "list-visible-meetups",
+    ...rpcCall(ctx, useCase),
+  });
+  return result.kind === "meetup-list"
+    ? { kind: "ok", meetups: result.meetups }
+    : { kind: "unavailable" };
+}
+
+const menuBudgetMs = 1_500;
 
 // Ответ работы или запасной, если работа не успела к сроку или отказала.
 async function within<T>(
@@ -13740,28 +13777,6 @@ async function openReleaseNotes(
     rejectedMessage: "release notes rejected",
     useCase,
   });
-}
-
-/**
- * Ближайшая предстоящая сходка, видимая смотрящему: опубликованная, с датой не
- * раньше сегодняшнего дня сообщества, самая ранняя. Скрытые сходки, которые
- * видят автор и администратор, не в счёт: «ближайшая сходка» — та, что
- * объявлена сообществу.
- */
-function nextMeetupOf(
-  meetups: readonly MeetupSummary[],
-  today: CommunityDay,
-): MeetupSummary | undefined {
-  let nearest: MeetupSummary | undefined;
-  for (const meetup of meetups) {
-    const day = meetup.schedule;
-    if (meetup.visibility !== "visible" || day === undefined) continue;
-    if (isBeforeDay(day, today)) continue;
-    if (nearest?.schedule === undefined || isBeforeDay(day, nearest.schedule)) {
-      nearest = meetup;
-    }
-  }
-  return nearest;
 }
 
 // `/next` открывает карточку ближайшей сходки; нет ни одной — «Сходки» с их
@@ -20091,6 +20106,7 @@ async function renderFormResult(
         meetup: result.meetup,
         presentation,
         today: communityToday(ctx),
+        people: result.people,
         administrator: result.viewer?.administrator ?? false,
       }),
     );
@@ -20165,6 +20181,7 @@ async function renderFormResult(
           meetup: result.meetup,
           presentation,
           today: communityToday(ctx),
+          people: result.people,
           administrator: result.viewer?.administrator ?? false,
         }),
       );
