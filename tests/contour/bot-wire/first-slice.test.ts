@@ -72,7 +72,7 @@ describe("сценарий первого среза", () => {
     expect(hiddenAnswer).toContain("не найдена");
     expect(hiddenAnswer).not.toContain(title);
 
-    await organizer.presses("Опубликовать");
+    await organizer.presses("🌐 Опубликовать");
     await organizer.presses("Опубликовать и оповестить");
     expect(organizer.sees()).toContain("Сходка опубликована");
 

@@ -52,12 +52,12 @@ export async function fillsMeetupForm(
 ): Promise<void> {
   const year = new Date().getUTCFullYear() + 1;
   await organizer.says(title);
-  await organizer.presses("Дата и время");
+  await organizer.presses("📅 Дата и время");
   await organizer.presses("Ввести дату");
   await organizer.says(`12.06.${year} 19:00`);
-  await organizer.presses("Место");
+  await organizer.presses("📍 Место");
   await organizer.says("Циферблат");
-  await organizer.presses("Описание");
+  await organizer.presses("📝 Описание");
   await organizer.says("Берём свои игры");
 }
 

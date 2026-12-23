@@ -108,7 +108,7 @@ describe("auction through both bots", () => {
     await admin.presses("Сходки и объявления");
     await admin.presses("Создать сходку");
     await fillsMeetupForm(admin, title);
-    await admin.presses("Опубликовать");
+    await admin.presses("🌐 Опубликовать");
     await admin.presses("Опубликовать и оповестить");
     // Сходку открывают по ссылке для чата: список «Сходки» листается, а база
     // контура в режиме `just contour-up` живёт дольше прогона.

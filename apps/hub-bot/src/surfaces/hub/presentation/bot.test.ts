@@ -5306,7 +5306,7 @@ describe("presentation adapter", () => {
       callbackUpdate("v1:manage:open:AZLzpLXGfY6fChssPU5fYA"),
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "<b>Управление</b>",
+      "<h1>Управление</h1>",
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
       '"callback_data":"v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"',
@@ -8198,7 +8198,7 @@ describe("questions", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "deleteMessage",
       "answerCallbackQuery",
-      "sendMessage",
+      "sendRichMessage",
     ]);
     expect(calls[0]?.payload).toMatchObject({ message_id: 9 });
   });
@@ -8385,7 +8385,7 @@ describe("questions", () => {
         call.method === "sendMessage" || call.method === "sendRichMessage",
     );
     // «Отмена» возвращает на экран, с которого задан вопрос, — в «Управление».
-    expect(JSON.stringify(shown?.payload)).toContain("<b>Управление</b>");
+    expect(JSON.stringify(shown?.payload)).toContain("<h1>Управление</h1>");
     expect(JSON.stringify(shown?.payload)).toContain(
       `"callback_data":"v1:bc:m:${token}"`,
     );
@@ -9885,21 +9885,21 @@ describe("deferred publication frames", () => {
         inline_keyboard: [
           [
             {
-              text: "Название",
+              text: "🔖 Название",
               callback_data: `v1:manage:draft:${draftToken}:title`,
             },
             {
-              text: "Описание",
+              text: "📝 Описание",
               callback_data: `v1:manage:draft:${draftToken}:description`,
             },
           ],
           [
             {
-              text: "Дата и время",
+              text: "📅 Дата и время",
               callback_data: `v1:manage:draft:${draftToken}:schedule`,
             },
             {
-              text: "Место",
+              text: "📍 Место",
               callback_data: `v1:manage:draft:${draftToken}:venue`,
             },
           ],
@@ -9911,11 +9911,11 @@ describe("deferred publication frames", () => {
           ],
           [
             {
-              text: "Опубликовать",
+              text: "🌐 Опубликовать",
               callback_data: `v1:manage:republish:${draftToken}:d`,
             },
             {
-              text: "Отложить",
+              text: "⏰ Отложить",
               callback_data: `v1:manage:publish-later:${draftToken}:d`,
             },
           ],
@@ -9962,11 +9962,11 @@ describe("deferred publication frames", () => {
           inline_keyboard: expect.arrayContaining([
             [
               {
-                text: "Опубликовать",
+                text: "🌐 Опубликовать",
                 callback_data: `v1:manage:republish:${draftToken}:d`,
               },
               {
-                text: "Отложить",
+                text: "⏰ Отложить",
                 callback_data: `v1:manage:publish-later:${draftToken}:d`,
               },
             ],
@@ -10635,7 +10635,7 @@ describe("deferred publication frames", () => {
         ),
       ).toBe(false);
       expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-        "<b>Управление</b>",
+        "<h1>Управление</h1>",
       );
     });
 
@@ -10831,9 +10831,9 @@ describe("deferred publication frames", () => {
       // PER-954: с черновика отложенная публикация возвращает обновлённый
       // черновик с [Перенести], а не полную карточку сходки.
       const scheduledDraft = JSON.stringify(calls.at(-1)?.payload);
-      expect(scheduledDraft).toContain("Публикация назначена на");
+      expect(scheduledDraft).toContain("⏰ Публикация:");
       expect(scheduledDraft).toContain(
-        `"text":"Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
+        `"text":"⏰ Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
       );
       expect(scheduledDraft).toContain("v1:manage:draft:");
       expect(scheduledDraft).not.toContain("v1:manage:open:");
@@ -11313,7 +11313,7 @@ describe("deferred publication frames", () => {
 
       await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
 
-      expect(buttonLabels(calls.at(-1))).toContain("Название");
+      expect(buttonLabels(calls.at(-1))).toContain("🔖 Название");
       expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
         `v1:manage:draft:${token}:title`,
       );
