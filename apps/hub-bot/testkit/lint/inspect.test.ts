@@ -439,6 +439,7 @@ describe("inspectCall configuration", () => {
     expect(shown("<b>Изменить</b>\n\n🎉 Готово", "Раз")).toEqual(["emoji"]);
     expect(shown("<b>Изменить</b>", "🗑 Изменить")).toEqual(["emoji"]);
     // PER-957: смысловые пиктограммы админки сходки — из того же словаря.
+    // PER-971: пиктограммы полей черновика и редактора и строки публикации.
     for (const label of [
       "✏️ Изменить",
       "📌 Статус",
@@ -448,10 +449,15 @@ describe("inspectCall configuration", () => {
       "🌐 Опубликовать",
       "⏰ Отложить",
       "⏰ Перенести",
+      "⏰ Публикация: 24 декабря, чт, 18:00",
       "✖️ Снять отложенную",
       "🙈 Скрыть",
       "🏁 Состоялась",
       "🚫 Отменить",
+      "🔖 Название",
+      "📝 Описание",
+      "📅 Дата и время",
+      "📍 Место",
     ]) {
       expect(shown("<b>Изменить</b>", label), label).toEqual([]);
     }
@@ -522,6 +528,21 @@ describe("inspectCall configuration", () => {
     expect(rich(`<p>Сохранено.</p>${photo}<h1>Изменить</h1>`)).toEqual([
       "body",
     ]);
+  });
+
+  it("accepts collapsible details sections on a rich screen", () => {
+    const rich = (html: string) =>
+      rulesOf("sendRichMessage", {
+        chat_id: 42,
+        rich_message: { html },
+        reply_markup: { inline_keyboard: [[key("‹ Сходки")]] },
+        [tag]: "edit",
+      });
+    expect(
+      rich(
+        "<h1>Изменить</h1><p>Шапка</p><details><summary>📝 Описание (развернуть)</summary><p>Текст</p></details><details><summary>📎 Материалы (2)</summary><p>1. 🔗 Ссылка<br>2. 🖼 Фото</p></details>",
+      ),
+    ).toEqual([]);
   });
 
   it("finds the caption of an edited photo inside its media", () => {

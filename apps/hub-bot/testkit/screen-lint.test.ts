@@ -298,7 +298,11 @@ describe("inspectCall", () => {
       });
 
     expect(tree([[key("Место"), key("Описание")]])).toEqual(["rows"]);
-    expect(tree([[key("Название"), key("Описание")]])).toEqual([]);
+    expect(tree([[key("Название"), key("Описание")]])).toEqual(["rows"]);
+    // PER-971: поля черновика и редактора стоят парами со своими пиктограммами.
+    expect(tree([[key("🔖 Название"), key("📝 Описание")]])).toEqual([]);
+    expect(tree([[key("📅 Дата и время"), key("📍 Место")]])).toEqual([]);
+    expect(tree([[key("🌐 Опубликовать"), key("⏰ Перенести")]])).toEqual([]);
     // Кнопка управления не делит ряд с кнопкой участника (PER-669), даже в
     // паре, которую дизайн-код называет.
     expect(tree([[key("🛠 Пульт"), key("Розыгрыш")]])).toEqual(["rows", "rows"]);
@@ -575,12 +579,12 @@ describe("inspectCall", () => {
         [screenTag]: "card",
       });
 
-    expect(rows([[key("Название"), key("Описание")]])).toEqual([]);
+    expect(rows([[key("🔖 Название"), key("📝 Описание")]])).toEqual([]);
     expect(
       rows([[key("18:00"), key("19:00"), key("20:00"), key("21:00")]]),
     ).toEqual([]);
     expect(
-      rows([[key("Название"), key("Описание"), key("Материалы")]]),
+      rows([[key("🔖 Название"), key("📝 Описание"), key("Материалы")]]),
     ).toEqual(["rows"]);
     expect(
       rows([[key("1")], [key("2")], [key("3")], [key("4")], [key("5")]]),

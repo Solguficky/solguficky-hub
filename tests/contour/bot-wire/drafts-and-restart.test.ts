@@ -91,7 +91,7 @@ describe("висящие вопросы формы", () => {
     await person.opensLink(meetupId);
     await person.presses("🛠 Управление");
     await person.presses("✏️ Изменить");
-    await person.presses("Место");
+    await person.presses("📍 Место");
 
     wire.restart();
     await person.says("Новый зал");

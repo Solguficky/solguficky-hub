@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AuctionSummaryView } from "../../../../auction-ui/index.js";
+import type { MeetupPeople } from "../../application/types.js";
 import type {
   ArchivedMeetupSummary,
   MeetupSnapshot,
@@ -834,27 +835,89 @@ describe("publishConfirmScreen", () => {
 });
 
 describe("draftScreen", () => {
-  const draft = (overrides: Partial<MeetupSnapshot> = {}) =>
+  const draft = (
+    overrides: Partial<MeetupSnapshot> = {},
+    extra: {
+      presentation?: "rich" | "plain";
+      people?: MeetupPeople;
+      administrator?: boolean;
+    } = {},
+  ) =>
     draftScreen({
       meetup: meetup({ title: "", ...overrides }),
-      presentation: "plain",
+      presentation: extra.presentation ?? "plain",
       today,
+      ...(extra.people === undefined ? {} : { people: extra.people }),
+      ...(extra.administrator === undefined
+        ? {}
+        : { administrator: extra.administrator }),
     });
 
-  it("groups the fields in pairs and publishes in one row", () => {
+  it("groups the fields in pairs with icons and publishes in one row", () => {
     const screen = draft();
 
     expect(rows(screen)).toEqual([
-      ["Название", "Описание"],
-      ["Дата и время", "Место"],
+      ["🔖 Название", "📝 Описание"],
+      ["📅 Дата и время", "📍 Место"],
       ["📎 Материалы (0)"],
-      ["Опубликовать", "Отложить"],
+      ["🌐 Опубликовать", "⏰ Отложить"],
       ["‹ Скрытые"],
     ]);
     expect(screen.id).toBe("draft");
   });
 
-  it("shows the attached materials in the draft text", () => {
+  it("returns an organizer without manage_meetups to the meetups list", () => {
+    expect(rows(draft({}, { administrator: false }))).toEqual([
+      ["🔖 Название", "📝 Описание"],
+      ["📅 Дата и время", "📍 Место"],
+      ["📎 Материалы (0)"],
+      ["🌐 Опубликовать", "⏰ Отложить"],
+      ["‹ Сходки"],
+    ]);
+  });
+
+  const emptyDraftMeetup = (): MeetupSnapshot => {
+    const { schedule: _schedule, ...rest } = meetup({
+      title: "",
+      venue: "",
+      description: "",
+    });
+    return rest;
+  };
+  const emptyDraft = (presentation: "rich" | "plain", administrator: boolean) =>
+    draftScreen({
+      meetup: emptyDraftMeetup(),
+      presentation,
+      today,
+      people: { author: { kind: "self" }, organizers: [{ kind: "self" }] },
+      administrator,
+    });
+
+  it("shows the empty draft header and the empty description", () => {
+    const screen = emptyDraft("plain", false);
+
+    expect(screen.text).toContain("Черновик · скрыта");
+    expect(screen.text).toContain("📅 Когда: дата не задана");
+    expect(screen.text).toContain("📍 Где: не указано");
+    expect(screen.text).toContain("Организатор: ты · Автор: ты");
+    expect(screen.text).toContain("Описание пока не добавлено.");
+    expect(screen.text).not.toContain("<details>");
+    expect(screen.text).not.toContain("📎 Материалы (0):");
+  });
+
+  it("renders an empty rich draft without empty collapsible sections", () => {
+    const screen = emptyDraft("rich", false);
+
+    expect(screen.format).toBe("rich");
+    expect(screen.text.startsWith("<h1>Без названия</h1>")).toBe(true);
+    expect(screen.text).toContain("<em>Описание пока не добавлено.</em>");
+    expect(screen.text).toContain("📅 Когда: дата не задана");
+    expect(screen.text).toContain("📍 Где: не указано");
+    expect(screen.text).not.toContain("<details>");
+    expect(rows(screen).at(-1)).toEqual(["‹ Сходки"]);
+  });
+
+  it("shows material titles with their kind signs in the draft text", () => {
     const screen = draft({
       materials: [
         {
@@ -862,22 +925,99 @@ describe("draftScreen", () => {
           title: "Афиша",
           source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
         },
+        {
+          id: "0199c0de-0000-7000-8000-000000000003",
+          title: "Ссылка",
+          source: { kind: "message-link", url: "https://t.me/c/1/2" },
+        },
       ],
     });
 
-    expect(screen.text).toContain("📎 Материалы:\n1. Афиша (фото)");
-    expect(rows(screen)[2]).toEqual(["📎 Материалы (1)"]);
+    expect(screen.text).toContain(
+      '📎 Материалы (2):\n1. 🖼 Афиша\n2. 🔗 <a href="https://t.me/c/1/2">Ссылка</a>',
+    );
+    expect(rows(screen)[2]).toEqual(["📎 Материалы (2)"]);
   });
 
-  it("names the transfer when a publication is already scheduled", () => {
+  it("names the transfer with the publication moment", () => {
     const screen = draft({
       publishAt: { year: 2026, month: 8, day: 10, hours: 9, minutes: 30 },
     });
 
-    expect(rows(screen)[3]).toEqual(["Опубликовать", "Перенести"]);
-    expect(screen.text).toContain(
-      "Публикация назначена на 10 августа, пн, 09:30",
+    expect(rows(screen)[3]).toEqual(["🌐 Опубликовать", "⏰ Перенести"]);
+    expect(screen.text).toContain("⏰ Публикация: 10 августа, пн, 09:30");
+  });
+
+  it("renders rich with collapsible description and materials sections", () => {
+    const description =
+      "<b>Жирный</b>\n\n<blockquote>цитата</blockquote>\n<pre>код</pre> 🎲";
+    const materials = Array.from({ length: 22 }, (_, index) => ({
+      id: `0199c0de-0000-7000-8000-${(index + 1).toString(16).padStart(12, "0")}`,
+      title: `${index + 1}-${"м".repeat(190)}`,
+      source: {
+        kind: "file" as const,
+        fileId: `photo-${index}`,
+        fileKind: "photo" as const,
+      },
+    }));
+    const screen = draft(
+      {
+        description,
+        materials,
+        publishAt: { year: 2026, month: 8, day: 10, hours: 9, minutes: 30 },
+      },
+      {
+        presentation: "rich",
+        people: { author: { kind: "self" }, organizers: [{ kind: "self" }] },
+        administrator: false,
+      },
     );
+
+    expect(screen.format).toBe("rich");
+    expect(screen.text.startsWith("<h1>Без названия</h1>")).toBe(true);
+    expect(screen.text).toContain("Черновик · скрыта<br>");
+    expect(screen.text).toContain("⏰ Публикация: 10 августа, пн, 09:30");
+    expect(screen.text).toContain(
+      "<details><summary>📝 Описание (развернуть)</summary>",
+    );
+    expect(screen.text).toContain("<b>Жирный</b>");
+    expect(screen.text).toContain("<blockquote>цитата</blockquote>");
+    expect(screen.text).toContain("<pre>код</pre>");
+    expect(screen.text).toContain("🎲");
+    expect(screen.text).toContain(
+      "<details><summary>📎 Материалы (22)</summary>",
+    );
+    expect(screen.text).toContain(`1. 🖼 1-${"м".repeat(190)}`);
+    expect(screen.text).toContain(`22. 🖼 22-${"м".repeat(190)}`);
+    expect(rows(screen).at(-1)).toEqual(["‹ Сходки"]);
+  });
+
+  it("renders plain without details and keeps full titles and description", () => {
+    const description =
+      "<b>Жирный</b>\n\n<blockquote>цитата</blockquote>\n<pre>код</pre> 🎲";
+    const longTitle = `1-${"м".repeat(190)}`;
+    const screen = draft(
+      {
+        description,
+        materials: [
+          {
+            id: "0199c0de-0000-7000-8000-000000000002",
+            title: longTitle,
+            source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
+          },
+        ],
+      },
+      { presentation: "plain" },
+    );
+
+    expect(screen.format).toBe("HTML");
+    expect(screen.text).not.toContain("<details>");
+    expect(screen.text).toContain("<b>Жирный</b>");
+    expect(screen.text).toContain("<blockquote>цитата</blockquote>");
+    expect(screen.text).toContain("<pre>код</pre>");
+    expect(screen.text).toContain("🎲");
+    expect(screen.text).toContain(`1. 🖼 ${longTitle}`);
+    expect(screen.text.length).toBeLessThanOrEqual(4096);
   });
 });
 
@@ -1060,7 +1200,7 @@ describe("meetupManageScreen", () => {
       }),
     );
 
-    expect(screen.text).toContain("📎 Материалы:\n1. Регламент (файл)");
+    expect(screen.text).toContain("📎 Материалы (1):\n1. 📄 Регламент");
   });
 
   it("names a hidden meetup and its scheduled publication", () => {
@@ -1072,9 +1212,129 @@ describe("meetupManageScreen", () => {
     );
 
     expect(screen.text).toContain("Запланирована · скрыта");
-    expect(screen.text).toContain(
-      "Публикация назначена на 10 августа, пн, 09:30",
+    expect(screen.text).toContain("⏰ Публикация: 10 августа, пн, 09:30");
+  });
+
+  it("shows the compact header with people and the attendees count", () => {
+    const screen = meetupManageScreen({
+      meetup: meetup(),
+      today,
+      announce: true,
+      people: {
+        author: { kind: "self" },
+        organizers: [{ kind: "self" }],
+      },
+      attendees: { count: 4, viewerState: "none" },
+    });
+
+    expect(screen.text).toContain("Организатор: ты · Автор: ты · Были: 4");
+    expect(screen.text).toContain("📅 Когда: 15 августа, сб, 19:00");
+    expect(screen.text).toContain("📍 Где: Циферблат");
+    expect(rows(screen)).toEqual([
+      ["✏️ Изменить", "📌 Статус"],
+      ["📣 Анонсы", "✉️ Рассылка"],
+      ["👥 Организаторы"],
+      ["Пришедшие (4)"],
+      ["‹ Сходка"],
+    ]);
+  });
+
+  it("shows zero attendees in the header and keeps the plain button label", () => {
+    const screen = meetupManageScreen({
+      meetup: meetup({ visibility: "hidden" }),
+      today,
+      announce: true,
+      attendees: { count: 0, viewerState: "none" },
+    });
+
+    expect(screen.text).toContain("Были: 0");
+    expect(rows(screen)).toEqual([
+      ["✏️ Изменить", "📌 Статус"],
+      ["👥 Организаторы"],
+      ["Пришедшие"],
+      ["‹ Сходка"],
+    ]);
+  });
+
+  it("renders rich with collapsible description and materials without changing actions", () => {
+    const description =
+      "<b>Жирный</b>\n\n<blockquote>цитата</blockquote>\n<pre>код</pre> 🎲";
+    const rich = meetupManageScreen({
+      meetup: meetup({
+        description,
+        materials: [
+          {
+            id: "0199c0de-0000-7000-8000-000000000002",
+            title: "Регламент",
+            source: { kind: "file", fileId: "doc-2", fileKind: "document" },
+          },
+          {
+            id: "0199c0de-0000-7000-8000-000000000003",
+            title: "Афиша",
+            source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
+          },
+          {
+            id: "0199c0de-0000-7000-8000-000000000004",
+            title: "Ссылка",
+            source: { kind: "message-link", url: "https://t.me/c/1/2" },
+          },
+        ],
+      }),
+      today,
+      announce: true,
+      presentation: "rich",
+    });
+    const plain = meetupManageScreen({
+      meetup: meetup({
+        description,
+        materials: [
+          {
+            id: "0199c0de-0000-7000-8000-000000000002",
+            title: "Регламент",
+            source: { kind: "file", fileId: "doc-2", fileKind: "document" },
+          },
+          {
+            id: "0199c0de-0000-7000-8000-000000000003",
+            title: "Афиша",
+            source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
+          },
+          {
+            id: "0199c0de-0000-7000-8000-000000000004",
+            title: "Ссылка",
+            source: { kind: "message-link", url: "https://t.me/c/1/2" },
+          },
+        ],
+      }),
+      today,
+      announce: true,
+      presentation: "plain",
+    });
+
+    expect(rich.format).toBe("rich");
+    expect(rich.text.startsWith("<h1>Управление</h1>")).toBe(true);
+    expect(rich.text).toContain("<i>Настолки</i>");
+    expect(rich.text).toContain(
+      "<details><summary>📝 Описание (развернуть)</summary>",
     );
+    expect(rich.text).toContain("<blockquote>цитата</blockquote>");
+    expect(rich.text).toContain("<pre>код</pre>");
+    expect(rich.text).toContain("🎲");
+    expect(rich.text).toContain("<details><summary>📎 Материалы (3)</summary>");
+    expect(rich.text).toContain("1. 📄 Регламент");
+    expect(rich.text).toContain("2. 🖼 Афиша");
+    expect(rich.text).toContain(
+      '3. 🔗 <a href="https://t.me/c/1/2">Ссылка</a>',
+    );
+    expect(plain.format).toBe("HTML");
+    expect(plain.text).not.toContain("<details>");
+    expect(plain.text).toContain("<b>Жирный</b>");
+    expect(plain.text).toContain("<blockquote>цитата</blockquote>");
+    expect(plain.text).toContain("<pre>код</pre>");
+    expect(plain.text).toContain("🎲");
+    expect(plain.text).toContain(
+      '📎 Материалы (3):\n1. 📄 Регламент\n2. 🖼 Афиша\n3. 🔗 <a href="https://t.me/c/1/2">Ссылка</a>',
+    );
+    expect(JSON.stringify(rich.keyboard)).toBe(JSON.stringify(plain.keyboard));
   });
 
   it("hides the new announcement and mailing of a hidden meetup", () => {
@@ -1088,6 +1348,19 @@ describe("meetupManageScreen", () => {
       rows(manage(meetup({ visibility: "hidden" }), { announce: false })),
     ).toEqual([
       ["✏️ Изменить", "📌 Статус"],
+      ["👥 Организаторы"],
+      ["Пришедшие"],
+      ["‹ Сходка"],
+    ]);
+  });
+
+  it("keeps editing and hide actions of a held meetup in management", () => {
+    const screen = manage(meetup({ lifecycle: "held" }));
+
+    expect(screen.text).toContain("Состоялась · видна в списке");
+    expect(rows(screen)).toEqual([
+      ["✏️ Изменить", "📌 Статус"],
+      ["📣 Анонсы", "✉️ Рассылка"],
       ["👥 Организаторы"],
       ["Пришедшие"],
       ["‹ Сходка"],
@@ -1200,8 +1473,8 @@ describe("meetupEditScreen", () => {
 
     expect(screen.id).toBe("meetup-edit");
     expect(rows(screen)).toEqual([
-      ["Название", "Описание"],
-      ["Дата и время", "Место"],
+      ["🔖 Название", "📝 Описание"],
+      ["📅 Дата и время", "📍 Место"],
       ["‹ Управление"],
     ]);
   });

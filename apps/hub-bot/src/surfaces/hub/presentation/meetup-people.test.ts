@@ -218,7 +218,7 @@ describe("people on the meetup card", () => {
     expect(identity.resolveOrganizerUsername).not.toHaveBeenCalled();
   });
 
-  it("does not ask Identity for the form draft but tells its relation", async () => {
+  it("names the self author on the form draft without asking Identity", async () => {
     const identity = identityAnswering({});
     const result = await view(
       { kind: "draft", meetup: snapshot(viewer.identityId) },
@@ -228,6 +228,11 @@ describe("people on the meetup card", () => {
     expect(result).toEqual({
       kind: "draft",
       meetup: snapshot(viewer.identityId),
+      people: {
+        author: { kind: "self" },
+        organizers: [{ kind: "self" }],
+        roster: [{ identityId: viewer.identityId, contact: { kind: "self" } }],
+      },
       viewer: { manages: true, administrator: false },
     });
     expect(identity.resolveOrganizerUsername).not.toHaveBeenCalled();

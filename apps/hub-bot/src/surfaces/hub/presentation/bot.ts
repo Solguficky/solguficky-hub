@@ -6911,6 +6911,7 @@ async function handleCallback(
               ? {}
               : { timeZone: ctx.communityTimeZone }),
             announce: ctx.announceEnabled === true,
+            presentation: runtime.presentation ?? "rich",
           }),
         );
       } else if (action.kind === "manage-edit") {
@@ -6958,6 +6959,7 @@ async function handleCallback(
               meetup,
               presentation: runtime.presentation ?? "rich",
               today: communityToday(ctx),
+              people: current.people,
               administrator: current.viewer?.administrator ?? false,
             }),
           );
@@ -20064,6 +20066,7 @@ async function renderFormResult(
         meetup: result.meetup,
         presentation,
         today: communityToday(ctx),
+        people: result.people,
         administrator: result.viewer?.administrator ?? false,
       }),
     );
@@ -20138,6 +20141,7 @@ async function renderFormResult(
           meetup: result.meetup,
           presentation,
           today: communityToday(ctx),
+          people: result.people,
           administrator: result.viewer?.administrator ?? false,
         }),
       );
