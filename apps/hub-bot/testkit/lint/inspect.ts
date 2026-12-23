@@ -5,6 +5,7 @@ import {
   confirmYesPrefix,
   lotGroupSigns,
   pictogram,
+  pictogramPatterns,
   pictogramWords,
   refreshLabel,
   sectionLabels,
@@ -644,9 +645,13 @@ function strayPictogram(text: string): string | undefined {
   if (serviceSigns.has(sign) || lotGroupSigns.has(sign)) return undefined;
   const words = signWords[sign];
   if (words === undefined) return `эмодзи «${sign}» вне словаря`;
-  return words.some((word) => rest.startsWith(word))
-    ? undefined
-    : `«${sign}» стоит только перед ${words.map((word) => `«${word.trim()}»`).join(", ")}`;
+  if (
+    words.some((word) => rest.startsWith(word)) ||
+    pictogramPatterns[sign]?.some((pattern) => pattern.test(rest)) === true
+  ) {
+    return undefined;
+  }
+  return `«${sign}» стоит только перед ${words.map((word) => `«${word.trim()}»`).join(", ")}`;
 }
 
 // Строки текста вызова: обычный текст делится переносом, rich-карточка — ещё

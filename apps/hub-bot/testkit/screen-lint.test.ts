@@ -189,6 +189,18 @@ describe("inspectCall", () => {
     ).toEqual(["nav"]);
   });
 
+  // PER-970: «📅» в сводке меню стоит перед датой ближайшей сходки, а не
+  // перед произвольным словом.
+  it("allows the calendar sign before a menu date and refuses it before a word", () => {
+    const menu = (line: string) =>
+      rulesOf(
+        "editMessageText",
+        screen("archive", `<b>Архив</b>\n\n${line}`, [[key("‹ Сходки")]]),
+      );
+    expect(menu("📅 26 декабря, сб — Название")).toEqual([]);
+    expect(menu("📅 завтра — Название")).toEqual(["emoji"]);
+  });
+
   it("requires the parent's name alone in the navigation row", () => {
     const nav = (row: Key[]) =>
       rulesOf("editMessageText", screen("status", "<b>Статус</b>", [row]));
