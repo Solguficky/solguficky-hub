@@ -62,11 +62,34 @@ export async function fillsMeetupForm(
 }
 
 /**
- * Подпись кнопки сходки в списке: дата из `fillsMeetupForm` и название. Год в
- * ней есть, потому что дата сценария — в следующем году.
+ * Подпись кнопки сходки в списке `person`: номер берётся из нумерованной
+ * строки тела, а сама подпись — из кнопки с тем же номером. Подпись кнопки
+ * серединно сокращена, поэтому полное название сценарий ищет в теле.
  */
-export function listedAs(title: string): string {
-  return `12 июня ${new Date().getUTCFullYear() + 1} · ${title}`;
+export function listedButton(
+  person: Person,
+  title: string,
+): string | undefined {
+  const line = person
+    .sees()
+    .split("\n")
+    .find(
+      (candidate) => /^\d+\. /u.test(candidate) && candidate.includes(title),
+    );
+  if (line === undefined) return undefined;
+  const number = /^(\d+)\. /u.exec(line)?.[1];
+  return person.buttons().find((label) => label.startsWith(`${number} · `));
+}
+
+/** Подпись кнопки сходки сценария; нет строки — ошибка сценария. */
+export function listedAs(person: Person, title: string): string {
+  const label = listedButton(person, title);
+  if (label === undefined) {
+    throw new Error(
+      `в списке нет сходки «${title}»: ${JSON.stringify(person.buttons())}`,
+    );
+  }
+  return label;
 }
 
 /**

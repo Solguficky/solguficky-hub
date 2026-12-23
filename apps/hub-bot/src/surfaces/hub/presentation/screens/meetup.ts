@@ -63,6 +63,7 @@ import {
   readableDay,
   readableMoment,
   screenText,
+  shortDayLabel,
   subjectLine,
   submenuText,
   titleHtml,
@@ -127,42 +128,223 @@ function hiddenParent(hidden: boolean, administrator: boolean): Parent {
   return hidden && administrator ? toHidden : toMeetups;
 }
 
+// Подпись кнопки списка сходок (С-1А): «№ · дата · начало…конец», не длиннее
+// 33 знаков, как в макете; начало и конец названия видны на узком экране.
+const listButtonLimit = 33;
+const listSeparator = " · ";
+const listEllipsis = "…";
+const prefixStopWords = new Set([
+  "а",
+  "без",
+  "в",
+  "во",
+  "для",
+  "до",
+  "за",
+  "и",
+  "из",
+  "или",
+  "к",
+  "на",
+  "над",
+  "не",
+  "но",
+  "о",
+  "об",
+  "от",
+  "под",
+  "по",
+  "при",
+  "про",
+  "с",
+  "со",
+  "у",
+]);
+const suffixStopTokens = new Set(["—", "–", "-", "•"]);
+// Минимальное начало, которое остаётся, если целому последнему слову нужно
+// занять больше половины бюджета подписи (например, «Петербург»).
+const minimumSuffixStart = 3;
+const graphemeSegmenter = new Intl.Segmenter("ru", {
+  granularity: "grapheme",
+});
+
+function pointsLength(value: string): number {
+  return [...value].length;
+}
+
+function graphemes(value: string): string[] {
+  return Array.from(graphemeSegmenter.segment(value), ({ segment }) => segment);
+}
+
+function takeStart(value: string, limit: number): string {
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value)) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept += segment;
+    used += size;
+  }
+  return kept;
+}
+
+function takeEnd(value: string, limit: number): string {
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value).reverse()) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept = segment + kept;
+    used += size;
+  }
+  return kept;
+}
+
+function fitPrefix(tokens: readonly string[], budget: number): string {
+  const chosen: string[] = [];
+  let used = 0;
+  for (const token of tokens) {
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add > budget) {
+      if (chosen.length === 0 && budget > 0) {
+        chosen.push(takeStart(token, budget));
+      }
+      break;
+    }
+    chosen.push(token);
+    used += add;
+  }
+  while (
+    chosen.length > 1 &&
+    prefixStopWords.has((chosen.at(-1) ?? "").toLowerCase())
+  ) {
+    chosen.pop();
+  }
+  return chosen.join(" ");
+}
+
+function fitSuffix(
+  tokens: readonly string[],
+  halfBudget: number,
+  maxBudget: number,
+): string {
+  let last = tokens.length - 1;
+  while (last >= 0 && suffixStopTokens.has(tokens[last] ?? "")) {
+    last -= 1;
+  }
+  if (last < 0) return "";
+  const lastToken = tokens[last] ?? "";
+  if (pointsLength(lastToken) > halfBudget) {
+    const parts = lastToken.split(/[-‑–—]/u);
+    const unit = parts.length > 1 ? (parts.at(-1) ?? lastToken) : lastToken;
+    if (pointsLength(unit) > halfBudget && pointsLength(unit) <= maxBudget) {
+      return unit;
+    }
+  }
+  const chosen: string[] = [];
+  let used = 0;
+  for (let index = last; index >= 0; index -= 1) {
+    const token = tokens[index] ?? "";
+    if (suffixStopTokens.has(token)) {
+      if (chosen.length === 0) continue;
+      break;
+    }
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add <= halfBudget) {
+      chosen.unshift(token);
+      used += add;
+      continue;
+    }
+    if (chosen.length === 0 && halfBudget > 0) {
+      const tail = token.split(/[-‑–—]/u).at(-1) ?? token;
+      chosen.unshift(
+        pointsLength(tail) <= halfBudget ? tail : takeEnd(token, halfBudget),
+      );
+    }
+    break;
+  }
+  return chosen.join(" ");
+}
+
+/**
+ * Серединная обрезка подписи кнопки списка сходок (С-1А): начало и конец
+ * названия остаются видны, город в конце названия не теряется. Предел —
+ * знаки, а не единицы UTF-16; срез идёт по целым графемам, чтобы не разрезать
+ * эмодзи организатора.
+ */
+function truncateMiddle(value: string, limit: number): string {
+  const normalized = value.replace(/\s+/gu, " ").trim();
+  if (pointsLength(normalized) <= limit) return normalized;
+  if (limit <= 1) return listEllipsis;
+  const tokens = normalized.split(" ").filter((token) => token !== "");
+  if (tokens.length === 0) return listEllipsis;
+  const budget = limit - 1;
+  const halfBudget = Math.ceil(budget / 2);
+  const maxSuffixBudget = Math.max(halfBudget, budget - minimumSuffixStart);
+  const suffix = fitSuffix(tokens, halfBudget, maxSuffixBudget);
+  const prefix = fitPrefix(tokens, budget - pointsLength(suffix));
+  if (prefix !== "") return `${prefix}${listEllipsis}${suffix}`;
+  return `${takeStart(normalized, budget)}${listEllipsis}`;
+}
+
 function meetupButton(
   meetup: MeetupSummary,
   today: CommunityDay,
+  number?: number,
 ): [text: string, data: string] {
   const title = meetupTitleLabel(meetup.title);
-  return [
-    buttonText(
-      meetup.schedule === undefined
-        ? title
-        : `${dayLabel(meetup.schedule, today)} · ${title}`,
-    ),
-    `v1:view:${uuidToToken(meetup.id)}`,
-  ];
+  const data = `v1:view:${uuidToToken(meetup.id)}`;
+  if (number === undefined) {
+    return [
+      buttonText(
+        meetup.schedule === undefined
+          ? title
+          : `${dayLabel(meetup.schedule, today)} · ${title}`,
+      ),
+      data,
+    ];
+  }
+  const prefix =
+    meetup.schedule === undefined
+      ? `${number}${listSeparator}`
+      : `${number}${listSeparator}${shortDayLabel(meetup.schedule, today)}${listSeparator}`;
+  const titleLimit = Math.max(1, listButtonLimit - pointsLength(prefix));
+  return [buttonText(`${prefix}${truncateMiddle(title, titleLimit)}`), data];
 }
 
 function listLine(
   meetup: MeetupSummary,
   today: CommunityDay,
   marks?: string | readonly string[],
+  number?: number,
 ): string {
   const title = titleHtml(meetup);
   const list =
     marks === undefined ? [] : typeof marks === "string" ? [marks] : marks;
   const tail = list.length === 0 ? "" : ` (${list.join(", ")})`;
+  const marker = number === undefined ? "•" : `${number}.`;
   return meetup.schedule === undefined
-    ? `• ${title}${tail}`
-    : `• ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
+    ? `${marker} ${title}${tail}`
+    : `${marker} ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
 }
 
 function listRows(
   page: Page<MeetupSummary>,
   today: CommunityDay,
   keyboard = new InlineKeyboard(),
+  numbered = false,
 ): InlineKeyboard {
-  for (const meetup of page.items) {
-    keyboard.text(...meetupButton(meetup, today)).row();
+  const first = page.page * pageSize + 1;
+  for (const [index, meetup] of page.items.entries()) {
+    keyboard
+      .text(
+        ...meetupButton(meetup, today, numbered ? first + index : undefined),
+      )
+      .row();
   }
   return keyboard;
 }
@@ -172,8 +354,16 @@ function listKeyboard(
   today: CommunityDay,
   pager: (page: number) => string,
   parent: Parent,
+  numbered = false,
 ): InlineKeyboard {
-  return withNav(withPager(listRows(page, today), page, pager), parent);
+  return withNav(
+    withPager(
+      listRows(page, today, new InlineKeyboard(), numbered),
+      page,
+      pager,
+    ),
+    parent,
+  );
 }
 
 /**
@@ -213,11 +403,16 @@ export function meetupsScreen(
   // (ADR-022, ADR-076, п. 9); без пометки она читалась бы в общем списке как
   // опубликованная. Пометка «Без даты» отличает сходки без даты внутри
   // единого списка (PER-957).
-  const lines = page.items.map((meetup) =>
-    listLine(meetup, today, [
-      ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
-      ...(meetup.schedule === undefined ? ["Без даты"] : []),
-    ]),
+  const lines = page.items.map((meetup, index) =>
+    listLine(
+      meetup,
+      today,
+      [
+        ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
+        ...(meetup.schedule === undefined ? ["Без даты"] : []),
+      ],
+      page.page * pageSize + index + 1,
+    ),
   );
   return {
     id: "meetups",
@@ -237,6 +432,7 @@ export function meetupsScreen(
           page,
           today,
           sectionActions(new InlineKeyboard(), newMeetupToken),
+          true,
         ),
         page,
         (to) => `v1:nav:hub:${to}`,
@@ -290,8 +486,13 @@ export function archiveScreen(
         : screenText(
             pagedTitle(title, page),
             page.items
-              .map((meetup) =>
-                listLine(meetup, today, archiveStatusLabels[meetup.status]),
+              .map((meetup, index) =>
+                listLine(
+                  meetup,
+                  today,
+                  archiveStatusLabels[meetup.status],
+                  page.page * pageSize + index + 1,
+                ),
               )
               .join("\n"),
           ),
@@ -300,6 +501,7 @@ export function archiveScreen(
       today,
       (to) => `v1:nav:archive:${to}`,
       toMeetups,
+      true,
     ),
     format: "HTML",
   };

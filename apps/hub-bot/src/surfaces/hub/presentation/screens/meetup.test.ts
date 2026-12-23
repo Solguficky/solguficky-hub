@@ -336,7 +336,7 @@ describe("meetupsScreen", () => {
     // раздела, затем сходки, листание и последним — «‹ Меню».
     expect(rows(first)).toHaveLength(8 + 3);
     expect(rows(first)[0]).toEqual(["🗂 Архив"]);
-    expect(rows(first).at(-3)).toEqual(["8 августа · Сходка 8"]);
+    expect(rows(first).at(-3)).toEqual(["8 · 8 авг · Сходка 8"]);
     expect(rows(first).at(-2)).toEqual(["→"]);
     expect(rows(first).at(-1)).toEqual(["‹ Меню"]);
     expect(first.keyboard.inline_keyboard.at(-2)?.[0]).toMatchObject({
@@ -345,7 +345,7 @@ describe("meetupsScreen", () => {
     expect(last.text).toContain("· 3 из 3");
     expect(rows(last)).toEqual([
       ["🗂 Архив"],
-      ["17 августа · Сходка 17"],
+      ["17 · 17 авг · Сходка 17"],
       ["←"],
       ["‹ Меню"],
     ]);
@@ -359,7 +359,7 @@ describe("meetupsScreen", () => {
     const screen = meetupsScreen(summaries(9), 0, today, "token");
 
     expect(rows(screen)[0]).toEqual(["✨ Создать", "🗂 Архив"]);
-    expect(rows(screen)[1]).toEqual(["1 августа · Сходка 1"]);
+    expect(rows(screen)[1]).toEqual(["1 · 1 авг · Сходка 1"]);
     expect(screen.keyboard.inline_keyboard[0]).toEqual([
       { text: "✨ Создать", callback_data: "v1:manage:new:token:s" },
       { text: "🗂 Архив", callback_data: "v1:nav:archive" },
@@ -402,7 +402,7 @@ describe("meetupsScreen", () => {
     );
 
     expect(screen.text).toBe(
-      "<b>Сходки</b>\n\n• 15 августа, сб — Раньше\n• 20 августа, чт — Позже\n• Без даты (Без даты)",
+      "<b>Сходки</b>\n\n1. 15 августа, сб — Раньше\n2. 20 августа, чт — Позже\n3. Без даты (Без даты)",
     );
   });
 
@@ -424,8 +424,8 @@ describe("meetupsScreen", () => {
       today,
     );
 
-    expect(next.text).toContain("• 3 января 2027, вс — Новогодняя");
-    expect(rows(next)[1]).toEqual(["3 января 2027 · Новогодняя"]);
+    expect(next.text).toContain("1. 3 января 2027, вс — Новогодняя");
+    expect(rows(next)[1]).toEqual(["1 · 3 янв 2027 · Новогодняя"]);
   });
 
   it("escapes a title in the text and leaves it as is on the button", () => {
@@ -441,8 +441,8 @@ describe("meetupsScreen", () => {
       today,
     );
 
-    expect(screen.text).toContain("• &lt;b&gt;Жирная&lt;/b&gt; (Без даты)");
-    expect(rows(screen)[1]).toEqual(["<b>Жирная</b>"]);
+    expect(screen.text).toContain("1. &lt;b&gt;Жирная&lt;/b&gt; (Без даты)");
+    expect(rows(screen)[1]).toEqual(["1 · <b>Жирная</b>"]);
   });
 });
 
@@ -454,9 +454,333 @@ describe("archiveScreen", () => {
     const screen = archiveScreen(archived, 0, today);
 
     expect(screen.text).toBe(
-      "<b>Архив</b>\n\n• 1 августа, сб — Сходка 1 (состоялась)",
+      "<b>Архив</b>\n\n1. 1 августа, сб — Сходка 1 (состоялась)",
     );
-    expect(rows(screen).at(-1)).toEqual(["‹ Сходки"]);
+    expect(rows(screen)).toEqual([["1 · 1 авг · Сходка 1"], ["‹ Сходки"]]);
+  });
+});
+
+describe("lists of meetups (С-1А)", () => {
+  const moscow: MeetupSummary = {
+    id: "0198f2a4-7c1e-7d3a-9b21-0000000000a1",
+    title: "Новогодняя встреча сообщества солегуфиков 2026 — Москва",
+    schedule: { year: 2026, month: 12, day: 26 },
+    visibility: "visible",
+  };
+  const petersburg: MeetupSummary = {
+    ...moscow,
+    id: "0198f2a4-7c1e-7d3a-9b21-0000000000a2",
+    title: "Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург",
+    schedule: { year: 2026, month: 12, day: 27 },
+  };
+
+  it("keeps full titles numbered in the body and cities visible on short buttons", () => {
+    const screen = meetupsScreen([moscow, petersburg], 0, today);
+
+    expect(screen.text).toBe(
+      "<b>Сходки</b>\n\n1. 26 декабря, сб — Новогодняя встреча сообщества солегуфиков 2026 — Москва\n2. 27 декабря, вс — Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург",
+    );
+    expect(rows(screen).slice(0, 3)).toEqual([
+      ["🗂 Архив"],
+      ["1 · 26 дек · Новогодняя…Москва"],
+      ["2 · 27 дек · Новогодняя…Петербург"],
+    ]);
+  });
+
+  it("numbers the archive as S-1A and keeps statuses in full lines", () => {
+    const archived: ArchivedMeetupSummary[] = [
+      {
+        ...moscow,
+        title: "Осенний аукцион и встреча сообщества — Москва",
+        schedule: { year: 2026, month: 12, day: 12 },
+        status: "held",
+      },
+      {
+        ...petersburg,
+        title: "Осенний аукцион и встреча сообщества — Санкт-Петербург",
+        schedule: { year: 2026, month: 12, day: 12 },
+        status: "cancelled",
+      },
+      {
+        ...moscow,
+        id: "0198f2a4-7c1e-7d3a-9b21-0000000000a3",
+        title: "Прогулка по парку",
+        schedule: { year: 2026, month: 12, day: 5 },
+        status: "past",
+      },
+    ];
+
+    const screen = archiveScreen(archived, 0, today);
+
+    expect(screen.text).toBe(
+      "<b>Архив</b>\n\n1. 12 декабря, сб — Осенний аукцион и встреча сообщества — Москва (состоялась)\n2. 12 декабря, сб — Осенний аукцион и встреча сообщества — Санкт-Петербург (отменена)\n3. 5 декабря, сб — Прогулка по парку (прошла)",
+    );
+    expect(rows(screen)).toEqual([
+      ["1 · 12 дек · Осенний…Москва"],
+      ["2 · 12 дек · Осенний…Петербург"],
+      ["3 · 5 дек · Прогулка по парку"],
+      ["‹ Сходки"],
+    ]);
+  });
+
+  it("shortens an undated hidden meetup by words with the end intact", () => {
+    const screen = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000a4",
+          title: "Зимние настолки и обмен книгами в центре",
+          visibility: "hidden",
+        },
+      ],
+      0,
+      today,
+    );
+
+    expect(screen.text).toBe(
+      "<b>Сходки</b>\n\n1. Зимние настолки и обмен книгами в центре (скрыта, Без даты)",
+    );
+    expect(rows(screen).slice(0, 2)).toEqual([
+      ["🗂 Архив"],
+      ["1 · Зимние настолки…в центре"],
+    ]);
+  });
+
+  it("keeps continuous numbering and only existing controls on the second page", () => {
+    const ten = summaries(10);
+    const second = meetupsScreen(ten, 1, today);
+
+    expect(second.text).toBe(
+      "<b>Сходки · 2 из 2</b>\n\n9. 9 августа, вс — Сходка 9\n10. 10 августа, пн — Сходка 10",
+    );
+    expect(rows(second)).toEqual([
+      ["🗂 Архив"],
+      ["9 · 9 авг · Сходка 9"],
+      ["10 · 10 авг · Сходка 10"],
+      ["←"],
+      ["‹ Меню"],
+    ]);
+    const ninth = second.keyboard.inline_keyboard[1]?.[0];
+    expect(ninth).toMatchObject({
+      text: "9 · 9 авг · Сходка 9",
+      callback_data: `v1:view:${uuidToToken(ten[8]?.id ?? "")}`,
+    });
+    if (ninth && "callback_data" in ninth) {
+      expect(parseCallback(ninth.callback_data)).toEqual({
+        kind: "view-meetup",
+        token: uuidToToken(ten[8]?.id ?? ""),
+      });
+    }
+
+    const nine = meetupsScreen(summaries(9), 1, today);
+    expect(rows(nine)).toEqual([
+      ["🗂 Архив"],
+      ["9 · 9 авг · Сходка 9"],
+      ["←"],
+      ["‹ Меню"],
+    ]);
+  });
+
+  it("binds identical titles by number while callback data stays the meetup UUID", () => {
+    const first: MeetupSummary = {
+      id: "0198f2a4-7c1e-7d3a-9b21-0000000000b1",
+      title: "Новогодняя встреча",
+      schedule: { year: 2026, month: 12, day: 26 },
+      visibility: "visible",
+    };
+    const second: MeetupSummary = {
+      ...first,
+      id: "0198f2a4-7c1e-7d3a-9b21-0000000000b2",
+    };
+
+    const screen = meetupsScreen([first, second], 0, today);
+
+    expect(screen.text).toBe(
+      "<b>Сходки</b>\n\n1. 26 декабря, сб — Новогодняя встреча\n2. 26 декабря, сб — Новогодняя встреча",
+    );
+    expect(rows(screen).slice(1, 3)).toEqual([
+      ["1 · 26 дек · Новогодняя встреча"],
+      ["2 · 26 дек · Новогодняя встреча"],
+    ]);
+    const [one, two] = screen.keyboard.inline_keyboard
+      .slice(1, 3)
+      .map((row) => row[0]);
+    const oneData =
+      one !== undefined && "callback_data" in one
+        ? one.callback_data
+        : undefined;
+    const twoData =
+      two !== undefined && "callback_data" in two
+        ? two.callback_data
+        : undefined;
+    expect(oneData).toBe(`v1:view:${uuidToToken(first.id)}`);
+    expect(twoData).toBe(`v1:view:${uuidToToken(second.id)}`);
+    expect(oneData).not.toBe(twoData);
+
+    // Старая кнопка после смены порядка несёт тот же UUID, а не номер строки.
+    expect(twoData).toBeDefined();
+    if (twoData !== undefined) {
+      expect(parseCallback(twoData)).toEqual({
+        kind: "view-meetup",
+        token: uuidToToken(second.id),
+      });
+    }
+    const reordered = meetupsScreen([second, first], 0, today);
+    expect(rows(reordered).slice(1, 3)).toEqual([
+      ["1 · 26 дек · Новогодняя встреча"],
+      ["2 · 26 дек · Новогодняя встреча"],
+    ]);
+    expect(reordered.keyboard.inline_keyboard[1]?.[0]).toMatchObject({
+      callback_data: `v1:view:${uuidToToken(second.id)}`,
+    });
+  });
+
+  it("leaves only the archive action without the create right", () => {
+    const screen = meetupsScreen(summaries(2), 0, today);
+
+    expect(rows(screen)[0]).toEqual(["🗂 Архив"]);
+    expect(
+      rows(screen)
+        .flat()
+        .some((label) => label.includes("Создать")),
+    ).toBe(false);
+  });
+
+  it("adds no item or pager buttons to an empty archive", () => {
+    expect(rows(archiveScreen([], 0, today))).toEqual([["‹ Сходки"]]);
+    expect(rows(meetupsScreen([], 0, today))).toEqual([
+      ["🗂 Архив"],
+      ["‹ Меню"],
+    ]);
+  });
+
+  it("keeps organizer emoji and formatting in the full body title", () => {
+    const title = "🎄 Ёлка сообщества — Москва";
+    const screen = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000c1",
+          title,
+          titleEntities: [
+            { type: "bold", offset: 3, length: "Ёлка сообщества".length },
+          ],
+          schedule: { year: 2026, month: 12, day: 26 },
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+
+    expect(screen.text).toContain(
+      "1. 26 декабря, сб — 🎄 <b>Ёлка сообщества</b> — Москва",
+    );
+    expect(rows(screen)[1]).toEqual(["1 · 26 дек · 🎄 Ёлка…Москва"]);
+  });
+
+  it.each([1, 10, 100])(
+    "keeps both capitals whole on a next-year button №%i",
+    (number) => {
+      for (const city of ["Москва", "Петербург"]) {
+        const title = city === "Москва" ? moscow.title : petersburg.title;
+        const items: MeetupSummary[] = Array.from(
+          { length: number },
+          (_, index) => ({
+            id: `0198f2a4-7c1e-7d3a-9b21-${(index + 1).toString(16).padStart(12, "0")}`,
+            title: index === number - 1 ? title : `Сходка ${index + 1}`,
+            schedule: { year: 2027, month: 6, day: 12 },
+            visibility: "visible",
+          }),
+        );
+        const screen = meetupsScreen(
+          items,
+          Math.floor((number - 1) / 8),
+          today,
+        );
+        const label =
+          rows(screen).find((row) => row[0]?.startsWith(`${number} · `))?.[0] ??
+          "";
+        expect(label.startsWith(`${number} · 12 июн 2027 · `)).toBe(true);
+        expect(label.endsWith(city)).toBe(true);
+        expect(label).toContain("…");
+        expect([...label].length).toBeLessThanOrEqual(33);
+      }
+    },
+  );
+
+  it("keeps the city when the title ends with a separator", () => {
+    const screen = meetupsScreen(
+      [
+        {
+          ...moscow,
+          title: "Новогодняя встреча сообщества — Москва —",
+        },
+      ],
+      0,
+      today,
+    );
+
+    expect(rows(screen)[1]).toEqual(["1 · 26 дек · Новогодняя…Москва"]);
+  });
+
+  it("collapses whitespace before checking the button limit", () => {
+    const spaced = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000d1",
+          title: `А${" ".repeat(13)}Б${" ".repeat(6)}В`,
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+    expect(rows(spaced)[1]).toEqual(["1 · А Б В"]);
+
+    const lined = meetupsScreen(
+      [
+        {
+          id: "0198f2a4-7c1e-7d3a-9b21-0000000000d2",
+          title: "Клуб\nдрузей",
+          visibility: "visible",
+        },
+      ],
+      0,
+      today,
+    );
+    expect(rows(lined)[1]).toEqual(["1 · Клуб друзей"]);
+  });
+
+  it.each([
+    [
+      "ZWJ",
+      "1234567👩‍💻праздниквзале1234567890",
+      "1 · 26 дек · 1234567…1234567890",
+    ],
+    [
+      "flag",
+      "12345678🇷🇺праздниквзале1234567890",
+      "1 · 26 дек · 12345678…1234567890",
+    ],
+    [
+      "skin tone",
+      "1234567890123456👍🏽123456789",
+      "1 · 26 дек · 1234567890…123456789",
+    ],
+    [
+      "variation selector",
+      "1234567890123456❤️123456789",
+      "1 · 26 дек · 1234567890…123456789",
+    ],
+  ])("cuts long titles by whole graphemes (%s)", (_, title, expected) => {
+    const screen = meetupsScreen([{ ...moscow, title }], 0, today);
+    const label = rows(screen)[1]?.[0] ?? "";
+
+    expect(label).toBe(expected);
+    expect([...label].length).toBeLessThanOrEqual(33);
+    expect(label).not.toContain("\u200d");
+    expect(label).not.toContain("\ufe0f");
+    expect(label).not.toMatch(/[\u{1F1E6}-\u{1F1FF}]/u);
+    expect(label).not.toContain("🏽");
   });
 });
 

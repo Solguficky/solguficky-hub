@@ -4634,19 +4634,19 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• 15 августа, сб — Настолки\n• Без даты (Без даты)",
+        text: "<b>Сходки</b>\n\n1. 15 августа, сб — Настолки\n2. Без даты (Без даты)",
         reply_markup: {
           inline_keyboard: [
             meetupActionsRow,
             [
               {
-                text: "15 августа · Настолки",
+                text: "1 · 15 авг · Настолки",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zw",
               },
             ],
             [
               {
-                text: "Без даты",
+                text: "2 · Без даты",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
@@ -4681,7 +4681,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• Черновик (скрыта, Без даты)\n• Настолки (Без даты)",
+        text: "<b>Сходки</b>\n\n1. Черновик (скрыта, Без даты)\n2. Настолки (Без даты)",
       },
     });
   });
@@ -4705,12 +4705,12 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• Без названия (Без даты)",
+        text: "<b>Сходки</b>\n\n1. Без названия (Без даты)",
         reply_markup: {
           inline_keyboard: expect.arrayContaining([
             [
               {
-                text: "Без названия",
+                text: "1 · Без названия",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
@@ -4739,7 +4739,7 @@ describe("presentation adapter", () => {
     await bot.handleUpdate(callbackUpdate("v1:nav:archive"));
     const text = (calls[1] as { payload: { text: string } } | undefined)
       ?.payload.text;
-    expect(text).toContain("• Без названия (отменена)");
+    expect(text).toContain("1. Без названия (отменена)");
   });
 
   it("offers the hidden meetups and the refused in their management groups", async () => {

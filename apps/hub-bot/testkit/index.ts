@@ -8,6 +8,9 @@ export { afterAll, beforeAll, describe, expect, it } from "vitest";
 // Словарь категорий отказа и форма записи лога — для оракулов исследующего
 // прогона (`explore/`): словарь один, копия в наборе разошлась бы молча.
 export { failureCategories } from "../src/core/failures.js";
+// Порт для проверки адреса кнопки сходки по UUID-токену: тот же кодировщик,
+// что у экранов хаба, — сценарии L2 не должны дублировать base64url.
+export { uuidToToken } from "../src/surfaces/hub/presentation/meetup-deep-link.js";
 // Провод поверхности аукциона: тот же kit, бот — свой.
 export {
   type AuctionContourEnvironment,

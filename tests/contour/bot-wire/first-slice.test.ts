@@ -9,6 +9,7 @@ import {
   openDirectClients,
   readContourEnvironment,
   unusedMeetupId,
+  uuidToToken,
 } from "../../../apps/hub-bot/testkit/index.js";
 import {
   fillsMeetupForm,
@@ -63,7 +64,14 @@ describe("сценарий первого среза", () => {
     // Список перечитывается при каждом открытии: «Обновить» у него нет.
     await member.says("/meetups");
     expect(member.sees()).not.toContain(title);
-    expect(member.buttons()).not.toContain(listedAs(title));
+    const viewTarget = `v1:view:${uuidToToken(draftId)}`;
+    expect(
+      member
+        .history()
+        .at(-1)
+        ?.rows.flat()
+        .some((button) => button.target === viewTarget),
+    ).toBe(false);
     await member.opensLink(draftId);
     const hiddenAnswer = member.sees();
     await member.opensLink(unusedMeetupId());
@@ -78,8 +86,15 @@ describe("сценарий первого среза", () => {
 
     // P-03 и P-04: тот же человек видит сходку в списке и её карточку.
     await member.says("/meetups");
-    expect(member.buttons()).toContain(listedAs(title));
-    await member.presses(listedAs(title));
+    const listed = member
+      .history()
+      .at(-1)
+      ?.rows.flat()
+      .find((button) => button.target === viewTarget);
+    expect(listed).toBeDefined();
+    const label = listedAs(member, title);
+    expect(listed?.text).toBe(label);
+    await member.presses(label);
     expect(member.sees()).toContain(title);
     expect(member.sees()).toContain("Циферблат");
     expect(member.sees()).toContain("Берём свои игры");

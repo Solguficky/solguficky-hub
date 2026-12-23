@@ -56,7 +56,7 @@ async function memberLookingAtPublishedMeetup(scenario: string) {
   const { person: member } = await memberAllowedBy(wire, direct, adminId);
   await member.says("/start");
   await member.presses("Сходки");
-  expect(member.buttons()).toContain(listedAs(title));
+  expect(member.buttons()).toContain(listedAs(member, title));
   return { adminId, meetupId, title, member };
 }
 
@@ -68,7 +68,7 @@ describe("кнопки на старых экранах", () => {
     await direct.renameAsAdmin(adminId, meetupId, renamed);
     const messages = member.messages();
 
-    await member.presses(listedAs(title));
+    await member.presses(listedAs(member, title));
 
     expect(member.sees()).toContain(renamed);
     expect(member.messages()).toBe(messages);
@@ -79,7 +79,7 @@ describe("кнопки на старых экранах", () => {
       await memberLookingAtPublishedMeetup("Снятая");
     await direct.unpublishAsAdmin(adminId, meetupId);
 
-    await member.presses(listedAs(title));
+    await member.presses(listedAs(member, title));
     const unpublishedAnswer = member.sees();
     await member.opensLink(unusedMeetupId());
 

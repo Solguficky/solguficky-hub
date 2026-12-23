@@ -62,7 +62,7 @@ async function meetupOfMember() {
   await author.presses("✨ Создать");
   await fillsMeetupForm(author, title);
   await author.says("/meetups");
-  await author.presses(listedAs(title));
+  await author.presses(listedAs(author, title));
   await author.presses("🛠 Управление");
   await author.presses("📌 Статус");
   await author.presses("🌐 Опубликовать");
