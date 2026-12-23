@@ -441,6 +441,28 @@ export function dayLabel(day: CommunityDay, today: CommunityDay): string {
   return day.year === today.year ? label : `${label} ${day.year}`;
 }
 
+const shortMonthNames = [
+  "янв",
+  "фев",
+  "мар",
+  "апр",
+  "мая",
+  "июн",
+  "июл",
+  "авг",
+  "сен",
+  "окт",
+  "ноя",
+  "дек",
+] as const;
+
+/** «12 июн» или «3 янв 2027» — короткая дата кнопки списка сходок. */
+export function shortDayLabel(day: CommunityDay, today: CommunityDay): string {
+  const month = shortMonthNames[day.month - 1] ?? String(day.month);
+  const label = `${day.day} ${month}`;
+  return day.year === today.year ? label : `${label} ${day.year}`;
+}
+
 /** «12 июня, сб» — дата для чтения в строке списка. */
 export function readableDay(day: CommunityDay, today: CommunityDay): string {
   return `${dayLabel(day, today)}, ${weekdayFormat.format(utcDate(day))}`;

@@ -63,6 +63,7 @@ import {
   readableDay,
   readableMoment,
   screenText,
+  shortDayLabel,
   subjectLine,
   submenuText,
   titleHtml,
@@ -127,42 +128,172 @@ function hiddenParent(hidden: boolean, administrator: boolean): Parent {
   return hidden && administrator ? toHidden : toMeetups;
 }
 
+// Подпись кнопки списка сходок (С-1А): «№ · дата · начало…конец», не длиннее
+// 33 знаков, как в макете; начало и конец названия видны на узком экране.
+const listButtonLimit = 33;
+const listSeparator = " · ";
+const listEllipsis = "…";
+const prefixStopWords = new Set([
+  "а",
+  "без",
+  "в",
+  "во",
+  "для",
+  "до",
+  "за",
+  "и",
+  "из",
+  "или",
+  "к",
+  "на",
+  "над",
+  "не",
+  "но",
+  "о",
+  "об",
+  "от",
+  "под",
+  "по",
+  "при",
+  "про",
+  "с",
+  "со",
+  "у",
+]);
+const suffixStopTokens = new Set(["—", "–", "-", "•"]);
+
+function pointsLength(value: string): number {
+  return [...value].length;
+}
+
+function takeStart(value: string, limit: number): string {
+  return [...value].slice(0, Math.max(1, limit)).join("");
+}
+
+function takeEnd(value: string, limit: number): string {
+  return [...value].slice(-Math.max(1, limit)).join("");
+}
+
+function fitPrefix(tokens: readonly string[], budget: number): string {
+  const chosen: string[] = [];
+  let used = 0;
+  for (const token of tokens) {
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add > budget) {
+      if (chosen.length === 0 && budget > 0) {
+        chosen.push(takeStart(token, budget));
+      }
+      break;
+    }
+    chosen.push(token);
+    used += add;
+  }
+  while (
+    chosen.length > 1 &&
+    prefixStopWords.has((chosen.at(-1) ?? "").toLowerCase())
+  ) {
+    chosen.pop();
+  }
+  return chosen.join(" ");
+}
+
+function fitSuffix(tokens: readonly string[], budget: number): string {
+  const chosen: string[] = [];
+  let used = 0;
+  for (let index = tokens.length - 1; index >= 0; index -= 1) {
+    const token = tokens[index] ?? "";
+    if (suffixStopTokens.has(token)) break;
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add <= budget) {
+      chosen.unshift(token);
+      used += add;
+      continue;
+    }
+    if (chosen.length === 0 && budget > 0) {
+      const tail = token.split(/[-‑–—]/u).at(-1) ?? token;
+      chosen.unshift(
+        pointsLength(tail) <= budget ? tail : takeEnd(token, budget),
+      );
+    }
+    break;
+  }
+  return chosen.join(" ");
+}
+
+/**
+ * Серединная обрезка подписи кнопки списка сходок (С-1А): начало и конец
+ * названия остаются видны, город в конце названия не теряется. Предел —
+ * знаки, а не единицы UTF-16, чтобы эмодзи организатора не разрезать.
+ */
+function truncateMiddle(value: string, limit: number): string {
+  if (pointsLength(value) <= limit) return value;
+  if (limit <= 1) return listEllipsis;
+  const normalized = value.replace(/\s+/gu, " ").trim();
+  const tokens = normalized.split(" ").filter((token) => token !== "");
+  if (tokens.length === 0) return listEllipsis;
+  const budget = limit - 1;
+  const suffix = fitSuffix(tokens, Math.ceil(budget / 2));
+  const prefix = fitPrefix(tokens, budget - pointsLength(suffix));
+  if (prefix !== "") return `${prefix}${listEllipsis}${suffix}`;
+  return `${takeStart(normalized, budget)}${listEllipsis}`;
+}
+
 function meetupButton(
   meetup: MeetupSummary,
   today: CommunityDay,
+  number?: number,
 ): [text: string, data: string] {
   const title = meetupTitleLabel(meetup.title);
-  return [
-    buttonText(
-      meetup.schedule === undefined
-        ? title
-        : `${dayLabel(meetup.schedule, today)} · ${title}`,
-    ),
-    `v1:view:${uuidToToken(meetup.id)}`,
-  ];
+  const data = `v1:view:${uuidToToken(meetup.id)}`;
+  if (number === undefined) {
+    return [
+      buttonText(
+        meetup.schedule === undefined
+          ? title
+          : `${dayLabel(meetup.schedule, today)} · ${title}`,
+      ),
+      data,
+    ];
+  }
+  const prefix =
+    meetup.schedule === undefined
+      ? `${number}${listSeparator}`
+      : `${number}${listSeparator}${shortDayLabel(meetup.schedule, today)}${listSeparator}`;
+  const titleLimit = Math.max(1, listButtonLimit - pointsLength(prefix));
+  return [buttonText(`${prefix}${truncateMiddle(title, titleLimit)}`), data];
 }
 
 function listLine(
   meetup: MeetupSummary,
   today: CommunityDay,
   marks?: string | readonly string[],
+  number?: number,
 ): string {
   const title = titleHtml(meetup);
   const list =
     marks === undefined ? [] : typeof marks === "string" ? [marks] : marks;
   const tail = list.length === 0 ? "" : ` (${list.join(", ")})`;
+  const marker = number === undefined ? "•" : `${number}.`;
   return meetup.schedule === undefined
-    ? `• ${title}${tail}`
-    : `• ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
+    ? `${marker} ${title}${tail}`
+    : `${marker} ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
 }
 
 function listRows(
   page: Page<MeetupSummary>,
   today: CommunityDay,
   keyboard = new InlineKeyboard(),
+  numbered = false,
 ): InlineKeyboard {
-  for (const meetup of page.items) {
-    keyboard.text(...meetupButton(meetup, today)).row();
+  const first = page.page * pageSize + 1;
+  for (const [index, meetup] of page.items.entries()) {
+    keyboard
+      .text(
+        ...meetupButton(meetup, today, numbered ? first + index : undefined),
+      )
+      .row();
   }
   return keyboard;
 }
@@ -172,8 +303,16 @@ function listKeyboard(
   today: CommunityDay,
   pager: (page: number) => string,
   parent: Parent,
+  numbered = false,
 ): InlineKeyboard {
-  return withNav(withPager(listRows(page, today), page, pager), parent);
+  return withNav(
+    withPager(
+      listRows(page, today, new InlineKeyboard(), numbered),
+      page,
+      pager,
+    ),
+    parent,
+  );
 }
 
 /**
@@ -213,11 +352,16 @@ export function meetupsScreen(
   // (ADR-022, ADR-076, п. 9); без пометки она читалась бы в общем списке как
   // опубликованная. Пометка «Без даты» отличает сходки без даты внутри
   // единого списка (PER-957).
-  const lines = page.items.map((meetup) =>
-    listLine(meetup, today, [
-      ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
-      ...(meetup.schedule === undefined ? ["Без даты"] : []),
-    ]),
+  const lines = page.items.map((meetup, index) =>
+    listLine(
+      meetup,
+      today,
+      [
+        ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
+        ...(meetup.schedule === undefined ? ["Без даты"] : []),
+      ],
+      page.page * pageSize + index + 1,
+    ),
   );
   return {
     id: "meetups",
@@ -237,6 +381,7 @@ export function meetupsScreen(
           page,
           today,
           sectionActions(new InlineKeyboard(), newMeetupToken),
+          true,
         ),
         page,
         (to) => `v1:nav:hub:${to}`,
@@ -290,8 +435,13 @@ export function archiveScreen(
         : screenText(
             pagedTitle(title, page),
             page.items
-              .map((meetup) =>
-                listLine(meetup, today, archiveStatusLabels[meetup.status]),
+              .map((meetup, index) =>
+                listLine(
+                  meetup,
+                  today,
+                  archiveStatusLabels[meetup.status],
+                  page.page * pageSize + index + 1,
+                ),
               )
               .join("\n"),
           ),
@@ -300,6 +450,7 @@ export function archiveScreen(
       today,
       (to) => `v1:nav:archive:${to}`,
       toMeetups,
+      true,
     ),
     format: "HTML",
   };

@@ -13,6 +13,7 @@ import {
 import {
   fillsMeetupForm,
   listedAs,
+  listedButton,
   memberAllowedBy,
   organizerAtStart,
   titleFor,
@@ -63,7 +64,7 @@ describe("сценарий первого среза", () => {
     // Список перечитывается при каждом открытии: «Обновить» у него нет.
     await member.says("/meetups");
     expect(member.sees()).not.toContain(title);
-    expect(member.buttons()).not.toContain(listedAs(title));
+    expect(listedButton(member, title)).toBeUndefined();
     await member.opensLink(draftId);
     const hiddenAnswer = member.sees();
     await member.opensLink(unusedMeetupId());
@@ -78,8 +79,9 @@ describe("сценарий первого среза", () => {
 
     // P-03 и P-04: тот же человек видит сходку в списке и её карточку.
     await member.says("/meetups");
-    expect(member.buttons()).toContain(listedAs(title));
-    await member.presses(listedAs(title));
+    const label = listedAs(member, title);
+    expect(member.buttons()).toContain(label);
+    await member.presses(label);
     expect(member.sees()).toContain(title);
     expect(member.sees()).toContain("Циферблат");
     expect(member.sees()).toContain("Берём свои игры");
