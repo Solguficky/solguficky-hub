@@ -122,12 +122,16 @@ function identity(
   } satisfies IdentityResolver & ParticipantUsernameResolver;
 }
 
-function fakeMeetups(snapshot = meetup(), down = false): Meetups {
+function fakeMeetups(
+  snapshot = meetup(),
+  down = false,
+  listVisible?: Meetups["listVisible"],
+): Meetups {
   const notUsed = async (): Promise<never> => {
     throw new Error("not used");
   };
   return {
-    listVisible: notUsed,
+    listVisible: listVisible ?? (async () => ({ kind: "ok", meetups: [] })),
     listArchived: notUsed,
     createDraft: notUsed,
     get: async () =>
@@ -403,6 +407,7 @@ function harness(
     rights?: readonly AccessRight[];
     snapshot?: MeetupSnapshot;
     meetupsDown?: boolean;
+    listVisible?: Meetups["listVisible"];
     presentation?: "rich" | "plain";
     account?: ParticipantUsernameResult;
   } = {},
@@ -412,6 +417,7 @@ function harness(
     rights,
     snapshot,
     meetupsDown,
+    listVisible,
     presentation,
     account,
     ...rest
@@ -419,7 +425,7 @@ function harness(
   return createHarness(
     identity(holder, blocked, rights, account),
     createDispatcher(
-      fakeMeetups(snapshot, meetupsDown),
+      fakeMeetups(snapshot, meetupsDown, listVisible),
       undefined,
       undefined,
       auction.port,
@@ -2932,7 +2938,7 @@ describe("events of the hub", () => {
       ["События"],
       ["Настройки", "Помощь"],
     ]);
-    expect(menu.text).toContain("Идут события:");
+    expect(menu.text).toContain("<b>Идут события</b>");
     expect(menu.text).toContain("🏷️ Аукцион: идут онлайн-торги до");
 
     await bot.handleUpdate(press(eventsData));
@@ -3069,6 +3075,99 @@ describe("events of the hub", () => {
       ["Сходки", "Ближайшая"],
       ["Настройки", "Помощь"],
     ]);
+  });
+
+  // PER-970: источники независимы в одном бюджете меню. Медленный Auction не
+  // держит меню и не ждёт второй такой же срок; доступная встреча остаётся,
+  // сбой событий написан строкой, а не тишиной и не пустым списком.
+  it("keeps the nearest meetup and shows the events failure when Auction is slow", async () => {
+    vi.useFakeTimers({ now: new Date("2026-08-10T12:00:00Z") });
+    try {
+      const current = vi.fn(() => new Promise<MeetupAuctionResult>(() => {}));
+      const auction = fakeAuction({ existing: true, current });
+      const listVisible = vi.fn<Meetups["listVisible"]>(async () => ({
+        kind: "ok",
+        meetups: [
+          {
+            id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1",
+            title: "Скрытая раньше",
+            schedule: { year: 2026, month: 8, day: 12 },
+            visibility: "hidden",
+          },
+          {
+            id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2",
+            title: "Ближе",
+            schedule: { year: 2026, month: 8, day: 15 },
+            visibility: "visible",
+          },
+        ],
+      }));
+      const { bot, calls } = harness("admin", auction, {
+        presentation: "plain",
+        listVisible,
+      });
+      await bot.init();
+      const handled = bot.handleUpdate(press(menuData));
+      await vi.advanceTimersByTimeAsync(1_500);
+      await handled;
+      const menu = lastScreen(calls);
+      expect(menu.text).toContain("<b>Ближайшая сходка</b>");
+      expect(menu.text).toContain("📅 15 августа, сб — Ближе");
+      expect(menu.text).not.toContain("Скрытая раньше");
+      expect(menu.text).toContain(
+        "<i>Текущие события сейчас не загрузились — проверь раздел <code>/events</code> позже.</i>",
+      );
+      expect(menu.text).not.toContain(
+        "Ближайших сходок и активных событий сейчас нет.",
+      );
+      expect(labels(menu)).toEqual([
+        ["Сходки", "Ближайшая"],
+        ["Настройки", "Помощь"],
+        ["🛠 Управление"],
+      ]);
+      expect(current).toHaveBeenCalledOnce();
+      expect(listVisible).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Обратная сторона: Meetups молчит — события и навигация остаются, а сбой
+  // Meetups не выдан за «сходок нет» и не обещает работу зависимого раздела.
+  it("keeps events and navigation when Meetups is slow", async () => {
+    vi.useFakeTimers({ now: new Date("2026-10-12T12:00:00Z") });
+    try {
+      const listVisible = vi.fn<Meetups["listVisible"]>(
+        () => new Promise(() => {}),
+      );
+      const auction = fakeAuction({ existing: true, current: trading });
+      const { bot, calls } = harness("member", auction, {
+        presentation: "plain",
+        listVisible,
+      });
+      await bot.init();
+      const handled = bot.handleUpdate(press(menuData));
+      await vi.advanceTimersByTimeAsync(1_500);
+      await handled;
+      const menu = lastScreen(calls);
+      expect(menu.text).toContain(
+        "<i>Ближайшую сходку сейчас не удалось загрузить — проверь позже. События, настройки и помощь доступны.</i>",
+      );
+      expect(menu.text).toContain("<b>Идут события</b>");
+      expect(menu.text).toContain("🏷️ Аукцион: идут онлайн-торги до");
+      expect(menu.text).not.toContain(
+        "Ближайших сходок и активных событий сейчас нет.",
+      );
+      expect(menu.text).not.toContain("Сходок с датой пока нет");
+      expect(labels(menu)).toEqual([
+        ["Сходки", "Ближайшая"],
+        ["События"],
+        ["Настройки", "Помощь"],
+      ]);
+      expect(listVisible).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the meetup way back for the root opened from the meetup", async () => {
