@@ -18,6 +18,12 @@ import {
 // маленький: правило проверяется само по себе, а не состоянием перевёрстки.
 
 const catalog: Record<string, ScreenEntry> = {
+  menu: {
+    class: "screen",
+    nav: "root",
+    title: "Меню",
+    backName: "Меню",
+  },
   meetups: {
     class: "screen",
     nav: "root",
@@ -187,6 +193,58 @@ describe("inspectCall", () => {
         ]),
       ),
     ).toEqual(["nav"]);
+  });
+
+  // PER-970, F-1: «📅» перед датой разрешён только в строках тела меню
+  // (форма readableDay с необязательным годом и названием), не в кнопках и не
+  // на других экранах; «📅 99 билетов» и «📅 завтра» — нарушения.
+  it("allows the calendar sign only before a menu date and refuses it elsewhere", () => {
+    const menuLine = (line: string) =>
+      rulesOf(
+        "sendMessage",
+        screen("menu", `<b>Меню</b>\n\n${line}`, [
+          [key("Сходки"), key("Ближайшая")],
+        ]),
+      );
+    const menu = (line: string) =>
+      screen("menu", `<b>Меню</b>\n\n${line}`, [
+        [key("Сходки"), key("Ближайшая")],
+      ]);
+    expect(menuLine("📅 26 декабря, сб — Название")).toEqual([]);
+    expect(menuLine("📅 26 декабря 2027, сб — Название")).toEqual([]);
+    expect(menuLine("📅 99 билетов")).toEqual(["emoji"]);
+    expect(menuLine("📅 завтра — Название")).toEqual(["emoji"]);
+    const detail = inspectCall(
+      "hub",
+      "sendMessage",
+      menu("📅 завтра — Название"),
+      catalog,
+    )
+      .map(({ detail: text }) => text)
+      .join(" ");
+    expect(detail).toContain("датой ближайшей сходки");
+    expect(
+      rulesOf(
+        "editMessageText",
+        screen("archive", "<b>Архив</b>\n\n📅 26 декабря, сб — Название", [
+          [key("‹ Сходки")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\nБлижайшая", [
+          [key("📅 26 декабря, сб — Название")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\nГости", [[key("📅 7 гостей")]]),
+      ),
+    ).toEqual(["emoji"]);
   });
 
   it("requires the parent's name alone in the navigation row", () => {

@@ -439,10 +439,11 @@ function listing(): Dispatcher {
         : bareDispatcher.execute(request),
   };
 }
-// Корневое меню (PER-592) и приветствие человека без права хаба
-// (дополнение ADR-060 от 2026-10-12).
+// Корневое меню (PER-592, сводка PER-970) и приветствие человека без права
+// хаба (дополнение ADR-060 от 2026-10-12). Пустой список и отсутствие событий
+// дают тихое состояние меню.
 const menuText =
-  "<b>Меню</b>\n\nРазделы бота. Те же разделы — в кнопке меню рядом с полем ввода.";
+  "<b>Меню</b>\n\nБлижайших сходок и активных событий сейчас нет.\n\nРазделы бота — ниже и в кнопке меню рядом с полем ввода.";
 const welcomeText = screenText(
   hubWelcome.title,
   ...hubWelcome.paragraphs.map(escapeHtml),
@@ -456,6 +457,24 @@ function buttonLabels(call: RecordedCall | undefined): string[] {
       | undefined
   )?.reply_markup;
   return (markup?.inline_keyboard ?? []).flat().map((button) => button.text);
+}
+
+function buttonData(
+  call: RecordedCall | undefined,
+  label: string,
+): string | undefined {
+  const markup = (
+    call?.payload as
+      | {
+          reply_markup?: {
+            inline_keyboard?: { text: string; callback_data?: string }[][];
+          };
+        }
+      | undefined
+  )?.reply_markup;
+  return (markup?.inline_keyboard ?? [])
+    .flat()
+    .find((button) => button.text === label)?.callback_data;
 }
 
 // Подсказка на сообщение, которое бот не читает (PER-592).
@@ -4563,13 +4582,18 @@ describe("presentation adapter", () => {
   // «‹ Меню» и прежние кнопки «Меню» в чатах открывают корневое меню на
   // месте нажатого экрана (PER-592).
   it("opens the menu from a menu button by editing the same message", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>();
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-list",
+      meetups: [],
+    });
     const { bot, calls, records } = createHarness(resolvedIdentity("admin"), {
       execute,
     });
     await bot.init();
     await bot.handleUpdate(callbackUpdate("v1:nav:start"));
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "list-visible-meetups" }),
+    );
     expect(calls.map((call) => call.method)).toEqual([
       "answerCallbackQuery",
       "editMessageText",
@@ -6731,6 +6755,185 @@ describe("presentation adapter", () => {
       await bot.handleUpdate(messageUpdate("/next"));
       expect(sendMessageText(calls[0])).toBe(emptyMeetupsText);
     });
+
+    // PER-970: меню показывает ближайшую видимую сходку с датой и «Ближайшая»
+    // открывает именно её; скрытая и прошедшая не становятся ближайшей даже у
+    // администратора, а время не выдумывается.
+    it("shows the nearest visible meetup in the menu and opens it on «Ближайшая»", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-08-10T12:00Z"),
+      });
+      try {
+        const nearestId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c3";
+        const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+          if (request.intent === "claim-pending-attendance") {
+            return { kind: "attendance-claims", claims: [] } as const;
+          }
+          if (request.intent === "list-visible-meetups") {
+            return {
+              kind: "meetup-list",
+              meetups: [
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1",
+                  title: "Скрытая раньше",
+                  schedule: { year: 2026, month: 8, day: 12 },
+                  visibility: "hidden" as const,
+                },
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2",
+                  title: "Прошедшая",
+                  schedule: { year: 2026, month: 8, day: 5 },
+                  visibility: "visible" as const,
+                },
+                {
+                  id: nearestId,
+                  title: "Ближе",
+                  schedule: { year: 2026, month: 8, day: 15 },
+                  visibility: "visible" as const,
+                },
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c4",
+                  title: "Позже",
+                  schedule: { year: 2026, month: 8, day: 20 },
+                  visibility: "visible" as const,
+                },
+              ],
+            } as const;
+          }
+          if (request.intent === "view-meetup") {
+            return { kind: "meetup-card", meetup: publishedMeetup() } as const;
+          }
+          return Promise.reject(new Error(`unexpected ${request.intent}`));
+        });
+        const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+          execute,
+        });
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/start"));
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
+        );
+        const menu = sendMessageText(menuCall);
+        expect(menu).toBe(
+          "<b>Меню</b>\n\n<b>Ближайшая сходка</b>\n📅 15 августа, сб — Ближе",
+        );
+        expect(menu).not.toContain("Скрытая раньше");
+        expect(menu).not.toContain("Прошедшая");
+        expect(menu).not.toContain("Позже");
+        expect(menu).not.toMatch(/\d{2}:\d{2}/);
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(nearestId)}`);
+
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            intent: "view-meetup",
+            meetupId: nearestId,
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // PER-970, F-2: при равных датах порядок списка Meetups не определён
+    // (ADR-022). Показанную встречу A кнопка открывает по её токену и не
+    // перечитывает список, иначе при перестановке [B, A] открылась бы B.
+    it("opens the shown meetup when two visible meetups share a date", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-08-10T12:00Z"),
+      });
+      try {
+        const firstId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1";
+        const secondId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2";
+        const sameDay = (
+          id: string,
+          title: string,
+        ): {
+          id: string;
+          title: string;
+          schedule: { year: number; month: number; day: number };
+          visibility: "visible";
+        } => ({
+          id,
+          title,
+          schedule: { year: 2026, month: 8, day: 15 },
+          visibility: "visible",
+        });
+        const first = sameDay(firstId, "Первая");
+        const second = sameDay(secondId, "Вторая");
+        let listReads = 0;
+        const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+          if (request.intent === "list-visible-meetups") {
+            listReads += 1;
+            return {
+              kind: "meetup-list",
+              meetups: listReads === 1 ? [first, second] : [second, first],
+            } as const;
+          }
+          if (request.intent === "view-meetup") {
+            return { kind: "meetup-card", meetup: publishedMeetup() } as const;
+          }
+          return Promise.reject(new Error(`unexpected ${request.intent}`));
+        });
+        const { bot, calls } = createHarness(resolvedIdentity(), {
+          execute,
+        });
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/menu"));
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
+        );
+        expect(sendMessageText(menuCall)).toContain(
+          "📅 15 августа, сб — Первая",
+        );
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(firstId)}`);
+
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            intent: "view-meetup",
+            meetupId: firstId,
+          }),
+        );
+        expect(listReads).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // PER-970, М-1: обычное меню — HTML-сообщение в обоих режимах
+    // представления; права администратора сохраняются.
+    it.each(["plain", "rich"] as const)(
+      "renders the menu as an HTML message in %s presentation",
+      async (presentation) => {
+        const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+          kind: "meetup-list",
+          meetups: [],
+        });
+        const { bot, calls } = createHarness(
+          resolvedIdentity("admin"),
+          { execute },
+          [],
+          undefined,
+          presentation,
+        );
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/menu"));
+        expect(
+          calls.filter((call) => call.method === "sendRichMessage"),
+        ).toEqual([]);
+        const sent = calls.findLast((call) => call.method === "sendMessage");
+        expect(sent).toMatchObject({
+          method: "sendMessage",
+          payload: { text: menuText, parse_mode: "HTML" },
+        });
+        expect(buttonLabels(sent)).toContain("🛠 Управление");
+      },
+    );
 
     it("gives the welcome to a person without the hub right", async () => {
       const execute = vi.fn<Dispatcher["execute"]>();
@@ -12882,7 +13085,9 @@ describe("auction queue and moderation", () => {
     const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
       request.intent === "claim-pending-attendance"
         ? { kind: "attendance-claims", claims: [] }
-        : Promise.reject(new Error(`unexpected ${request.intent}`)),
+        : request.intent === "list-visible-meetups"
+          ? { kind: "meetup-list", meetups: [] }
+          : Promise.reject(new Error(`unexpected ${request.intent}`)),
     );
     const { bot, calls, commands } = createHarness(
       resolvedIdentity("member", false, runner),
@@ -12901,7 +13106,11 @@ describe("auction queue and moderation", () => {
     expect(JSON.stringify(calls.at(-1))).toContain(
       "Это действие тебе недоступно.",
     );
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls.map(([request]) => request.intent)).toEqual([
+      "list-visible-meetups",
+      "claim-pending-attendance",
+      "list-visible-meetups",
+    ]);
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: "claim-pending-attendance",
