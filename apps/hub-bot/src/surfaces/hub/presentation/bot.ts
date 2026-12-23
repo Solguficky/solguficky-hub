@@ -5998,6 +5998,7 @@ async function handleCallback(
           action.origin,
           undefined,
           "order",
+          materialOrderPageFromConfirmation(ctx, action.token, action.origin),
         );
       }
       outcome = screenBoundary(result, {
@@ -9430,6 +9431,32 @@ async function renderMaterialOrder(
   });
 }
 
+// Страница «Материалов · порядок» едет кнопкой «Нет» в подтверждении удаления
+// (PER-972): `cr` с девятизначной версией уже занимает 64 байта, поэтому
+// страницу читаем из соседней кнопки, только если её домен, сходка и источник
+// совпали с нажатием.
+function materialOrderPageFromConfirmation(
+  ctx: UpdateContext,
+  token: string,
+  origin: MaterialsOrigin,
+): number {
+  const buttons =
+    ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ?? [];
+  for (const button of buttons) {
+    const candidate = parseCallback(
+      "callback_data" in button ? button.callback_data : undefined,
+    );
+    if (
+      candidate.kind === "manage-material-order" &&
+      candidate.token === token &&
+      candidate.origin === origin
+    ) {
+      return candidate.page ?? 0;
+    }
+  }
+  return 0;
+}
+
 async function renderMaterialResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
@@ -9437,6 +9464,7 @@ async function renderMaterialResult(
   origin: MaterialsOrigin,
   fileTrace?: string,
   afterRemove: "list" | "order" = "list",
+  orderPage = 0,
 ): Promise<void> {
   if (result.kind === "material-attached") {
     await renderMaterialManagement(
@@ -9451,7 +9479,7 @@ async function renderMaterialResult(
   }
   if (result.kind === "material-removed") {
     if (afterRemove === "order" && result.meetup.materials.length > 0) {
-      await renderMaterialOrder(ctx, result.meetup, true, 0, origin);
+      await renderMaterialOrder(ctx, result.meetup, true, orderPage, origin);
     } else {
       await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
     }

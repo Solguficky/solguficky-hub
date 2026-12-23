@@ -2626,6 +2626,169 @@ describe("presentation adapter", () => {
     expect(payload).toContain('"text":"‹ Материалы"');
   });
 
+  it("restores the material order page after removal and clamps it to the last page", async () => {
+    const token = uuidToToken(publishedMeetup().id);
+    const materialsOf = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `0199c0de-0000-7000-8000-${String(index + 1).padStart(12, "0")}`,
+        title: `Материал ${index + 1}`,
+        source: {
+          kind: "message-link" as const,
+          url: `https://t.me/c/1234567890/${index + 1}`,
+        },
+      }));
+    const run = async (options: {
+      domain: "mm" | "md";
+      count: number;
+      removeIndex: number;
+      page?: number;
+    }) => {
+      const materials = materialsOf(options.count);
+      const remaining = materials.filter(
+        (_, index) => index !== options.removeIndex,
+      );
+      const meetup = {
+        ...(options.domain === "md" ? draftMeetup() : publishedMeetup()),
+        version: 6,
+        materials,
+      };
+      const removed = materials[options.removeIndex];
+      if (removed === undefined) throw new Error("removed material missing");
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "material-removed",
+        meetup: { ...meetup, version: 7, materials: remaining },
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      const prefix = `v1:${options.domain}:`;
+      const confirm = `${prefix}cr:${token}:${uuidToToken(removed.id)}:6`;
+      const update =
+        options.page === undefined
+          ? callbackUpdate(confirm)
+          : callbackMessageUpdate(confirm, {
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: "✔️ Да, убрать", callback_data: confirm },
+                    {
+                      text: "✖️ Нет",
+                      callback_data:
+                        options.page === 0
+                          ? `${prefix}ord:${token}`
+                          : `${prefix}ord:${token}:${options.page}`,
+                    },
+                  ],
+                ],
+              },
+            });
+      await bot.handleUpdate(update);
+      return calls.at(-1);
+    };
+
+    const secondPage = await run({
+      domain: "mm",
+      count: 10,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(secondPage).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    const secondPagePayload = JSON.stringify(secondPage?.payload);
+    expect(secondPagePayload).toContain("9. 🔗 Материал 10");
+    expect(secondPagePayload).toContain(
+      `"callback_data":"v1:mm:list:${token}:1"`,
+    );
+
+    const draftSecondPage = await run({
+      domain: "md",
+      count: 10,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(draftSecondPage).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    expect(JSON.stringify(draftSecondPage?.payload)).toContain(
+      `"callback_data":"v1:md:list:${token}:1"`,
+    );
+
+    const clamped = await run({
+      domain: "mm",
+      count: 17,
+      removeIndex: 16,
+      page: 2,
+    });
+    expect(clamped).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    const clampedPayload = JSON.stringify(clamped?.payload);
+    expect(clampedPayload).toContain("16. 🔗 Материал 16");
+    expect(clampedPayload).toContain(`"callback_data":"v1:mm:list:${token}:1"`);
+    expect(clampedPayload).not.toContain(`v1:mm:list:${token}:2`);
+
+    const lastPageGone = await run({
+      domain: "md",
+      count: 9,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(lastPageGone).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("<b>Материалы · порядок</b>"),
+      },
+    });
+    const lastPageGonePayload = JSON.stringify(lastPageGone?.payload);
+    expect(lastPageGonePayload).not.toContain("из 2");
+    expect(lastPageGonePayload).toContain(
+      `"callback_data":"v1:md:list:${token}"`,
+    );
+
+    const noMarkup = await run({
+      domain: "mm",
+      count: 10,
+      removeIndex: 8,
+    });
+    expect(noMarkup).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 1 из 2"),
+      },
+    });
+    expect(JSON.stringify(noMarkup?.payload)).toContain(
+      `"callback_data":"v1:mm:list:${token}"`,
+    );
+
+    const emptied = await run({
+      domain: "md",
+      count: 1,
+      removeIndex: 0,
+      page: 1,
+    });
+    expect(emptied).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Пока ничего не прикреплено."),
+      },
+    });
+    const emptiedPayload = JSON.stringify(emptied?.payload);
+    expect(emptiedPayload).toContain("📎 Прикрепить");
+    expect(emptiedPayload).not.toContain("↕️ Порядок");
+  });
+
   it("offers only attach when the order screen loses its last material", async () => {
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "material-removed",
