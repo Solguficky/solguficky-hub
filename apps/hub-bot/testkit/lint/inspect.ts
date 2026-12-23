@@ -675,9 +675,20 @@ function titleProblem(
   subject = false,
 ): string | undefined {
   if (typeof call.rich_message?.html === "string") {
-    return call.rich_message.html.includes("<h1>")
-      ? undefined
-      : "rich-экран без заголовка <h1>";
+    const html = call.rich_message.html;
+    const heading = /<h1>(.*?)<\/h1>/.exec(html);
+    if (heading === null) return "rich-экран без заголовка <h1>";
+    const headingText = heading[1] ?? "";
+    if (title !== undefined && !headingText.startsWith(title)) {
+      return `заголовок «${headingText}», а в каталоге «${title}»`;
+    }
+    if (subject) {
+      const after = html.slice((heading.index ?? 0) + heading[0].length);
+      return /^<p><i>.+<\/i><\/p>/.test(after)
+        ? undefined
+        : "под заголовком rich-подменю нет строки <p><i>Название сходки</i></p>";
+    }
+    return undefined;
   }
   const text = textOf(call);
   if (text === undefined) return "экран без текста";

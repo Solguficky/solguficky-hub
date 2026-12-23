@@ -94,10 +94,8 @@ import type { ScreenPhoto, ShownScreen } from "./show.js";
 /** Сколько материалов карточка перечисляет сама; остальное — в «Материалах». */
 const materialCardLimit = 20;
 const materialDisplayTitleLimit = 80;
-// Предел текста rich-сообщения Bot API (32768 символов) и запас под хвост
-// списка материалов, когда он не помещается целиком.
+// Предел текста rich-сообщения Bot API (32768 символов).
 const richTextLimit = 32768;
-const summaryMaterialTailReserve = 60;
 
 // Черновик получает название вторым шагом формы, и брошенный на первом вопросе
 // остаётся с пустым: Telegram не принимает кнопку без текста, а строка списка
@@ -829,6 +827,19 @@ function compactPeopleLine(
   return parts.length === 0 ? undefined : parts.join(" · ");
 }
 
+/** Видимая длина HTML для предела Telegram: без тегов, сущности — один знак. */
+function visibleHtmlLength(html: string): number {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, "x").length;
+}
+
+// В rich-сообщении буквальный перевод строки внутри поля не рисуется:
+// пользовательский текст с переносами после `escapeHtml` становится `<br>`.
+function richLineBreaks(escaped: string): string {
+  return escaped.replace(/\r?\n/g, "<br>");
+}
+
 function compactHeaderLines(view: {
   meetup: MeetupSnapshot;
   today: CommunityDay;
@@ -837,6 +848,7 @@ function compactHeaderLines(view: {
   timeZone?: string | undefined;
   attendeesCount?: number | undefined;
   draft?: boolean;
+  rich?: boolean;
 }): string[] {
   const { meetup, today } = view;
   const state =
@@ -858,10 +870,11 @@ function compactHeaderLines(view: {
       `Когда: ${meetup.schedule === undefined ? "дата не задана" : readableMoment(meetup.schedule, today)}`,
     ),
   );
+  const venue = meetup.venue === "" ? "не указано" : escapeHtml(meetup.venue);
   lines.push(
     marked(
       pictogram.where,
-      `Где: ${meetup.venue === "" ? "не указано" : escapeHtml(meetup.venue)}`,
+      `Где: ${view.rich === true ? richLineBreaks(venue) : venue}`,
     ),
   );
   const people = compactPeopleLine(view.people, view.attendeesCount);
@@ -885,9 +898,15 @@ function richDescriptionSection(meetup: MeetupSnapshot): string {
 
 // Строка списка материалов «Управления» и черновика: полное название без
 // обрезки до 80 знаков и знак вида материала (PER-971). `(фото)`/`(файл)` из
-// карточки здесь не нужны: вид уже назван знаком.
-function summaryMaterialLine(material: MeetupMaterial, index: number): string {
-  const label = escapeHtml(materialTitle(material, index));
+// карточки здесь не нужны: вид уже назван знаком. В rich переводы строк
+// названия рисуются `<br>`, в plain остаются переносами.
+function summaryMaterialLine(
+  material: MeetupMaterial,
+  index: number,
+  rich: boolean,
+): string {
+  const escaped = escapeHtml(materialTitle(material, index));
+  const label = rich ? richLineBreaks(escaped) : escaped;
   const sign = materialKindSign(material);
   return material.source.kind === "message-link"
     ? `${index}. ${sign} <a href="${escapeHtml(material.source.url)}">${label}</a>`
@@ -899,42 +918,44 @@ function summaryMaterialTail(hidden: number): string {
 }
 
 // Список материалов обычного сообщения (plain fallback): полные названия,
-// режется только по остатку предела Telegram 4096 с отсылкой в «Материалы».
+// режется только по остатку видимого текста Telegram 4096 с отсылкой в
+// «Материалы». Сначала проверяется весь список целиком, без хвоста.
 function summaryMaterialLines(
   meetup: MeetupSnapshot,
   budget: number,
 ): string[] {
   if (meetup.materials.length === 0) return [];
   const header = `${marked(pictogram.materials, `Материалы (${meetup.materials.length})`)}:`;
-  if (
-    !Number.isFinite(budget) ||
-    budget < header.length + 1 + summaryMaterialTailReserve
-  ) {
-    return [];
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, false),
+  );
+  const full = [header, ...allLines];
+  if (Number.isFinite(budget) && visibleHtmlLength(full.join("\n")) <= budget) {
+    return full;
   }
+  if (!Number.isFinite(budget)) return full;
   const lines: string[] = [];
-  let used = header.length;
-  for (let index = 0; index < meetup.materials.length; index++) {
-    const material = meetup.materials[index];
-    if (material === undefined) break;
-    const line = summaryMaterialLine(material, index + 1);
-    const remaining = meetup.materials.length - index - 1;
+  let blockLength = visibleHtmlLength(header);
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLength = blockLength + 1 + visibleHtmlLength(line);
+    const remaining = allLines.length - index - 1;
     const reserve =
-      Number.isFinite(budget) && remaining > 0 ? summaryMaterialTailReserve : 0;
-    if (used + 1 + line.length + reserve > budget) break;
+      remaining > 0 ? 1 + visibleHtmlLength(summaryMaterialTail(remaining)) : 0;
+    if (candidateLength + reserve > budget) break;
     lines.push(line);
-    used += 1 + line.length;
+    blockLength = candidateLength;
   }
-  const hidden = meetup.materials.length - lines.length;
-  return [
-    header,
-    ...lines,
-    ...(hidden > 0 ? [summaryMaterialTail(hidden)] : []),
-  ];
+  const hidden = allLines.length - lines.length;
+  const tail = summaryMaterialTail(hidden);
+  const withTail = [header, ...lines, tail];
+  return visibleHtmlLength(withTail.join("\n")) <= budget ? withTail : [];
 }
 
 // Секция материалов rich-сообщения: сворачиваемый `<details>` с полными
-// названиями; список режется только по пределу rich-текста 32768, а полный
+// названиями; сначала берётся весь список целиком, а при реальном превышении
+// предела rich-текста 32768 он режется с фактическим хвостом; полный список
 // остаётся в разделе «Материалы» карточки или черновика.
 function richSummaryMaterialSection(
   meetup: MeetupSnapshot,
@@ -947,32 +968,31 @@ function richSummaryMaterialSection(
   );
   const open = `<details><summary>${summary}</summary><p>`;
   const close = "</p></details>";
-  if (budget < open.length + close.length + summaryMaterialTailReserve) {
-    return "";
-  }
-  const contentBudget = budget - open.length - close.length;
+  const sectionOf = (lines: readonly string[]) =>
+    `${open}${lines.join("<br>")}${close}`;
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, true),
+  );
+  const full = sectionOf(allLines);
+  if (full.length <= budget) return full;
   const lines: string[] = [];
-  let used = 0;
-  for (let index = 0; index < meetup.materials.length; index++) {
-    const material = meetup.materials[index];
-    if (material === undefined) break;
-    const line = summaryMaterialLine(material, index + 1);
-    const separator = lines.length === 0 ? 0 : 4; // <br>
-    const remaining = meetup.materials.length - index - 1;
-    const reserve = remaining > 0 ? summaryMaterialTailReserve : 0;
-    if (used + separator + line.length + reserve > contentBudget) break;
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLines = [...lines, line];
+    const remaining = allLines.length - index - 1;
+    const candidate = sectionOf(
+      remaining > 0
+        ? [...candidateLines, summaryMaterialTail(remaining)]
+        : candidateLines,
+    );
+    if (candidate.length > budget) break;
     lines.push(line);
-    used += separator + line.length;
   }
-  const hidden = meetup.materials.length - lines.length;
-  if (hidden > 0) {
-    const tail = summaryMaterialTail(hidden);
-    const separator = lines.length === 0 ? 0 : 4;
-    if (used + separator + tail.length > contentBudget) return "";
-    lines.push(tail);
-  }
-  if (lines.length === 0) return "";
-  return `${open}${lines.join("<br>")}${close}`;
+  const hidden = allLines.length - lines.length;
+  if (hidden === 0) return sectionOf(lines);
+  const withTail = sectionOf([...lines, summaryMaterialTail(hidden)]);
+  return withTail.length <= budget ? withTail : "";
 }
 
 /**
@@ -1032,6 +1052,7 @@ export function draftScreen(view: {
     today,
     people: view.people,
     draft: true,
+    rich: presentation === "rich",
   });
   if (presentation === "rich") {
     const parts = [`<h1>${title}</h1>`, `<p>${headerLines.join("<br>")}</p>`];
@@ -1064,7 +1085,7 @@ export function draftScreen(view: {
   ].join("\n\n");
   const materials = summaryMaterialLines(
     meetup,
-    telegramTextLimit - base.length - 2,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
   );
   return {
     id: "draft",
@@ -1164,6 +1185,7 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
     auction: view.auction,
     timeZone: view.timeZone,
     attendeesCount: view.attendees?.count,
+    rich: presentation === "rich",
   });
   if (presentation === "rich") {
     const parts = [
@@ -1198,7 +1220,7 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   );
   const materials = summaryMaterialLines(
     meetup,
-    telegramTextLimit - base.length - 2,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
   );
   return {
     id: "meetup-manage",

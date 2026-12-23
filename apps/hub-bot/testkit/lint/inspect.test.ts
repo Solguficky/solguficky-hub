@@ -505,6 +505,25 @@ describe("inspectCall configuration", () => {
     expect(rich("<h1>Изменить</h1>Название: Сходка")).toEqual(["body"]);
   });
 
+  // PER-971: rich-экраны проверяют заголовок каталога и курсивную строку
+  // предмета у подменю сходки так же, как plain.
+  it("checks the rich title and the italic subject line under it", () => {
+    const rich = (id: string, html: string) =>
+      rulesOf("sendRichMessage", {
+        chat_id: 42,
+        rich_message: { html },
+        reply_markup: { inline_keyboard: [[key("‹ Сходки")]] },
+        [tag]: id,
+      });
+    expect(
+      rich("status", "<h1>Статус</h1><p><i>Настолки</i></p><p>Текст</p>"),
+    ).toEqual([]);
+    expect(
+      rich("status", "<h1>Другой</h1><p><i>Настолки</i></p><p>Текст</p>"),
+    ).toEqual(["title"]);
+    expect(rich("status", "<h1>Статус</h1><p>Текст</p>")).toEqual(["title"]);
+  });
+
   // Решение владельца 10 октября 2026 года: фото карточки стоит над
   // заголовком — одно фото или карусель, и больше ничего.
   it("lets only the card photo stand before the rich title", () => {

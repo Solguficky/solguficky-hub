@@ -145,6 +145,12 @@ const rows = (screen: {
     row.map((button) => button.text),
   );
 
+function visibleLength(html: string): number {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, "x").length;
+}
+
 // Решение владельца 10 октября 2026 года: «видна» или «скрыта» в статусе
 // видит только тот, кто управляет сходкой.
 describe("card status", () => {
@@ -1017,7 +1023,55 @@ describe("draftScreen", () => {
     expect(screen.text).toContain("<pre>код</pre>");
     expect(screen.text).toContain("🎲");
     expect(screen.text).toContain(`1. 🖼 ${longTitle}`);
-    expect(screen.text.length).toBeLessThanOrEqual(4096);
+    expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
+  });
+
+  it("turns line breaks of venue and material title into <br> only in rich", () => {
+    const venue = "Подъезд 1\n2 этаж <&>";
+    const title = "Афиша\nвторая строка <&>";
+    const value = meetup({
+      venue,
+      materials: [
+        {
+          id: "0199c0de-0000-7000-8000-000000000002",
+          title,
+          source: { kind: "file", fileId: "photo-1", fileKind: "photo" },
+        },
+      ],
+    });
+    const richDraft = draftScreen({
+      meetup: value,
+      presentation: "rich",
+      today,
+    });
+    const richManage = meetupManageScreen({
+      meetup: value,
+      presentation: "rich",
+      today,
+      announce: true,
+    });
+    for (const screen of [richDraft, richManage]) {
+      expect(screen.text).toContain("Где: Подъезд 1<br>2 этаж &lt;&amp;&gt;");
+      expect(screen.text).toContain(
+        "1. 🖼 Афиша<br>вторая строка &lt;&amp;&gt;",
+      );
+    }
+
+    const plainDraft = draftScreen({
+      meetup: value,
+      presentation: "plain",
+      today,
+    });
+    const plainManage = meetupManageScreen({
+      meetup: value,
+      presentation: "plain",
+      today,
+      announce: true,
+    });
+    for (const screen of [plainDraft, plainManage]) {
+      expect(screen.text).toContain("Где: Подъезд 1\n2 этаж &lt;&amp;&gt;");
+      expect(screen.text).toContain("1. 🖼 Афиша\nвторая строка &lt;&amp;&gt;");
+    }
   });
 });
 
@@ -1097,7 +1151,7 @@ describe("long description and materials stay within the message limit", () => {
       today,
     });
 
-    expect(screen.text.length).toBeLessThanOrEqual(4096);
+    expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
     expect(screen.text).toContain("…и ещё");
   });
 
@@ -1111,7 +1165,7 @@ describe("long description and materials stay within the message limit", () => {
       announce: false,
     });
 
-    expect(screen.text.length).toBeLessThanOrEqual(4096);
+    expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
     expect(screen.text).toContain("…и ещё");
   });
 
@@ -1126,7 +1180,7 @@ describe("long description and materials stay within the message limit", () => {
       announce: false,
     });
 
-    expect(screen.text.length).toBeLessThanOrEqual(4096);
+    expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
     // Заголовок и хвост ещё влезают, а ни одна строка материала — уже нет.
     expect(screen.text).toContain("…и ещё");
     expect(screen.text).not.toContain("1. ");
@@ -1146,6 +1200,112 @@ describe("long description and materials stay within the message limit", () => {
 
     expect(screen.text.length).toBeLessThanOrEqual(4096);
     expect(screen.text).toContain("…и ещё");
+  });
+});
+
+describe("visible-text material budget (PER-971, ревью F-2)", () => {
+  const hiddenMeetup = (
+    materials: MeetupSnapshot["materials"],
+    description: string,
+  ): MeetupSnapshot => {
+    const { schedule: _schedule, ...rest } = meetup({
+      title: "Игра",
+      venue: "",
+      description,
+      materials,
+    });
+    return rest;
+  };
+  const selfPeople: MeetupPeople = {
+    author: { kind: "self" },
+    organizers: [{ kind: "self" }],
+  };
+  const plainScreens = (value: MeetupSnapshot) => [
+    draftScreen({ meetup: value, presentation: "plain", today }),
+    meetupManageScreen({
+      meetup: value,
+      presentation: "plain",
+      today,
+      announce: true,
+      people: selfPeople,
+      attendees: { count: 0, viewerState: "none" },
+    }),
+  ];
+
+  it("keeps four long links in plain when the visible text fits 4096", () => {
+    const title = "а".repeat(200);
+    const materials = Array.from({ length: 4 }, (_, index) => ({
+      id: `0199c0de-0000-7000-8000-${(index + 1).toString(16).padStart(12, "0")}`,
+      title,
+      source: {
+        kind: "message-link" as const,
+        url: `https://t.me/solguficky_community/${1000 + index}`,
+      },
+    }));
+    for (const screen of plainScreens(
+      hiddenMeetup(materials, "а".repeat(3000)),
+    )) {
+      expect(screen.text).not.toContain("…и ещё");
+      for (let index = 0; index < 4; index++) {
+        expect(screen.text).toContain(
+          `${index + 1}. 🔗 <a href="https://t.me/solguficky_community/${1000 + index}">${title}</a>`,
+        );
+      }
+      expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
+    }
+  });
+
+  it("keeps a single material when the description is escaped ampersands", () => {
+    const materials = [
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title: "Регламент",
+        source: {
+          kind: "file" as const,
+          fileId: "doc-2",
+          fileKind: "document" as const,
+        },
+      },
+    ];
+    for (const screen of plainScreens(
+      hiddenMeetup(materials, "&".repeat(810)),
+    )) {
+      expect(screen.text).toContain("📎 Материалы (1):");
+      expect(screen.text).toContain("1. 📄 Регламент");
+      expect(screen.text).not.toContain("…и ещё");
+      expect(visibleLength(screen.text)).toBeLessThanOrEqual(4096);
+    }
+  });
+
+  it("keeps the full rich material list near the rich limit without a tail", () => {
+    const materials = Array.from({ length: 40 }, (_, index) => ({
+      id: `0199c0de-0000-7000-8000-${(index + 1).toString(16).padStart(12, "0")}`,
+      title: index === 39 ? "Конец" : `${index + 1}-${"м".repeat(190)}`,
+      source: {
+        kind: "file" as const,
+        fileId: `doc-${index}`,
+        fileKind: "document" as const,
+      },
+    }));
+    const withVenue = (venue: string) =>
+      meetup({ description: "а".repeat(3000), venue, materials });
+    const probe = draftScreen({
+      meetup: withVenue(""),
+      presentation: "rich",
+      today,
+    });
+    expect(probe.text).not.toContain("…и ещё");
+    expect(probe.text).toContain("40. 📄 Конец");
+    const venue = "м".repeat(32768 - probe.text.length);
+    const screen = draftScreen({
+      meetup: withVenue(venue),
+      presentation: "rich",
+      today,
+    });
+    expect(screen.text.length).toBeGreaterThan(32768 - 60);
+    expect(screen.text.length).toBeLessThanOrEqual(32768);
+    expect(screen.text).not.toContain("…и ещё");
+    expect(screen.text).toContain("40. 📄 Конец");
   });
 });
 
