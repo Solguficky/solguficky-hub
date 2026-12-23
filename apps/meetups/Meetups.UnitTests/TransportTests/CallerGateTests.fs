@@ -17,6 +17,7 @@ let private read name =
     | "MEETUPS_CALLER_TOKEN_HUB_BOT" -> "bot-secret"
     | "MEETUPS_CALLER_TOKEN_NOTIFICATIONS" -> "notifications-secret"
     | "MEETUPS_CALLER_TOKEN_AUCTION" -> "auction-secret"
+    | "MEETUPS_CALLER_TOKEN_IDENTITY" -> "identity-secret"
     | "MEETUPS_SERVICE_TOKEN" -> "own-secret"
     | _ -> null
 
@@ -102,6 +103,8 @@ let ``Method access should cover the contract and admit only its declared caller
             | "ListMeetupStates" -> Set.empty
             | "CheckMeetupAuthority" -> set [ Caller.Notifications; Caller.Auction ]
             | "GetMeetupStanding" -> set [ Caller.Auction ]
+            | "ConfirmMeetupContact"
+            | "ConfirmMeetupAttendees" -> set [ Caller.Identity ]
             | _ -> Set.singleton Caller.HubBot
 
         test <@ callers = expected @>
@@ -152,6 +155,30 @@ let ``Caller gate should refuse known callers on methods that do not declare the
                 Caller.HubBot
             && CallerGate.decide table (path "GetMeetupStanding") "Bearer auction-secret" = GateDecision.Admitted
                 Caller.Auction
+            && CallerGate.decide table (path "ConfirmMeetupContact") "Bearer identity-secret" = GateDecision.Admitted
+                Caller.Identity
+            && CallerGate.decide table (path "ConfirmMeetupContact") "Bearer bot-secret" = GateDecision.NotDeclared
+                Caller.HubBot
+            && CallerGate.decide table (path "ConfirmMeetupContact") "Bearer notifications-secret" = GateDecision.NotDeclared
+                Caller.Notifications
+            && CallerGate.decide table (path "ConfirmMeetupContact") "Bearer auction-secret" = GateDecision.NotDeclared
+                Caller.Auction
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer identity-secret" = GateDecision.Admitted
+                Caller.Identity
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer bot-secret" = GateDecision.NotDeclared
+                Caller.HubBot
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer notifications-secret" = GateDecision.NotDeclared
+                Caller.Notifications
+            && CallerGate.decide table (path "ConfirmMeetupAttendees") "Bearer auction-secret" = GateDecision.NotDeclared
+                Caller.Auction
+            && CallerGate.decide table (path "GetMeetupAttendees") "Bearer bot-secret" = GateDecision.Admitted
+                Caller.HubBot
+            && CallerGate.decide table (path "GetMeetupAttendees") "Bearer identity-secret" = GateDecision.NotDeclared
+                Caller.Identity
+            && CallerGate.decide table (path "GetMeetup") "Bearer identity-secret" = GateDecision.NotDeclared
+                Caller.Identity
+            && CallerGate.decide table (path "CheckMeetupAuthority") "Bearer identity-secret" = GateDecision.NotDeclared
+                Caller.Identity
         @>
 
 [<Fact>]
@@ -162,6 +189,7 @@ let ``Caller gate should close enumeration and future methods to every known cal
                 Caller.HubBot
                 Caller.Notifications
                 Caller.Auction
+                Caller.Identity
             ] do
             let decision =
                 CallerGate.decide table (path method) $"Bearer {read caller.TokenVariable}"
@@ -181,6 +209,7 @@ let ``Caller table should reject every missing or blank declared token without d
             Caller.HubBot
             Caller.Notifications
             Caller.Auction
+            Caller.Identity
         ]
         |> List.collect (fun caller ->
             [ null; ""; "  " ]

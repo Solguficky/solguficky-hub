@@ -35,6 +35,6 @@ describe("hub auction FAQ screen", () => {
       screen.keyboard.inline_keyboard.map((row) =>
         row.map((button) => button.text),
       ),
-    ).toEqual([["Прочитать подробнее ↗"], ["‹ Аукцион"]]);
+    ).toEqual([["Прочитать подробнее"], ["‹ Аукцион"]]);
   });
 });

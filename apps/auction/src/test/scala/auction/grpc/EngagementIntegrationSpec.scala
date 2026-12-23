@@ -1,6 +1,8 @@
 package auction.grpc
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -84,7 +86,12 @@ final class EngagementIntegrationSpec
     .fold(reason => fail(reason), table => table)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -195,7 +202,7 @@ final class EngagementIntegrationSpec
   /** Запланированный аукцион сходки с розыгрышем и лотом в реестре: каталог прогнозов открыт, розыгрыш — нет. */
   private def scheduled(node: Node): AuctionId = {
     val auction = node.commands
-      .draft(MeetupId(UUID.randomUUID()), newOp(), admin)
+      .draft(MeetupId(UUID.randomUUID()), newOp(), admin, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
     val lot = LotId(UUID.randomUUID())

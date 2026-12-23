@@ -14,6 +14,7 @@ import {
   AppointAdministratorResponseSchema,
   DecideApplicationResponseSchema,
   DismissAdministratorResponseSchema,
+  FindOrganizerCandidateResponseSchema,
   GetCommunityMemberResponseSchema,
   ListAdministratorsResponseSchema,
   ListRefusedApplicationsResponseSchema,
@@ -21,6 +22,8 @@ import {
   RefusedApplicationSchema,
   RequestAccessResponseSchema,
   ResolveIdentityResponseSchema,
+  ResolveMeetupAttendeeUsernamesResponseSchema,
+  SearchCommunityMembersResponseSchema,
 } from "../../../../gen/identity/v1/identity_service_pb.js";
 import { noopTracing } from "../../../core/tracing.js";
 import {
@@ -31,6 +34,9 @@ import {
   createCommunityAdministrator,
   createIdentityClient,
   createIdentityResolver,
+  createMeetupAttendeeSearcher,
+  createMeetupAttendeeUsernameResolver,
+  createOrganizerCandidateFinder,
   createOrganizerResolver,
   createParticipantUsernameResolver,
   createPlaceBidsReader,
@@ -355,6 +361,8 @@ describe("telegram recipient resolver", () => {
 
 describe("organizer resolver", () => {
   const organizerId = "0192f0a0-0000-7000-8000-00000000a001";
+  const meetupId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34ce";
+  const contact = { meetupId, identityId: organizerId };
   const viewer = {
     identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd",
   };
@@ -365,13 +373,13 @@ describe("organizer resolver", () => {
     });
   }
 
-  it("sends the viewer as the actor and returns the username", async () => {
+  it("sends the viewer as the actor with the meetup and returns the username", async () => {
     const rpc = vi.fn().mockResolvedValue({ telegramUsername: "organizer" });
     const organizers = createOrganizerResolver({
       resolveOrganizerUsername: rpc,
     });
     await expect(
-      organizers.resolveOrganizerUsername(viewer, organizerId, {
+      organizers.resolveOrganizerUsername(viewer, contact, {
         requestId: "req-1",
       }),
     ).resolves.toEqual({ kind: "resolved", telegramUsername: "organizer" });
@@ -381,6 +389,7 @@ describe("organizer resolver", () => {
           identityId: viewer.identityId,
         },
         identityId: organizerId,
+        meetupId,
       },
       expect.objectContaining({ headers: { [requestIdHeader]: "req-1" } }),
     );
@@ -391,7 +400,7 @@ describe("organizer resolver", () => {
       resolveOrganizerUsername: vi.fn().mockResolvedValue({}),
     });
     await expect(
-      organizers.resolveOrganizerUsername(viewer, organizerId),
+      organizers.resolveOrganizerUsername(viewer, contact),
     ).resolves.toEqual({ kind: "resolved" });
   });
 
@@ -399,17 +408,17 @@ describe("organizer resolver", () => {
     await expect(
       failing(
         new ConnectError("not an organizer", Code.NotFound),
-      ).resolveOrganizerUsername(viewer, organizerId),
+      ).resolveOrganizerUsername(viewer, contact),
     ).resolves.toEqual({ kind: "not-found" });
     await expect(
       failing(
         new ConnectError("down", Code.Unavailable),
-      ).resolveOrganizerUsername(viewer, organizerId),
+      ).resolveOrganizerUsername(viewer, contact),
     ).resolves.toMatchObject({ kind: "unavailable" });
     await expect(
       failing(
         new ConnectError("outside the hub", Code.PermissionDenied),
-      ).resolveOrganizerUsername(viewer, organizerId),
+      ).resolveOrganizerUsername(viewer, contact),
     ).resolves.toMatchObject({ kind: "rejected", code: "PermissionDenied" });
   });
 });
@@ -430,7 +439,7 @@ describe("participant username resolver", () => {
     );
   }
 
-  it("sends the viewer as the actor and returns the username", async () => {
+  it("sends the viewer as the actor with the meetup and returns the username", async () => {
     const rpc = vi.fn().mockResolvedValue({ telegramUsername: "owl" });
     const participants = createParticipantUsernameResolver({
       resolveParticipantUsername: rpc,
@@ -1465,5 +1474,285 @@ describe("access requester", () => {
       ),
     ).resolves.toMatchObject({ kind: "unavailable" });
     expect(requestAccess).not.toHaveBeenCalled();
+  });
+});
+
+// Поиск человека по нику для назначения организатором (PER-749): отказы —
+// значения ответа, каждый своим видом; UNIMPLEMENTED Identity без метода —
+// сбой, а не отказ по нику.
+describe("organizer candidate finder", () => {
+  const actor = { identityId: "0192f0a0-0000-7000-8000-00000000f000" };
+  const candidateId = "0192f0a0-0000-7000-8000-00000000f001";
+
+  it("sends the actor and the username and reads the person", async () => {
+    const findOrganizerCandidate = vi.fn().mockResolvedValue(
+      create(FindOrganizerCandidateResponseSchema, {
+        outcome: {
+          case: "found",
+          value: { identityId: candidateId, telegramUsername: "Nina" },
+        },
+      }),
+    );
+    const finder = createOrganizerCandidateFinder({ findOrganizerCandidate });
+
+    await expect(finder.findOrganizerCandidate(actor, "nina")).resolves.toEqual(
+      {
+        kind: "ok",
+        value: { identityId: candidateId, telegramUsername: "Nina" },
+      },
+    );
+    expect(findOrganizerCandidate).toHaveBeenCalledWith(
+      { actor: { identityId: actor.identityId }, telegramUsername: "nina" },
+      expect.anything(),
+    );
+  });
+
+  it.each([
+    ["notOrganizerAppointer", "forbidden"],
+    ["usernameUnknown", "username-unknown"],
+    ["usernameUnresolved", "username-unresolved"],
+    ["identityNotMember", "not-member"],
+    ["identityBlocked", "blocked"],
+    ["organizeMeetupsNotHeld", "no-organize-right"],
+  ] as const)("maps the refusal %s to %s", async (reason, kind) => {
+    const finder = createOrganizerCandidateFinder({
+      findOrganizerCandidate: vi.fn().mockResolvedValue(
+        create(FindOrganizerCandidateResponseSchema, {
+          outcome: {
+            case: "refused",
+            value: { reason: { case: reason, value: {} } },
+          },
+        }),
+      ),
+    });
+
+    await expect(finder.findOrganizerCandidate(actor, "x")).resolves.toEqual({
+      kind,
+    });
+  });
+
+  it("reads an empty outcome as an answer it does not know", async () => {
+    const finder = createOrganizerCandidateFinder({
+      findOrganizerCandidate: vi
+        .fn()
+        .mockResolvedValue(create(FindOrganizerCandidateResponseSchema, {})),
+    });
+
+    await expect(
+      finder.findOrganizerCandidate(actor, "x"),
+    ).resolves.toMatchObject({ kind: "unavailable" });
+  });
+
+  it("reads UNIMPLEMENTED of an older Identity as a failure, not a refusal", async () => {
+    const finder = createOrganizerCandidateFinder({
+      findOrganizerCandidate: vi
+        .fn()
+        .mockRejectedValue(new ConnectError("no method", Code.Unimplemented)),
+    });
+
+    await expect(
+      finder.findOrganizerCandidate(actor, "x"),
+    ).resolves.toMatchObject({ kind: "invalid" });
+  });
+});
+
+describe("meetup attendee searcher", () => {
+  const actor = { identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd" };
+
+  it("lists matching community members for substring search", async () => {
+    const searchCommunityMembers = vi.fn().mockResolvedValue(
+      create(SearchCommunityMembersResponseSchema, {
+        outcome: {
+          case: "listed",
+          value: {
+            matches: [
+              {
+                identityId: "0192f0a0-0000-7000-8000-00000000a001",
+                telegramUsername: "Alice",
+              },
+            ],
+          },
+        },
+      }),
+    );
+    const searcher = createMeetupAttendeeSearcher({ searchCommunityMembers });
+
+    await expect(
+      searcher.searchCommunityMembers(actor, "ali"),
+    ).resolves.toEqual({
+      kind: "ok",
+      matches: [
+        {
+          identityId: "0192f0a0-0000-7000-8000-00000000a001",
+          telegramUsername: "Alice",
+        },
+      ],
+    });
+    expect(searchCommunityMembers).toHaveBeenCalledWith(
+      { actor: { identityId: actor.identityId }, query: "ali", exact: false },
+      expect.anything(),
+    );
+  });
+
+  it("resolves exact username into bound or unbound attendee", async () => {
+    const searchCommunityMembers = vi
+      .fn()
+      .mockResolvedValueOnce(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "resolved",
+            value: {
+              kind: {
+                case: "bound",
+                value: {
+                  identityId: "0192f0a0-0000-7000-8000-00000000a001",
+                  normalizedUsername: "alice",
+                },
+              },
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "resolved",
+            value: {
+              kind: {
+                case: "unbound",
+                value: { normalizedUsername: "newcomer" },
+              },
+            },
+          },
+        }),
+      );
+    const searcher = createMeetupAttendeeSearcher({ searchCommunityMembers });
+
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "@Alice"),
+    ).resolves.toEqual({
+      kind: "bound",
+      identityId: "0192f0a0-0000-7000-8000-00000000a001",
+      normalizedUsername: "alice",
+    });
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "newcomer"),
+    ).resolves.toEqual({
+      kind: "unbound",
+      normalizedUsername: "newcomer",
+    });
+  });
+
+  it.each([
+    ["notMeetupAttendanceEditor", "forbidden"],
+    ["usernameUnresolved", "username-unresolved"],
+    ["identityNotMember", "not-member"],
+    ["identityBlocked", "blocked"],
+  ] as const)("maps exact refusal %s to %s", async (reason, kind) => {
+    const searcher = createMeetupAttendeeSearcher({
+      searchCommunityMembers: vi.fn().mockResolvedValue(
+        create(SearchCommunityMembersResponseSchema, {
+          outcome: {
+            case: "refused",
+            value: { reason: { case: reason, value: {} } },
+          },
+        }),
+      ),
+    });
+
+    await expect(
+      searcher.resolveAttendeeByUsername(actor, "bob"),
+    ).resolves.toEqual({ kind });
+  });
+});
+
+describe("meetup attendee username resolver", () => {
+  const viewer = { identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd" };
+  const meetupId = "0192f0a0-0000-7000-8000-00000000e001";
+
+  it("skips RPC when identity list is empty", async () => {
+    const resolveMeetupAttendeeUsernames = vi.fn();
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: [],
+      }),
+    ).resolves.toEqual({ kind: "ok", attendees: [] });
+    expect(resolveMeetupAttendeeUsernames).not.toHaveBeenCalled();
+  });
+
+  it("deduplicates ids and returns confirmed usernames with optional absence", async () => {
+    const resolveMeetupAttendeeUsernames = vi.fn().mockResolvedValue(
+      create(ResolveMeetupAttendeeUsernamesResponseSchema, {
+        attendees: [
+          {
+            identityId: "0192f0a0-0000-7000-8000-00000000a001",
+            telegramUsername: "Alice",
+          },
+          { identityId: "0192f0a0-0000-7000-8000-00000000a002" },
+        ],
+      }),
+    );
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
+      }),
+    ).resolves.toEqual({
+      kind: "ok",
+      attendees: [
+        {
+          identityId: "0192f0a0-0000-7000-8000-00000000a001",
+          telegramUsername: "Alice",
+        },
+        { identityId: "0192f0a0-0000-7000-8000-00000000a002" },
+      ],
+    });
+    expect(resolveMeetupAttendeeUsernames).toHaveBeenCalledWith(
+      {
+        actor: { identityId: viewer.identityId },
+        meetupId,
+        identityIds: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
+      },
+      expect.anything(),
+    );
+  });
+
+  it("classifies unavailable and not-found failures", async () => {
+    const resolveMeetupAttendeeUsernames = vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError("down", Code.Unavailable))
+      .mockRejectedValueOnce(new ConnectError("hidden", Code.NotFound));
+    const resolver = createMeetupAttendeeUsernameResolver({
+      resolveMeetupAttendeeUsernames,
+    });
+
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: ["0192f0a0-0000-7000-8000-00000000a001"],
+      }),
+    ).resolves.toMatchObject({ kind: "unavailable" });
+    await expect(
+      resolver.resolveMeetupAttendeeUsernames(viewer, {
+        meetupId,
+        identityIds: ["0192f0a0-0000-7000-8000-00000000a001"],
+      }),
+    ).resolves.toEqual({ kind: "not-found" });
   });
 });

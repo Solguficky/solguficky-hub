@@ -1,7 +1,6 @@
 using Notifications.Auction;
 using Notifications.Broadcasts;
 using Notifications.Domain;
-using Notifications.Infrastructure;
 using Notifications.Reminders;
 using Notifications.Replica;
 using Notifications.V1;
@@ -116,6 +115,15 @@ public static class NotificationFacts
 
     /// <inheritdoc cref="MeetupPublishedType" />
     public const string CircleChangedType = "circle_changed";
+
+    /// <inheritdoc cref="MeetupPublishedType" />
+    public const string OrganizerAppointedType = "organizer_appointed";
+
+    /// <inheritdoc cref="MeetupPublishedType" />
+    public const string OrganizerDismissedType = "organizer_dismissed";
+
+    /// <inheritdoc cref="MeetupPublishedType" />
+    public const string OrganizerRosterChangedType = "organizer_roster_changed";
 
     /// <summary>
     /// Единственный набор, выдача которого — повод факта <see cref="PresetGranted" />
@@ -278,6 +286,63 @@ public static class NotificationFacts
 
         var notification = Addressed(notificationId, recipientId, fact, now, notAfter);
         notification.MeetupUnpublished = new V1.MeetupUnpublished { Meetup = fact.Card.Clone() };
+
+        return notification;
+    }
+
+    /// <summary>
+    /// «Вас назначили организатором сходки» самому назначенному (PER-746,
+    /// ADR-076, п. 8). Кто назначил, в факт не попадает.
+    /// </summary>
+    public static Notification OrganizerAppointed(Guid notificationId, MeetupFact fact, DateTimeOffset now, DateTimeOffset notAfter)
+    {
+        Require(fact, MeetupOccasion.OrganizerAppointed);
+
+        var notification = Addressed(notificationId, OrganizerOf(fact), fact, now, notAfter);
+        notification.OrganizerAppointed = new V1.OrganizerAppointed { Meetup = fact.Card.Clone() };
+
+        return notification;
+    }
+
+    /// <summary>
+    /// «Вас сняли с организаторов сходки» самому снятому другим (PER-746). Выход
+    /// по своей воле факта не порождает — это решает разворот повода.
+    /// </summary>
+    public static Notification OrganizerDismissed(Guid notificationId, MeetupFact fact, DateTimeOffset now, DateTimeOffset notAfter)
+    {
+        Require(fact, MeetupOccasion.OrganizerDismissed);
+
+        var notification = Addressed(notificationId, OrganizerOf(fact), fact, now, notAfter);
+        notification.OrganizerDismissed = new V1.OrganizerDismissed { Meetup = fact.Card.Clone() };
+
+        return notification;
+    }
+
+    private static Guid OrganizerOf(MeetupFact fact) =>
+        fact.OrganizerId ?? throw new ArgumentException("the occasion names no person", nameof(fact));
+
+    /// <summary>
+    /// «Состав организаторов сходки изменился» каждому оставшемуся организатору
+    /// (PER-930, ADR-076, дополнение 2026-11-22). Повод тот же, что у вести
+    /// снятому; адрес получателя называет вызывающий. Кто вышел, в факт не
+    /// попадает: имя ушедшего не передаётся (п. 10), а число — записи состава по
+    /// снимку события.
+    /// </summary>
+    public static Notification OrganizerRosterChanged(
+        Guid notificationId,
+        Guid recipientId,
+        MeetupFact fact,
+        DateTimeOffset now,
+        DateTimeOffset notAfter)
+    {
+        Require(fact, MeetupOccasion.OrganizerDismissed);
+
+        var notification = Addressed(notificationId, recipientId, fact, now, notAfter);
+        notification.OrganizerRosterChanged = new V1.OrganizerRosterChanged
+        {
+            Meetup = fact.Card.Clone(),
+            OrganizerCount = (uint)fact.Organizers.Count,
+        };
 
         return notification;
     }

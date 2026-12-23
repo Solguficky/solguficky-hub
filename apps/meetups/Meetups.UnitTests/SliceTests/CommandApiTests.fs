@@ -65,7 +65,7 @@ module private Publish =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.PublishMeetupRequest(Viewer = viewer, Id = meetupId, ExpectedVersion = Sample.expectedVersion)
@@ -281,7 +281,7 @@ module private Change =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.ChangeMeetupAttributesRequest(
@@ -303,7 +303,7 @@ module private Schedule =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.SetMeetupScheduleRequest(
@@ -343,6 +343,75 @@ let ``Changing attributes of a missing meetup answers NOT_FOUND`` () =
 
     test <@ actual = Some StatusCode.NotFound @>
 
+[<Fact>]
+let ``Changing attributes with out-of-bounds title entities is refused as INVALID_ARGUMENT before the store`` () =
+    let request = Change.request (administrator ())
+
+    request.TitleEntities.Add(Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Bold, Offset = 0, Length = 999))
+
+    let untouched =
+        Change.deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+
+    let actual = codeOf (fun () -> ChangeMeetupAttributes.Api.handle untouched request)
+
+    test <@ actual = Some StatusCode.InvalidArgument @>
+
+[<Fact>]
+let ``Changing attributes with unspecified description entity kind is refused as INVALID_ARGUMENT before the store``
+    ()
+    =
+    let request = Change.request (administrator ())
+    request.Description <- "Описание"
+
+    request.DescriptionEntities.Add(
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Unspecified, Offset = 0, Length = 4)
+    )
+
+    let untouched =
+        Change.deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+
+    let actual = codeOf (fun () -> ChangeMeetupAttributes.Api.handle untouched request)
+
+    test <@ actual = Some StatusCode.InvalidArgument @>
+
+[<Fact>]
+let ``Changing attributes with valid text entities returns them on the snapshot`` () =
+    let request = Change.request (administrator ())
+    request.Title <- "🎉 Сходка"
+    request.Description <- "Жирный текст"
+
+    request.TitleEntities.Add(
+        Meetups.V1.TextEntity(
+            Kind = Meetups.V1.TextEntityKind.CustomEmoji,
+            Offset = 0,
+            Length = 2,
+            CustomEmojiId = "5368324170671202286"
+        )
+    )
+
+    request.DescriptionEntities.Add(
+        Meetups.V1.TextEntity(Kind = Meetups.V1.TextEntityKind.Bold, Offset = 0, Length = 6)
+    )
+
+    let deps =
+        Change.deps
+            (fun _ -> Task.FromResult(Some(Meetup.toSnapshot Sample.draft)))
+            (fun _ _ state event -> Task.FromResult(Ok(Meetup.apply state event |> Meetup.toSnapshot)))
+
+    let response =
+        (ChangeMeetupAttributes.Api.handle deps request).GetAwaiter().GetResult()
+
+    test
+        <@
+            response.Title = "🎉 Сходка"
+            && response.TitleEntities.Count = 1
+            && response.TitleEntities[0].Kind = Meetups.V1.TextEntityKind.CustomEmoji
+            && response.TitleEntities[0].CustomEmojiId = "5368324170671202286"
+            && response.Description = "Жирный текст"
+            && response.DescriptionEntities.Count = 1
+            && response.DescriptionEntities[0].Kind = Meetups.V1.TextEntityKind.Bold
+        @>
+
 /// Обнаруженный при ревью дефект: конкурентная отмена не должна прятаться за
 /// совпадением полей. Основное чтение видит сходку ещё не отменённой, а
 /// перечитывание после расхождения версий — уже отменённой, но с теми же
@@ -353,7 +422,9 @@ let ``A concurrent cancellation while changing attributes is a real conflict, no
     let requestAttributes =
         {
             Title = "F# after hours"
+            TitleEntities = []
             Description = ""
+            DescriptionEntities = []
             Venue = ""
             Kind = ""
             CalendarLink = ""
@@ -523,7 +594,7 @@ module private Unpublish =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.UnpublishMeetupRequest(Viewer = viewer, Id = meetupId, ExpectedVersion = Sample.expectedVersion)
@@ -540,7 +611,7 @@ module private Cancel =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.CancelMeetupRequest(Viewer = viewer, Id = meetupId, ExpectedVersion = Sample.expectedVersion)
@@ -557,7 +628,7 @@ module private Held =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.MarkMeetupHeldRequest(Viewer = viewer, Id = meetupId, ExpectedVersion = Sample.expectedVersion)
@@ -719,7 +790,7 @@ module private Attach =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.AttachMaterialRequest(
@@ -743,7 +814,7 @@ module private Remove =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.RemoveMaterialRequest(
@@ -1082,7 +1153,7 @@ module private SchedulePublication =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.ScheduleMeetupPublicationRequest(
@@ -1113,7 +1184,7 @@ module private CancelPublication =
         }
 
     let untouched =
-        deps (fun _ -> unreachable "Load") (fun _ _ _ _ -> unreachable "Commit")
+        deps (fun _ -> System.Threading.Tasks.Task.FromResult None) (fun _ _ _ _ -> unreachable "Commit")
 
     let request viewer =
         Meetups.V1.CancelMeetupPublicationRequest(

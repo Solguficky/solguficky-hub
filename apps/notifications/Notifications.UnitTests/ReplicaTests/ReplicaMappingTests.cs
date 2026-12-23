@@ -41,11 +41,35 @@ public class ReplicaMappingTests
     public void Meetup_NeverPublished_LeavesFirstPublicationUnset()
     {
         // Черновик: сходка создана и ещё не публиковалась, поэтому отметки нет.
-        var message = EventFactory.Meetup(MeetupId, version: 1);
-        message.MeetupCreated = new MeetupCreated();
-        message.State.ClearFirstPublishedAt();
+        var message = EventFactory.Creation(MeetupId);
 
         Fact<MeetupFact>(ReplicaMapping.Meetup(EventFactory.Bytes(message))).State.FirstPublishedAt.ShouldBeNull();
+    }
+
+    /// <summary>
+    /// Создание сходки — вход автора в состав организаторов (ADR-076, п. 2), и по
+    /// этому поводу сервис подписывает его на сходку (PER-909).
+    /// </summary>
+    [Fact]
+    public void Meetup_Created_NamesCreation()
+    {
+        var fact = Fact<MeetupFact>(ReplicaMapping.Meetup(EventFactory.Bytes(EventFactory.Creation(MeetupId))));
+
+        fact.Occasion.ShouldBe(MeetupOccasion.Created);
+    }
+
+    /// <summary>
+    /// Автора вне состава создание не описывает: событие противоречит само себе,
+    /// как и назначение человека, которого в снимке нет (PER-909).
+    /// </summary>
+    [Fact]
+    public void Meetup_CreatedWithoutAuthorInRoster_IsPoison()
+    {
+        var message = EventFactory.Creation(MeetupId);
+        message.State.Organizers.Clear();
+
+        ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>()
+            .Reason.ShouldContain("is not in state.organizers");
     }
 
     [Fact]
@@ -623,6 +647,98 @@ public class ReplicaMappingTests
     {
         var message = EventFactory.Material(MeetupId, version: 3, EventFactory.NewId(), "Афиша");
         message.MeetupMaterialAttached.MaterialId = "x";
+
+        ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>();
+    }
+
+    [Theory]
+    [InlineData(true, MeetupOccasion.OrganizerAppointed)]
+    [InlineData(false, MeetupOccasion.OrganizerDismissed)]
+    public void Meetup_OrganizerChange_NamesPersonAndPerformer(bool appointed, MeetupOccasion expected)
+    {
+        var person = EventFactory.NewId();
+        var performer = EventFactory.NewId();
+        var message = EventFactory.OrganizerChange(MeetupId, version: 3, person, appointed, performer);
+
+        var fact = Fact<MeetupFact>(ReplicaMapping.Meetup(EventFactory.Bytes(message)));
+
+        fact.Occasion.ShouldBe(expected);
+        fact.OrganizerId.ShouldBe(Guid.Parse(person));
+        fact.PerformedBy.ShouldBe(Guid.Parse(performer));
+    }
+
+    /// <summary>
+    /// Весть оставшимся адресуется составу из снимка события (PER-930): реплика
+    /// его не хранит, поэтому состав обязан доехать до разворота повода.
+    /// </summary>
+    [Fact]
+    public void Meetup_OrganizerDismissed_CarriesRemainingRosterFromSnapshot()
+    {
+        var person = EventFactory.NewId();
+        var author = EventFactory.NewId();
+        var remaining = EventFactory.NewId();
+        var message = EventFactory.OrganizerChange(
+            MeetupId,
+            version: 3,
+            person,
+            appointed: false,
+            performedBy: EventFactory.NewId(),
+            author: author,
+            organizers: [remaining]);
+
+        var fact = Fact<MeetupFact>(ReplicaMapping.Meetup(EventFactory.Bytes(message)));
+
+        fact.Organizers.ShouldBe([Guid.Parse(author), Guid.Parse(remaining)]);
+        fact.Organizers.ShouldNotContain(Guid.Parse(person));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Meetup_OrganizerChangeIdNotUuid_IsPoison(bool appointed)
+    {
+        var message = EventFactory.OrganizerChange(MeetupId, version: 3, EventFactory.NewId(), appointed, performedBy: null);
+        if (appointed)
+        {
+            message.MeetupOrganizerAppointed.IdentityId = "x";
+        }
+        else
+        {
+            message.MeetupOrganizerDismissed.IdentityId = "x";
+        }
+
+        ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>();
+    }
+
+    [Fact]
+    public void Meetup_OrganizerAppointedAbsentFromRoster_IsPoison()
+    {
+        var message = EventFactory.OrganizerChange(MeetupId, version: 3, EventFactory.NewId(), appointed: true, performedBy: null);
+        message.MeetupOrganizerAppointed.IdentityId = EventFactory.NewId();
+
+        ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>();
+    }
+
+    /// <summary>
+    /// Состав обязан состоять из идентификаторов: по его записям считается число в
+    /// вести оставшимся, и неразбираемая запись сделала бы это число ложным
+    /// (PER-930).
+    /// </summary>
+    [Fact]
+    public void Meetup_OrganizerRosterEntryNotUuid_IsPoison()
+    {
+        var message = EventFactory.OrganizerChange(MeetupId, version: 3, EventFactory.NewId(), appointed: false, performedBy: null);
+        message.State.Organizers.Add("not-a-uuid");
+
+        ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>();
+    }
+
+    [Fact]
+    public void Meetup_OrganizerDismissedStillOnRoster_IsPoison()
+    {
+        var person = EventFactory.NewId();
+        var message = EventFactory.OrganizerChange(MeetupId, version: 3, person, appointed: false, performedBy: null);
+        message.State.Organizers.Add(person);
 
         ReplicaMapping.Meetup(EventFactory.Bytes(message)).ShouldBeOfType<Decoded.Poison>();
     }

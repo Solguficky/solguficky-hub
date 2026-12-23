@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { MeetupMaterialSource } from "../meetups/port.js";
+import { type MeetupHeading, submenuText } from "./screens/kit.js";
 
 const FileSchema = z.object({ file_id: z.string().min(1) });
 const MaterialInputSchema = z.object({
@@ -15,6 +16,8 @@ const MaterialInputSchema = z.object({
     })
     .optional(),
 });
+
+const CaptionSchema = z.object({ caption: z.string().optional() });
 
 const ConfirmationSchema = z.object({
   text: z.string().optional(),
@@ -78,6 +81,25 @@ const LinkInPhrasePattern = new RegExp(
 );
 const CommentIdPattern = /^[1-9]\d*$/;
 
+/** Предел названия материала — у вопроса в личке и у `/attach` в чате. */
+export const materialTitleLimit = 200;
+
+/**
+ * Кандидат на название из подписи сообщения-источника (PER-912): непустая
+ * подпись не длиннее предела годится как title, а длинная отдаётся усечённой
+ * как clipped для подсказки шага названия. Пустой подписи кандидата нет.
+ */
+export function materialCaptionCandidate(raw: unknown): {
+  title?: string;
+  clipped?: string;
+} {
+  const parsed = CaptionSchema.safeParse(raw);
+  const caption = parsed.success ? parsed.data.caption?.trim() : undefined;
+  if (caption === undefined || caption === "") return {};
+  if (caption.length <= materialTitleLimit) return { title: caption };
+  return { clipped: caption.slice(0, materialTitleLimit) };
+}
+
 /**
  * Пересылка из группы чат и номер сообщения не несёт, поэтому сообщение чата
  * приходит набранной ссылкой на него (PER-762).
@@ -85,8 +107,17 @@ const CommentIdPattern = /^[1-9]\d*$/;
 function parseMessageLink(raw: unknown): string | undefined {
   const parsed = TypedTextSchema.safeParse(raw);
   if (!parsed.success) return undefined;
+  return messageLinkOf(parsed.data.text);
+}
+
+/**
+ * Ссылка на сообщение, набранная руками, в том виде, в каком она уходит в
+ * материал; иначе `undefined`. Тот же разбор у сообщения лички и у ссылки из
+ * `/attach` в чате сообщества (PER-885).
+ */
+export function messageLinkOf(text: string): string | undefined {
   const match = MessageLinkPattern.exec(
-    parsed.data.text.trim().replace(TrailingPunctuation, ""),
+    text.trim().replace(TrailingPunctuation, ""),
   );
   if (match === null) return undefined;
   const [, chatId, username, topicId, messageId, query] = match;
@@ -238,8 +269,13 @@ export function parseMaterialInput(
 export function materialConfirmationHtml(
   title: string,
   escapeHtml: (value: string) => string,
+  meetup: MeetupHeading,
 ): string {
-  return `<b>${confirmationQuestion}</b>\n\nНазвание: ${escapeHtml(title)}`;
+  return submenuText(
+    confirmationQuestion,
+    meetup,
+    `Название: ${escapeHtml(title)}`,
+  );
 }
 
 export function materialConfirmationText(title: string): string {
@@ -252,10 +288,13 @@ export function parseMaterialConfirmation(
   const parsed = ConfirmationSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   const label = parsed.data.caption ?? parsed.data.text;
-  if (label === undefined || !label.startsWith(confirmationPrefix)) {
-    return undefined;
-  }
-  const title = label.slice(confirmationPrefix.length).trim();
+  // Подтверждения до PER-956 не содержат второй строки.
+  const title =
+    label
+      ?.match(
+        /^Прикрепить материал\?(?:\n[^\n]+)?\n\nНазвание: ([\s\S]+)$/,
+      )?.[1]
+      ?.trim() ?? "";
   if (title === "") return undefined;
   const document = parsed.data.document;
   if (document !== undefined) {

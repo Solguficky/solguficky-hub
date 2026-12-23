@@ -5,7 +5,18 @@ open Meetups.Observability
 open Meetups.Slices
 open Meetups.V1
 
-/// Транспортная граница всех шестнадцати операций контракта.
+/// Цепочка входящего вызова для вопроса к Identity: заголовки, срок и отмена.
+/// Сборка зависимостей, а не решение, поэтому живёт рядом с диспетчером, а не в срезе.
+module private Chain =
+    let forwarded (context: ServerCallContext) : CheckMeetupAuthority.Forwarded =
+        {
+            RequestId = IncomingMetadata.requestId context
+            UseCase = IncomingMetadata.useCase context
+            Deadline = context.Deadline
+            Cancellation = context.CancellationToken
+        }
+
+/// Транспортная граница всех тридцати операций контракта.
 ///
 /// ASP.NET Core требует один класс-наследник сгенерированной базы со всеми
 /// операциями сервиса сразу, поэтому разложить его по срезам нельзя: это
@@ -110,6 +121,32 @@ type MeetupsGrpcService() =
             (MarkMeetupHeld.Composition.buildDeps services (IncomingMetadata.requestId context))
             request
 
+    override _.AppointMeetupOrganizer(request: AppointMeetupOrganizerRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        // Право назначаемого Meetups спрашивает у Identity в той же цепочке вызова:
+        // заголовки, срок и отмена входящего вызова ограничивают и этот вопрос.
+        AppointMeetupOrganizer.Api.handle
+            (AppointMeetupOrganizer.Composition.buildDeps
+                services
+                (IncomingMetadata.requestId context)
+                (Chain.forwarded context))
+            request
+
+    override _.DismissMeetupOrganizer(request: DismissMeetupOrganizerRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        DismissMeetupOrganizer.Api.handle
+            (DismissMeetupOrganizer.Composition.buildDeps services (IncomingMetadata.requestId context))
+            request
+
+    override _.LeaveMeetupOrganizers(request: LeaveMeetupOrganizersRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        LeaveMeetupOrganizers.Api.handle
+            (LeaveMeetupOrganizers.Composition.buildDeps services (IncomingMetadata.requestId context))
+            request
+
     override _.GetMeetup(request: GetMeetupRequest, context: ServerCallContext) =
         let services = context.GetHttpContext().RequestServices
         GetMeetup.Api.handle (GetMeetup.Composition.buildRead services) request
@@ -129,16 +166,54 @@ type MeetupsGrpcService() =
     override _.CheckMeetupAuthority(request: CheckMeetupAuthorityRequest, context: ServerCallContext) =
         let services = context.GetHttpContext().RequestServices
 
-        let forwarded: CheckMeetupAuthority.Forwarded =
-            {
-                RequestId = IncomingMetadata.requestId context
-                UseCase = IncomingMetadata.useCase context
-                Deadline = context.Deadline
-                Cancellation = context.CancellationToken
-            }
-
-        CheckMeetupAuthority.Api.handle (CheckMeetupAuthority.Composition.buildDeps services forwarded) request
+        CheckMeetupAuthority.Api.handle
+            (CheckMeetupAuthority.Composition.buildDeps services (Chain.forwarded context))
+            request
 
     override _.GetMeetupStanding(request: GetMeetupStandingRequest, context: ServerCallContext) =
         let services = context.GetHttpContext().RequestServices
         GetMeetupStanding.Api.handle (GetMeetupStanding.Composition.buildLoad services) request
+
+    override _.ConfirmMeetupContact(request: ConfirmMeetupContactRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        // Права смотрящего Meetups спрашивает у Identity в той же цепочке вызова,
+        // как у CheckMeetupAuthority: срок и отмена входящего вызова ограничивают и их.
+        ConfirmMeetupContact.Api.handle
+            (ConfirmMeetupContact.Composition.buildDeps services (Chain.forwarded context))
+            request
+
+    override _.GetMeetupAttendees(request: GetMeetupAttendeesRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        GetMeetupAttendees.Api.handle (GetMeetupAttendees.Composition.buildDeps services) request
+
+    override _.AddMeetupAttendee(request: AddMeetupAttendeeRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        AddMeetupAttendee.Api.handle (AddMeetupAttendee.Composition.buildDeps services) request
+
+    override _.RemoveMeetupAttendee(request: RemoveMeetupAttendeeRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        RemoveMeetupAttendee.Api.handle (RemoveMeetupAttendee.Composition.buildDeps services) request
+
+    override _.DeclineOwnAttendance(request: DeclineOwnAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        DeclineOwnAttendance.Api.handle (DeclineOwnAttendance.Composition.buildDeps services) request
+
+    override _.ReturnOwnAttendance(request: ReturnOwnAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        ReturnOwnAttendance.Api.handle (ReturnOwnAttendance.Composition.buildDeps services) request
+
+    override _.ClaimPendingAttendance(request: ClaimPendingAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        ClaimPendingAttendance.Api.handle (ClaimPendingAttendance.Composition.buildDeps services) request
+
+    override _.AcknowledgeClaimedAttendance(request: AcknowledgeClaimedAttendanceRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+        AcknowledgeClaimedAttendance.Api.handle (AcknowledgeClaimedAttendance.Composition.buildDeps services) request
+
+    override _.ConfirmMeetupAttendees(request: ConfirmMeetupAttendeesRequest, context: ServerCallContext) =
+        let services = context.GetHttpContext().RequestServices
+
+        ConfirmMeetupAttendees.Api.handle
+            (ConfirmMeetupAttendees.Composition.buildDeps services (Chain.forwarded context))
+            request

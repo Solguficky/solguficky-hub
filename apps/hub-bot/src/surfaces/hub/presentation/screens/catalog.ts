@@ -9,6 +9,12 @@
 export const meetupListParent = "meetup-list";
 
 /**
+ * Родители «Материалов» (PER-913): карточка сходки и черновик формы создания.
+ * Вход задаёт домен `callback_data`: с черновика возврат ведёт «‹ Черновик».
+ */
+export const materialsParents = "materials-parents";
+
+/**
  * Родитель корня аукциона: меню «Расширения» сходки, у которой идёт аукцион.
  * После рестарта бот сходку может не знать — тогда корень возвращает в
  * «Сходки» (ADR-030, дополнение 2026-10-04; PER-605).
@@ -252,28 +258,121 @@ export const screenCatalog = {
     maxRows: 5,
   },
   // Подменю сходки (PER-644): заголовок — имя подменю, название сходки —
-  // строкой ниже курсивом.
-  edit: {
+  // строкой ниже курсивом. «Управление» — единственный вход управления
+  // сходкой (PER-910): поля, публикация, завершение и отмена, рассылка и
+  // состав; подписи его кнопок короткие, со смысловыми пиктограммами (PER-957).
+  // Имя «Управление» носит и раздел админского меню выше — экраны разные, и
+  // ключ каталога поэтому свой.
+  "meetup-manage": {
     class: "screen",
     nav: "tree",
-    title: "Изменить",
+    title: "Управление",
     subject: true,
     parent: "card",
+    backName: "Управление",
   },
-  status: {
+  // «Анонсы» сходки (PER-940, PER-958): список постов в чате сообщества,
+  // подтверждённых реестром, и «Новый анонс» у опубликованной неотменённой
+  // сходки. Тело — короткая подсказка без дублирующего списка; кнопки строк
+  // без ведущего номера, время — только при нескольких анонсах в один день.
+  // Возврат — «‹ Управление».
+  "meetup-announcements": {
     class: "screen",
     nav: "tree",
-    title: "Статус",
+    title: "Анонсы",
     subject: true,
-    parent: "card",
+    parent: "meetup-manage",
+    backName: "Анонсы",
   },
+  // Подэкран выбранного анонса: ссылка на пост, правка текста и «‹ Анонсы».
+  "meetup-announcement": {
+    class: "screen",
+    nav: "tree",
+    title: "Анонс",
+    subject: true,
+    parent: "meetup-announcements",
+    backName: "Анонсы",
+  },
+  // «Статус и публикация» (PER-937) — прежние «Публикация» и «Завершить или
+  // отменить» одним экраном: обратимая видимость и момент сверху, необратимые
+  // завершение и отмена снизу, кнопками в две колонки со знаками словаря
+  // (PER-957). Старые данные `publication` и `finish` из прошлых сообщений
+  // открывают его же.
+  "meetup-status": {
+    class: "screen",
+    nav: "tree",
+    title: "Статус и публикация",
+    subject: true,
+    parent: "meetup-manage",
+    backName: "Статус и публикация",
+  },
+  // «Редактировать» — подэкран полей «Управления» (PER-937): четыре поля парами.
+  "meetup-edit": {
+    class: "screen",
+    nav: "tree",
+    title: "Редактировать",
+    subject: true,
+    parent: "meetup-manage",
+    backName: "Редактировать",
+  },
+  // Материалы сходки (PER-913, PER-957): ряд ведущего `[N] [↑] [↓] [🗑]`,
+  // значок типа стоит в строке тела перед названием.
   materials: {
     class: "screen",
     nav: "tree",
     title: "Материалы",
     subject: true,
-    parent: "card",
+    parent: materialsParents,
     backName: "Материалы",
+  },
+  // Состав организаторов сходки (ADR-076, п. 6; PER-749): «Снять» у каждого,
+  // кроме недоступных по правилу, «Добавить» по нику и «Выйти». С PER-910
+  // экран — ряд «Управления», и возврат ведёт туда.
+  "meetup-organizers": {
+    class: "screen",
+    nav: "tree",
+    title: "Организаторы",
+    subject: true,
+    parent: "meetup-manage",
+    backName: "Организаторы",
+  },
+  // Состав пришедших на сходку для просмотра (ADR-088, п. 4–5; D-4; PER-962):
+  // открывается с карточки сходки, показывает привязанных (батч Identity) и
+  // непривязанных по нику, а самому участнику — «Я не был» / «Вернуться в состав».
+  "meetup-attendees": {
+    class: "screen",
+    nav: "tree",
+    title: "Пришедшие",
+    subject: true,
+    parent: "card",
+    backName: "Пришедшие",
+  },
+  // Экран привязки отметок по нику при входе (ADR-088, п. 6; PER-963):
+  // заголовок называет число сходок и страницу, до восьми сходок на страницу,
+  // у каждой кнопка «Я не был», листание и переход к меню или цели deep link.
+  // Кадр входа вне дерева разделов: восемь строк содержимого, листание и
+  // переход укладываются в общий потолок двенадцати рядов.
+  "attendance-claim": {
+    class: "screen",
+    nav: "exit",
+  },
+  // Правка состава пришедших в «Управлении» сходкой (ADR-088, п. 2–3; PER-962):
+  // поиск участников сообщества, добавление по нику и удаление строк.
+  "meetup-attendees-manage": {
+    class: "screen",
+    nav: "tree",
+    title: "Пришедшие",
+    subject: true,
+    parent: "meetup-manage",
+    backName: "Пришедшие",
+  },
+  // Результаты поиска участников сообщества для добавления в состав (PER-962).
+  "meetup-attendees-search": {
+    class: "screen",
+    nav: "tree",
+    title: "Выбор участника",
+    subject: true,
+    parent: "meetup-attendees-manage",
   },
   // Меню «Расширения» сходки (PER-605): включённый аукцион открывает свой
   // корень, держателю права управлять сходкой у невключённого — «Включить
@@ -385,7 +484,7 @@ export const screenCatalog = {
   // сумма с автоставкой, «Ставки» с избранным (PER-495), «Лоты сета»
   // (ADR-073, п. 7), «🛠 Изменить лот» администратора своим рядом, листание
   // `[◀️][🔄 Обновить][▶️]` и навигация — семь, у участника шесть. Ссылок
-  // «Стрим финала ↗» и «Экран финала ↗» на карточке нет: они в корне
+  // «Стрим финала» и «Экран финала» на карточке нет: они в корне
   // аукциона (PER-832).
   lot: {
     class: "screen",
@@ -997,10 +1096,14 @@ export const screenCatalog = {
     title: "Уведомления сходки",
     parent: "card",
   },
+  // Черновик стоит в «Скрытых» администратора, а у организатора — в
+  // «Сходках» (ADR-076, п. 9; PER-748): родитель — список, как у карточки.
+  // Имя «Черновик» носит возврат в него с «Материалов» (PER-913).
   draft: {
     class: "screen",
     nav: "tree",
-    parent: "hidden",
+    parent: meetupListParent,
+    backName: "Черновик",
   },
   // Подтверждения (решение владельца 10 октября 2026 года): «Да» красное
   // только там, где после нажатия обратного действия нет или тратятся
@@ -1014,12 +1117,18 @@ export const screenCatalog = {
     nav: "confirm",
     irreversible: true,
   },
-  "past-date-confirm": { class: "screen", nav: "confirm" },
+  "past-date-confirm": { subject: true, class: "screen", nav: "confirm" },
   // Выбор публикации: оповестить или нет (PER-844). Тот же кадр — у кнопки
   // без версии после конфликта.
   "publish-confirm": { class: "screen", nav: "choice" },
-  "material-confirm": { class: "screen", nav: "confirm" },
+  "material-confirm": {
+    subject: true,
+    class: "screen",
+    nav: "confirm",
+    confirmSecondary: ["Изменить название", "Изменить названия"],
+  },
   "material-remove-confirm": {
+    subject: true,
     class: "screen",
     nav: "confirm",
     irreversible: true,
@@ -1050,16 +1159,39 @@ export const screenCatalog = {
     nav: "confirm",
     title: "Снять администратора?",
   },
+  // Назначение уведомляет человека, снятие тоже, а выход отменяет назначение
+  // другой организатор (PER-749): все три обратимы, «Да» цвета не несёт.
+  "organizer-appoint-confirm": {
+    class: "screen",
+    nav: "confirm",
+    title: "Назначить организатором?",
+  },
+  "organizer-dismiss-confirm": {
+    class: "screen",
+    nav: "confirm",
+    title: "Снять организатора?",
+  },
+  "organizer-leave-confirm": {
+    class: "screen",
+    nav: "confirm",
+    title: "Выйти из организаторов?",
+  },
   "application-decline-confirm": {
     class: "screen",
     nav: "confirm",
     irreversible: true,
   },
   "broadcast-result": { class: "screen", nav: "exit" },
+  "meetup-edit-question": { class: "question", nav: "question", subject: true },
   question: { class: "question", nav: "question" },
   // Выбор даты кнопками: экран, а не вопрос. Режима ответа у него нет, поэтому
   // выбор кнопкой ничего за собой не оставляет, а сам экран правится на месте.
-  "date-presets": { class: "screen", nav: "choice" },
+  "date-presets": {
+    subject: true,
+    currentPreset: true,
+    class: "screen",
+    nav: "choice",
+  },
   refusal: { class: "screen", nav: "exit" },
   // Исход действия — свой экран (PER-472): исход в заголовке, предмет
   // жирным, выход — возврат туда, где действие сделано; у
@@ -1068,7 +1200,7 @@ export const screenCatalog = {
   outcome: { class: "screen", nav: "exit" },
   "no-access": { class: "screen", nav: "none" },
   // Кадр ожидания допуска, когда адрес бота поддержки задан (PER-625,
-  // ADR-068): одна кнопка-ссылка «Написать в поддержку ↗», навигации нет.
+  // ADR-068): одна кнопка-ссылка «Написать в поддержку», навигации нет.
   "no-access-support": { class: "screen", nav: "links" },
   // Приветствие человека без права хаба (PER-592, дополнение ADR-060): заявку
   // ставит только его кнопка «Подать заявку». Заголовка нет — первое
@@ -1080,6 +1212,51 @@ export const screenCatalog = {
   "invitation-only": { class: "screen", nav: "apply" },
   // Подсказка на сообщение вне вопроса (PER-592): кадр исхода с «‹ Меню».
   hint: { class: "screen", nav: "exit" },
+  // Шёпот в чате сообщества (ADR-078, п. 3; PER-683) — ответ на невидимую
+  // команду, который видит только её автор. Экраны в чате не живут, поэтому
+  // у шёпота нет навигации: кнопки — ссылки в бот и действия на самом шёпоте,
+  // Шёпот `/meetups` (PER-683, PER-686, PER-914, PER-957): до пяти сходок —
+  // датированные по дате, ниже без даты с пометкой «без даты»; ссылка на
+  // сходку и её колокольчик подписки без текста — одним рядом (пара одной
+  // группы), а нижним рядом всегда ссылка «Все сходки» — и на пустом списке.
+  // С пятью сходками и ссылкой — шесть рядов из 12.
+  "whisper-meetups": {
+    class: "screen",
+    nav: "whisper",
+    title: "Ближайшие сходки",
+    pairedContent: true,
+  },
+  // Шёпот `/events` (PER-884): строки раздела «События» и ссылка в него.
+  "whisper-events": { class: "screen", nav: "whisper", title: "События" },
+  // Шёпот `/attach` (PER-885, PER-914, PER-957): кнопки выбора-номера сходок
+  // стоят компактным рядом по 4–5, нижним рядом — «Сходки в боте», подсказка
+  // формата без кнопок, «нет сходок» со ссылкой в бот, исход со ссылкой на
+  // сходку и устаревший выбор без кнопок.
+  "whisper-attach": {
+    class: "screen",
+    nav: "whisper",
+    title: "Прикрепить материал",
+    numberedChoices: true,
+  },
+  "whisper-attach-hint": {
+    class: "screen",
+    nav: "none",
+    title: "Прикрепить материал",
+  },
+  "whisper-attach-none": {
+    class: "screen",
+    nav: "whisper",
+    title: "Прикрепить материал",
+  },
+  "whisper-attach-stale": {
+    class: "screen",
+    nav: "none",
+    title: "Прикрепить материал",
+  },
+  "whisper-attached": { class: "screen", nav: "whisper" },
+  "whisper-invitation-only": { class: "screen", nav: "whisper" },
+  "whisper-no-access": { class: "screen", nav: "none" },
+  "whisper-unavailable": { class: "screen", nav: "none" },
   notification: { class: "trace", nav: "free" },
   // Трансляция хода торгов живого финала (PER-826): одно сообщение подписчика,
   // которое бот правит на каждую ставку; одна кнопка «Не следить».
@@ -1091,6 +1268,39 @@ export const screenCatalog = {
   // подписью и одной кнопкой «‹ Аукцион».
   "auction-promo": { class: "trace", nav: "tree", parent: "auction-root" },
   "access-opened": { class: "trace", nav: "free" },
+  // Анонс сходки (PER-925): видимый пост в чате сообщества — след с одной
+  // кнопкой-ссылкой в бот, а кадры ввода и подтверждения — в личке.
+  "meetup-announcement-post": { class: "trace", nav: "links" },
+  // Публикация нового поста и явная повторная отправка после проверки чата:
+  // второй пост в чате безвозвратен — удалить его бот не умеет, поэтому «Да»
+  // красное (PER-940).
+  "meetup-announcement-confirm": {
+    subject: true,
+    class: "screen",
+    nav: "confirm",
+    irreversible: true,
+  },
+  // Повтор привязки материала после сбоя: пост уже опубликован, второй не
+  // уйдёт, поэтому «Да, повторить» обычного цвета (PER-940).
+  "meetup-announcement-retry": {
+    class: "screen",
+    nav: "confirm",
+  },
+  // Правка текста поста (PER-926): предпросмотр и подтверждение в личке.
+  // Обратимо — материал и кнопки остаются теми же; правка меняет текст на
+  // месте, а не публикует новый пост (PER-940).
+  "meetup-text-edit-confirm": {
+    subject: true,
+    class: "screen",
+    nav: "confirm",
+  },
+  // Неопределённый исход отправки: человек проверяет чат и выбирает, прикрепить
+  // найденный пост по ссылке или отправить заново после явного подтверждения.
+  "meetup-announcement-unknown": {
+    class: "screen",
+    nav: "choice",
+    title: "Проверь чат",
+  },
 } as const;
 
 export type ScreenId = keyof typeof screenCatalog;

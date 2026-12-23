@@ -20,12 +20,23 @@ service IdentityService {
   // apart from them. Identity does not know which surface asks or what it
   // guards.
   rpc CheckAccessRight(CheckAccessRightRequest) returns (CheckAccessRightResponse);
-  // Resolves the author of a meetup to their Telegram username for the meetup
-  // card.
+  // Resolves the Telegram username of the author or an organizer of a meetup for
+  // the meetup card.
   rpc ResolveOrganizerUsername(ResolveOrganizerUsernameRequest) returns (ResolveOrganizerUsernameResponse);
+  // Finds the person a meetup organizer means by a Telegram username, on behalf
+  // of a holder of ACCESS_RIGHT_ORGANIZE_MEETUPS or ACCESS_RIGHT_MANAGE_MEETUPS.
+  // Reads only: no profile is created and nothing is written.
+  rpc FindOrganizerCandidate(FindOrganizerCandidateRequest) returns (FindOrganizerCandidateResponse);
+  // Searches unblocked members of CIRCLE_MEMBER by a part of their Telegram
+  // username, or resolves a whole username for meetup attendance, on behalf of
+  // a meetup attendance editor. Reads only.
+  rpc SearchCommunityMembers(SearchCommunityMembersRequest) returns (SearchCommunityMembersResponse);
   // Resolves an identity id to that person's Telegram username for the screens
   // of an auction organizer.
   rpc ResolveParticipantUsername(ResolveParticipantUsernameRequest) returns (ResolveParticipantUsernameResponse);
+  // Resolves current Telegram usernames of bound meetup attendees confirmed by
+  // Meetups for the meetup card. Reads only.
+  rpc ResolveMeetupAttendeeUsernames(ResolveMeetupAttendeeUsernamesRequest) returns (ResolveMeetupAttendeeUsernamesResponse);
   // Grants a preset to an existing identity. Requires maintainer
   // authentication: the shared secret is the only way to grant
   // PRESET_MAINTAINER. A person without the member circle gets it in the same
@@ -559,14 +570,18 @@ message ResolveOrganizerUsernameRequest {
   // The viewer of the card.
   IdentityActor actor = 1;
 
-  // Canonical lowercase UUIDv7 string with hyphens: the author id taken from a
-  // meetup snapshot.
+  // Canonical lowercase UUIDv7 string with hyphens: the author or organizer id
+  // taken from a meetup snapshot.
   string identity_id = 2;
+
+  // Canonical lowercase UUIDv7 string with hyphens: the meetup whose card names
+  // the person.
+  string meetup_id = 3;
 }
 
 message ResolveOrganizerUsernameResponse {
   // Username without the leading '@'. Absent only when the organizer has none:
-  // a profile the call does not answer for is a failed call, never an absent
+  // a person the call does not answer for is a failed call, never an absent
   // field here.
   optional string telegram_username = 1;
 }
@@ -584,6 +599,91 @@ message ResolveParticipantUsernameResponse {
   // Username without the leading '@'. Absent only when the participant has
   // none; a call that is not answered is an error, never an absent field.
   optional string telegram_username = 1;
+}
+
+message SearchCommunityMembersRequest {
+  IdentityActor actor = 1;
+  // Telegram username or part of it, with or without the leading '@'; case is
+  // ignored.
+  string query = 2;
+  // False matches query as a substring of a username; true resolves query as
+  // a whole username.
+  bool exact = 3;
+}
+
+message SearchCommunityMembersResponse {
+  // Exactly one is set.
+  oneof outcome {
+    CommunityMemberMatchList listed = 1;
+    MeetupAttendeeResolution resolved = 2;
+    SearchCommunityMembersRefusal refused = 3;
+  }
+}
+
+message CommunityMemberMatchList {
+  // Order is not promised and there are no duplicates. An empty list means no
+  // match.
+  repeated CommunityMemberMatch matches = 1;
+}
+
+message CommunityMemberMatch {
+  // Canonical lowercase UUIDv7 string with hyphens.
+  string identity_id = 1;
+  // Username as the profile carries it, without the leading '@'.
+  string telegram_username = 2;
+}
+
+message SearchCommunityMembersRefusal {
+  // Exactly one is set.
+  oneof reason {
+    NotMeetupAttendanceEditor not_meetup_attendance_editor = 1;
+    UsernameUnresolved username_unresolved = 2;
+    IdentityNotMember identity_not_member = 3;
+    IdentityBlocked identity_blocked = 4;
+  }
+}
+
+message MeetupAttendeeResolution {
+  // Exactly one is set.
+  oneof kind {
+    BoundMeetupAttendee bound = 1;
+    UnboundMeetupAttendee unbound = 2;
+  }
+}
+
+message BoundMeetupAttendee {
+  // Canonical lowercase UUIDv7 string with hyphens.
+  string identity_id = 1;
+  // Normalized username of the profile: lowercase, without the leading '@'.
+  string normalized_username = 2;
+}
+
+message UnboundMeetupAttendee {
+  // Normalized username from the request: lowercase, without the leading '@'.
+  string normalized_username = 1;
+}
+
+message ResolveMeetupAttendeeUsernamesRequest {
+  // The viewer of the meetup card.
+  IdentityActor actor = 1;
+  // Canonical lowercase UUIDv7 string with hyphens.
+  string meetup_id = 2;
+  // Canonical lowercase UUIDv7 strings with hyphens. Duplicates are ignored.
+  repeated string identity_ids = 3;
+}
+
+message MeetupAttendeeUsername {
+  // Canonical lowercase UUIDv7 string with hyphens.
+  string identity_id = 1;
+  // Username as the profile carries it, without the leading '@'. Absent when
+  // the confirmed attendee has no username.
+  optional string telegram_username = 2;
+}
+
+message ResolveMeetupAttendeeUsernamesResponse {
+  // Only attendees confirmed by Meetups are present. Order is not promised and
+  // there are no duplicates.
+  repeated MeetupAttendeeUsername attendees = 1;
 }
 
 message GrantPresetRequest {
@@ -713,6 +813,52 @@ message DismissAdministratorRefusal {
     IdentityUnknown identity_unknown = 2;
   }
 }
+
+message FindOrganizerCandidateRequest {
+  IdentityActor actor = 1;
+  // Telegram username, with or without the leading '@'; case is ignored.
+  string telegram_username = 2;
+}
+
+message FindOrganizerCandidateResponse {
+  // Exactly one is set.
+  oneof outcome {
+    OrganizerCandidate found = 1;
+    FindOrganizerCandidateRefusal refused = 2;
+  }
+}
+
+// The person the username resolved to: a member, not blocked, holding
+// ACCESS_RIGHT_ORGANIZE_MEETUPS when the answer was read.
+message OrganizerCandidate {
+  // Canonical lowercase UUIDv7 string with hyphens.
+  string identity_id = 1;
+  // The username as the profile carries it, without the leading '@'.
+  string telegram_username = 2;
+}
+
+message FindOrganizerCandidateRefusal {
+  // Exactly one is set.
+  oneof reason {
+    NotOrganizerAppointer not_organizer_appointer = 1;
+    UsernameUnknown username_unknown = 2;
+    UsernameUnresolved username_unresolved = 3;
+    IdentityNotMember identity_not_member = 4;
+    IdentityBlocked identity_blocked = 5;
+    OrganizeMeetupsNotHeld organize_meetups_not_held = 6;
+  }
+}
+
+// The actor holds neither ACCESS_RIGHT_ORGANIZE_MEETUPS nor
+// ACCESS_RIGHT_MANAGE_MEETUPS. Carries no cause: the causes are not told apart.
+message NotOrganizerAppointer {}
+
+// The actor may not edit meetup attendance. Carries no cause: the causes are
+// not told apart.
+message NotMeetupAttendanceEditor {}
+
+// The person is a member but does not hold ACCESS_RIGHT_ORGANIZE_MEETUPS.
+message OrganizeMeetupsNotHeld {}
 
 // The actor may not grant PRESET_ADMIN. Carries no cause: the causes are not
 // told apart.

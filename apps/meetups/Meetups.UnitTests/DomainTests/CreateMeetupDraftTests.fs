@@ -18,7 +18,9 @@ let ``When the draft is created expect an empty hidden meetup at version one`` (
             Id = Sample.meetupId
             Author = Sample.authorId
             Title = ""
+            TitleEntities = []
             Description = ""
+            DescriptionEntities = []
             Venue = ""
             Kind = ""
             CalendarLink = ""
@@ -28,6 +30,7 @@ let ``When the draft is created expect an empty hidden meetup at version one`` (
             Visibility = Hidden
             FirstPublishedAt = None
             ScheduledPublishAt = None
+            Organizers = [ Sample.authorId ]
             Version = 1L
         }
 

@@ -42,6 +42,10 @@ import type {
   CommunityMember,
   IdentityFailure,
   IdentityResolver,
+  MeetupAttendeeSearcher,
+  MeetupAttendeeUsernameResolver,
+  MeetupAttendeeUsernamesResult,
+  OrganizerCandidateFinder,
   OrganizerResolver,
   OrganizerUsernameResult,
   ApplicationOutcome as Outcome,
@@ -52,8 +56,10 @@ import type {
   RefusedApplication,
   RequestAccessInput,
   RequestAccessResult,
+  ResolveAttendeeByUsernameResult,
   ResolveIdentityInput,
   RightRecordAdministrator,
+  SearchCommunityMembersResult,
   SourceChannelAdministrator,
   TelegramRecipientResolver,
   TelegramRecipientResult,
@@ -85,6 +91,18 @@ export type AccessRightRpc = Pick<
 export type OrganizerRpc = Pick<
   Client<typeof IdentityService>,
   "resolveOrganizerUsername"
+>;
+export type OrganizerCandidateRpc = Pick<
+  Client<typeof IdentityService>,
+  "findOrganizerCandidate"
+>;
+export type SearchCommunityMembersRpc = Pick<
+  Client<typeof IdentityService>,
+  "searchCommunityMembers"
+>;
+export type MeetupAttendeeUsernamesRpc = Pick<
+  Client<typeof IdentityService>,
+  "resolveMeetupAttendeeUsernames"
 >;
 export type ParticipantUsernameRpc = Pick<
   Client<typeof IdentityService>,
@@ -125,6 +143,9 @@ export type IdentityClient = IdentityResolver &
   AccessRequester &
   TelegramRecipientResolver &
   OrganizerResolver &
+  OrganizerCandidateFinder &
+  MeetupAttendeeSearcher &
+  MeetupAttendeeUsernameResolver &
   ParticipantUsernameResolver &
   CommunityAdministrator &
   ApplicationAdministrator &
@@ -176,6 +197,12 @@ export function createIdentityClient(
   const administrators = createAdministratorManager(client, timeoutMs);
   const recipients = createTelegramRecipientResolver(client, timeoutMs);
   const organizers = createOrganizerResolver(client, timeoutMs);
+  const candidates = createOrganizerCandidateFinder(client, timeoutMs);
+  const attendeeSearcher = createMeetupAttendeeSearcher(client, timeoutMs);
+  const attendeeUsernames = createMeetupAttendeeUsernameResolver(
+    client,
+    timeoutMs,
+  );
   const participants = createParticipantUsernameResolver(
     client,
     timeoutMs,
@@ -186,8 +213,16 @@ export function createIdentityClient(
     requestAccess: (input, meta) => requester.requestAccess(input, meta),
     resolveTelegramUserId: (identityId, meta) =>
       recipients.resolveTelegramUserId(identityId, meta),
-    resolveOrganizerUsername: (viewer, identityId, meta) =>
-      organizers.resolveOrganizerUsername(viewer, identityId, meta),
+    resolveOrganizerUsername: (viewer, contact, meta) =>
+      organizers.resolveOrganizerUsername(viewer, contact, meta),
+    findOrganizerCandidate: (viewer, telegramUsername, meta) =>
+      candidates.findOrganizerCandidate(viewer, telegramUsername, meta),
+    searchCommunityMembers: (actor, query, meta) =>
+      attendeeSearcher.searchCommunityMembers(actor, query, meta),
+    resolveAttendeeByUsername: (actor, username, meta) =>
+      attendeeSearcher.resolveAttendeeByUsername(actor, username, meta),
+    resolveMeetupAttendeeUsernames: (viewer, query, meta) =>
+      attendeeUsernames.resolveMeetupAttendeeUsernames(viewer, query, meta),
     resolveParticipantUsername: (viewer, identityId, meta) =>
       participants.resolveParticipantUsername(viewer, identityId, meta),
     ...createPlaceBidsReader(client, timeoutMs),
@@ -970,12 +1005,13 @@ export function createOrganizerResolver(
   timeoutMs = identityRpcTimeoutMs,
 ): OrganizerResolver {
   return {
-    async resolveOrganizerUsername(viewer, identityId, meta) {
+    async resolveOrganizerUsername(viewer, contact, meta) {
       try {
         const response = await rpc.resolveOrganizerUsername(
           {
             actor: { identityId: viewer.identityId },
-            identityId,
+            identityId: contact.identityId,
+            meetupId: contact.meetupId,
           },
           { timeoutMs: callTimeoutMs(meta, timeoutMs), ...callHeaders(meta) },
         );
@@ -989,9 +1025,223 @@ export function createOrganizerResolver(
   };
 }
 
+// Поиск человека по нику для назначения организатором (ADR-076 п. 7,
+// дополнение 2026-11-13). Отказ — значение ответа; пустой `oneof` и незнакомая
+// причина — рассинхрон с Identity, то есть недоступность с причиной, как у
+// методов администраторов. Identity без метода (бот выложен раньше) отвечает
+// UNIMPLEMENTED — это `invalid`, сбой, а не отказ по нику.
+export function createOrganizerCandidateFinder(
+  rpc: OrganizerCandidateRpc,
+  timeoutMs = identityRpcTimeoutMs,
+): OrganizerCandidateFinder {
+  const unknownAnswer = () => ({
+    kind: "unavailable" as const,
+    cause: new Error(
+      "FindOrganizerCandidate answered an outcome the bot does not know",
+    ),
+  });
+  return {
+    async findOrganizerCandidate(viewer, telegramUsername, meta) {
+      let response: Awaited<
+        ReturnType<OrganizerCandidateRpc["findOrganizerCandidate"]>
+      >;
+      try {
+        response = await rpc.findOrganizerCandidate(
+          { actor: { identityId: viewer.identityId }, telegramUsername },
+          { timeoutMs: callTimeoutMs(meta, timeoutMs), ...callHeaders(meta) },
+        );
+      } catch (cause) {
+        return classifyAdminFailure(cause);
+      }
+      const outcome = response.outcome;
+      if (outcome.case === "found") {
+        return {
+          kind: "ok",
+          value: {
+            identityId: outcome.value.identityId,
+            telegramUsername: outcome.value.telegramUsername,
+          },
+        };
+      }
+      if (outcome.case !== "refused") return unknownAnswer();
+      switch (outcome.value.reason.case) {
+        case "notOrganizerAppointer":
+          return { kind: "forbidden" };
+        case "usernameUnknown":
+          return { kind: "username-unknown" };
+        case "usernameUnresolved":
+          return { kind: "username-unresolved" };
+        case "identityNotMember":
+          return { kind: "not-member" };
+        case "identityBlocked":
+          return { kind: "blocked" };
+        case "organizeMeetupsNotHeld":
+          return { kind: "no-organize-right" };
+        default:
+          return unknownAnswer();
+      }
+    },
+  };
+}
+
 function classifyOrganizerFailure(cause: unknown): OrganizerUsernameResult {
   if (cause instanceof ConnectError) {
     if (cause.code === Code.NotFound) return { kind: "not-found" };
+    if (permanentCodes.has(cause.code)) {
+      return { kind: "rejected", code: Code[cause.code], cause };
+    }
+  }
+  return { kind: "unavailable", cause };
+}
+
+// Поиск участников круга `member` и точный разбор ника для состава пришедших
+// (ADR-088, п. 3; PER-961). Отказы приходят значением `oneof refused`; пустой
+// или незнакомый `oneof` читается как недоступность с причиной.
+export function createMeetupAttendeeSearcher(
+  rpc: SearchCommunityMembersRpc,
+  timeoutMs = identityRpcTimeoutMs,
+): MeetupAttendeeSearcher {
+  const unknownAnswer = () => ({
+    kind: "unavailable" as const,
+    cause: new Error(
+      "SearchCommunityMembers answered an outcome the bot does not know",
+    ),
+  });
+  return {
+    async searchCommunityMembers(
+      actor,
+      query,
+      meta,
+    ): Promise<SearchCommunityMembersResult> {
+      let response: Awaited<
+        ReturnType<SearchCommunityMembersRpc["searchCommunityMembers"]>
+      >;
+      try {
+        response = await rpc.searchCommunityMembers(
+          { actor: { identityId: actor.identityId }, query, exact: false },
+          { timeoutMs: callTimeoutMs(meta, timeoutMs), ...callHeaders(meta) },
+        );
+      } catch (cause) {
+        return classifyAdminFailure(cause);
+      }
+      if (response.outcome.case === "listed") {
+        return {
+          kind: "ok",
+          matches: response.outcome.value.matches.map((match) => ({
+            identityId: match.identityId,
+            telegramUsername: match.telegramUsername,
+          })),
+        };
+      }
+      if (
+        response.outcome.case === "refused" &&
+        response.outcome.value.reason.case === "notMeetupAttendanceEditor"
+      ) {
+        return { kind: "forbidden" };
+      }
+      return unknownAnswer();
+    },
+    async resolveAttendeeByUsername(
+      actor,
+      username,
+      meta,
+    ): Promise<ResolveAttendeeByUsernameResult> {
+      let response: Awaited<
+        ReturnType<SearchCommunityMembersRpc["searchCommunityMembers"]>
+      >;
+      try {
+        response = await rpc.searchCommunityMembers(
+          {
+            actor: { identityId: actor.identityId },
+            query: username,
+            exact: true,
+          },
+          { timeoutMs: callTimeoutMs(meta, timeoutMs), ...callHeaders(meta) },
+        );
+      } catch (cause) {
+        return classifyAdminFailure(cause);
+      }
+      if (response.outcome.case === "resolved") {
+        const resolved = response.outcome.value.kind;
+        if (resolved.case === "bound") {
+          return {
+            kind: "bound",
+            identityId: resolved.value.identityId,
+            normalizedUsername: resolved.value.normalizedUsername,
+          };
+        }
+        if (resolved.case === "unbound") {
+          return {
+            kind: "unbound",
+            normalizedUsername: resolved.value.normalizedUsername,
+          };
+        }
+        return unknownAnswer();
+      }
+      if (response.outcome.case !== "refused") return unknownAnswer();
+      switch (response.outcome.value.reason.case) {
+        case "notMeetupAttendanceEditor":
+          return { kind: "forbidden" };
+        case "usernameUnresolved":
+          return { kind: "username-unresolved" };
+        case "identityNotMember":
+          return { kind: "not-member" };
+        case "identityBlocked":
+          return { kind: "blocked" };
+        default:
+          return unknownAnswer();
+      }
+    },
+  };
+}
+
+// Батч текущих ников привязанных пришедших (ADR-088, п. 4; PER-961). Пустой
+// список не делает RPC. Любой отказ экран гасит деградацией без падения.
+export function createMeetupAttendeeUsernameResolver(
+  rpc: MeetupAttendeeUsernamesRpc,
+  timeoutMs = identityRpcTimeoutMs,
+): MeetupAttendeeUsernameResolver {
+  return {
+    async resolveMeetupAttendeeUsernames(
+      viewer,
+      query,
+      meta,
+    ): Promise<MeetupAttendeeUsernamesResult> {
+      const uniqueIds = [...new Set(query.identityIds)];
+      if (uniqueIds.length === 0) {
+        return { kind: "ok", attendees: [] };
+      }
+      try {
+        const response = await rpc.resolveMeetupAttendeeUsernames(
+          {
+            actor: { identityId: viewer.identityId },
+            meetupId: query.meetupId,
+            identityIds: uniqueIds,
+          },
+          { timeoutMs: callTimeoutMs(meta, timeoutMs), ...callHeaders(meta) },
+        );
+        return {
+          kind: "ok",
+          attendees: response.attendees.map((attendee) => ({
+            identityId: attendee.identityId,
+            ...(attendee.telegramUsername === undefined
+              ? {}
+              : { telegramUsername: attendee.telegramUsername }),
+          })),
+        };
+      } catch (cause) {
+        return classifyAttendeeUsernamesFailure(cause);
+      }
+    },
+  };
+}
+
+function classifyAttendeeUsernamesFailure(
+  cause: unknown,
+): MeetupAttendeeUsernamesResult {
+  if (cause instanceof ConnectError) {
+    if (cause.code === Code.NotFound) return { kind: "not-found" };
+    if (cause.code === Code.PermissionDenied) return { kind: "forbidden" };
     if (permanentCodes.has(cause.code)) {
       return { kind: "rejected", code: Code[cause.code], cause };
     }

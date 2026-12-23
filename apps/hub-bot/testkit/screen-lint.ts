@@ -16,8 +16,8 @@ import {
 } from "../src/auction-standing.js";
 import { invoicesButtonLabel } from "../src/auction-winner-invoices.js";
 import {
-  adminLabel,
   admitLabel,
+  createMeetupLabel,
   declineLabel,
   extensionsLabel,
   marked,
@@ -36,6 +36,7 @@ import {
   auctionRootParents,
   screenCatalog as hubCatalog,
   manageParents,
+  materialsParents,
   meetupListParent,
   meetupLists,
 } from "../src/surfaces/hub/presentation/screens/catalog.js";
@@ -119,10 +120,30 @@ const hubNamedPairs: ReadonlySet<string> = new Set([
   "Участники|Гости",
   "• Модераторы|Разрешённые ники",
   "Модераторы|Разрешённые ники",
+  // Поля «Управления» сходкой (PER-910) стоят по два в ряд: четыре ряда
+  // столбиком вывели бы экран за высоту телефона. С PER-937 это экран
+  // «Редактировать» и пары полей черновика.
+  "Название|Описание",
+  "Дата и время|Место",
   // Подписи карточки несут знаки своих разделов (PER-644).
-  `${adminLabel("Изменить")}|${adminLabel("Статус")}`,
   `${marked(pictogram.off, "Отписаться")}|${marked(pictogram.settings, "Уведомления сходки")}`,
+  // У ведущего пара подписки короче (PER-937): «Уведомления сходки» не
+  // помещалось рядом с «Отписаться» в четырёх рядах карточки.
+  `${marked(pictogram.off, "Отписаться")}|${marked(pictogram.settings, "Уведомления")}`,
   `${marked(pictogram.materials, "Материалы (#)")}|${extensionsLabel}`,
+  // Ряды черновика и «Управления» (PER-937, PER-957): пары полей, публикация
+  // с отложенной, анонсы с рассылкой; в «Управлении» и статусе подписи
+  // короткие и со смысловыми пиктограммами словаря (PER-957).
+  "Опубликовать|Отложить",
+  "Опубликовать|Перенести",
+  `${marked(pictogram.edit, "Изменить")}|${marked(pictogram.status, "Статус")}`,
+  `${marked(pictogram.announcements, "Анонсы")}|${marked(pictogram.mailing, "Рассылка")}`,
+  `${marked(pictogram.publish, "Опубликовать")}|${marked(pictogram.postpone, "Отложить")}`,
+  `${marked(pictogram.publish, "Опубликовать")}|${marked(pictogram.postpone, "Перенести")}`,
+  `${marked(pictogram.meetupHeld, "Состоялась")}|${marked(pictogram.cancel, "Отменить")}`,
+  // Ряд действий «Сходок» (PER-900): создание и архив — действия раздела над
+  // списком, одним рядом под листанием, чтобы не смешиваться со сходками.
+  `${createMeetupLabel}|${marked(pictogram.history, "Архив")}`,
   // Корень аукциона (PER-605): свои отметки и правила — парой, как стояли в
   // корне ленты (PER-500). «🛠 Пульт» ряд с «Розыгрышем» больше не делит
   // (PER-669).
@@ -180,6 +201,7 @@ const configFor: Record<ScreenSurface, (catalog: Catalog) => LintConfig> = {
     parentGroups: {
       [meetupListParent]: meetupLists,
       [auctionRootParent]: auctionRootParents,
+      [materialsParents]: ["card", "draft"],
       ...manageParents,
     },
     namedPairs: hubNamedPairs,

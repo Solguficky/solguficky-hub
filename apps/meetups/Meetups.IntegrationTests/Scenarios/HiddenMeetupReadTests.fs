@@ -75,12 +75,32 @@ type HiddenMeetupReadTests() =
                     "RemoveMaterial"
                     "ReorderMaterials"
                     "MarkMeetupHeld"
+                    "AppointMeetupOrganizer"
+                    "DismissMeetupOrganizer"
+                    "LeaveMeetupOrganizers"
+                    "AddMeetupAttendee"
+                    "RemoveMeetupAttendee"
+                    "DeclineOwnAttendance"
+                    "ReturnOwnAttendance"
+                    "ClaimPendingAttendance"
+                    "AcknowledgeClaimedAttendance"
+                ]
+
+        // Объявлены контрактом раньше реализации (PER-959, ADR-088): сценарий скрытой
+        // сходки для них пишет лист PER-960 вместе с обработчиками и удаляет это
+        // исключение.
+        let declaredBeforeImplementation =
+            set
+                [
+                    "GetMeetupAttendees"
+                    "ConfirmMeetupAttendees"
                 ]
 
         let contractReadOperations =
             MeetupsService.Descriptor.Methods
             |> Seq.map _.Name
             |> Seq.filter (writeOperations.Contains >> not)
+            |> Seq.filter (declaredBeforeImplementation.Contains >> not)
             |> Set.ofSeq
 
         let operationsCoveredByThisSuite =
@@ -92,6 +112,7 @@ type HiddenMeetupReadTests() =
                     "ListMeetupStates"
                     "CheckMeetupAuthority"
                     "GetMeetupStanding"
+                    "ConfirmMeetupContact"
                 ]
 
         test <@ contractReadOperations = operationsCoveredByThisSuite @>

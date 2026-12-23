@@ -19,6 +19,7 @@
     <Compile Include="TestUtilities/TestRpc.fs" />
     <Compile Include="RequestIdTests.fs" />
     <Compile Include="DomainTests/ScheduleTests.fs" />
+    <Compile Include="DomainTests/TextEntityTests.fs" />
     <Compile Include="DomainTests/CreateMeetupDraftTests.fs" />
     <Compile Include="DomainTests/ChangeMeetupAttributesTests.fs" />
     <Compile Include="DomainTests/SetMeetupScheduleTests.fs" />
@@ -34,9 +35,11 @@
     <Compile Include="DomainTests/MarkMeetupHeldTests.fs" />
     <Compile Include="DomainTests/ArchiveTests.fs" />
     <Compile Include="DomainTests/AccessTests.fs" />
+    <Compile Include="DomainTests/MeetupOrganizersTests.fs" />
     <Compile Include="DomainTests/MeetupApplyTests.fs" />
     <Compile Include="DomainTests/MeetupTargetReachedTests.fs" />
     <Compile Include="DomainTests/MeetupRehydrateTests.fs" />
+    <Compile Include="DomainTests/AttendanceTests.fs" />
     <Compile Include="InfrastructureTests/MeetupRowTests.fs" />
     <Compile Include="InfrastructureTests/MeetupEventPayloadTests.fs" />
     <Compile Include="InfrastructureTests/MeetupReadingTests.fs" />
@@ -48,6 +51,8 @@
     <Compile Include="SliceTests/ScheduleMeetupPublicationWorkflowTests.fs" />
     <Compile Include="SliceTests/CancelMeetupPublicationWorkflowTests.fs" />
     <Compile Include="SliceTests/UnpublishMeetupWorkflowTests.fs" />
+    <Compile Include="SliceTests/OrganizerCommandsWorkflowTests.fs" />
+    <Compile Include="SliceTests/OrganizerPersistenceAndAuthorityTests.fs" />
     <Compile Include="SliceTests/CancelMeetupWorkflowTests.fs" />
     <Compile Include="SliceTests/AttachMaterialWorkflowTests.fs" />
     <Compile Include="SliceTests/RemoveMaterialWorkflowTests.fs" />
@@ -60,6 +65,9 @@
     <Compile Include="SliceTests/ListMeetupStatesTests.fs" />
     <Compile Include="SliceTests/CheckMeetupAuthorityTests.fs" />
     <Compile Include="SliceTests/GetMeetupStandingTests.fs" />
+    <Compile Include="SliceTests/ConfirmMeetupContactTests.fs" />
+    <Compile Include="SliceTests/AttendanceContractTests.fs" />
+    <Compile Include="SliceTests/AttendanceWorkflowTests.fs" />
     <Compile Include="SliceTests/DispatchMeetupEventsTests.fs" />
     <Compile Include="SliceTests/PublishDueMeetupsTests.fs" />
     <Compile Include="ContractSurfaceTests.fs" />

@@ -2,6 +2,7 @@ package auction.meetup
 
 import auction.aggregate.Authority
 import auction.aggregate.Correlation
+import auction.aggregate.MeetupAuthorityScope
 import auction.aggregate.MeetupId
 import auction.aggregate.MeetupLifecycle
 import auction.aggregate.MeetupStanding
@@ -12,6 +13,7 @@ import io.grpc.Status
 import meetups.v1.meetups.MeetupLifecycle as WireLifecycle
 import meetups.v1.meetups.MeetupVisibility as WireVisibility
 import meetups.v1.meetups_service.MeetupAuthority as WireAuthority
+import meetups.v1.meetups_service.MeetupRelation
 import org.scalatest.matchers.should.Matchers
 import org.scalatest.wordspec.AnyWordSpec
 
@@ -57,9 +59,30 @@ final class GrpcMeetupAuthoritySpec extends AnyWordSpec with Matchers {
       ) shouldBe None
     }
 
+    "maps each authority scope to the expected meetups relations" in {
+      GrpcMeetupAuthority.relations(MeetupAuthorityScope.AuctionRunner) shouldBe
+        Seq(MeetupRelation.MEETUP_RELATION_AUCTION_RUNNER)
+      GrpcMeetupAuthority.relations(MeetupAuthorityScope.MeetupHost) shouldBe
+        Seq(MeetupRelation.MEETUP_RELATION_COMMUNITY_ADMINISTRATOR, MeetupRelation.MEETUP_RELATION_ORGANIZER)
+    }
+
     "answers every check as unavailable without an address of meetups" in {
       GrpcMeetupAuthority.absent
-        .check(MeetupId(new UUID(1L, 1L)), ParticipantId(new UUID(1L, 2L)), Correlation.none)
+        .check(
+          MeetupId(new UUID(1L, 1L)),
+          ParticipantId(new UUID(1L, 2L)),
+          MeetupAuthorityScope.AuctionRunner,
+          Correlation.none
+        )
+        .value
+        .flatMap(_.toOption) shouldBe Some(Authority.Unavailable)
+      GrpcMeetupAuthority.absent
+        .check(
+          MeetupId(new UUID(1L, 1L)),
+          ParticipantId(new UUID(1L, 2L)),
+          MeetupAuthorityScope.MeetupHost,
+          Correlation.none
+        )
         .value
         .flatMap(_.toOption) shouldBe Some(Authority.Unavailable)
     }

@@ -129,6 +129,10 @@ export function createMeetupForm(
           return toDraft(scheduled);
         }
         const changed = { ...current.meetup, [request.field]: request.value };
+        if (request.field === "title")
+          changed.titleEntities = request.entities ?? [];
+        if (request.field === "description")
+          changed.descriptionEntities = request.entities ?? [];
         const updated = await meetups.changeAttributes(
           request.identity,
           changed,

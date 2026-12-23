@@ -20,6 +20,7 @@ const urls = (auction: Auction, links?: typeof hall) =>
     meetup,
     auction,
     manageable: false,
+    canRunAuctions: false,
     ...(links === undefined ? {} : { hall: links }),
   }).keyboard.inline_keyboard.flatMap((row) =>
     row.flatMap((button) => ("url" in button ? [button.url] : [])),
@@ -59,5 +60,58 @@ describe("extensions menu hall links", () => {
   it("has no links without an auction", () => {
     expect(urls({ kind: "none" }, hall)).toEqual([]);
     expect(urls({ kind: "unavailable" }, hall)).toEqual([]);
+  });
+});
+
+// Модель прав M2 (PER-937): включать аукцион может только тот, кто ведёт эту
+// сходку и держит право вести аукцион; остальным — объяснение или прежний
+// нейтральный текст.
+describe("extensions menu enable right", () => {
+  const view = (
+    role: {
+      manageable: boolean;
+      canRunAuctions: boolean;
+    },
+    auction: Auction = { kind: "none" },
+  ) => {
+    const screen = extensionsScreen({
+      meetup,
+      auction,
+      manageable: role.manageable,
+      canRunAuctions: role.canRunAuctions,
+    });
+    return {
+      text: screen.text,
+      enable: screen.keyboard.inline_keyboard
+        .flat()
+        .some((button) => button.text === "🛠 Включить аукцион"),
+    };
+  };
+
+  it("offers the enable button to an organizer with run_auctions", () => {
+    const shown = view({ manageable: true, canRunAuctions: true });
+    expect(shown.enable).toBe(true);
+    expect(shown.text).toContain("Включи его");
+  });
+
+  it("explains the right to an organizer without run_auctions", () => {
+    const shown = view({ manageable: true, canRunAuctions: false });
+    expect(shown.enable).toBe(false);
+    expect(shown.text).toContain("только держатель права вести аукцион");
+    expect(shown.text).not.toContain("У этой сходки пока нет расширений");
+  });
+
+  it("explains the meetup to a run_auctions holder outside the organizers", () => {
+    const shown = view({ manageable: false, canRunAuctions: true });
+    expect(shown.enable).toBe(false);
+    expect(shown.text).toContain(
+      "только организатор этой сходки или администратор",
+    );
+  });
+
+  it("keeps the neutral text for an ordinary participant", () => {
+    const shown = view({ manageable: false, canRunAuctions: false });
+    expect(shown.enable).toBe(false);
+    expect(shown.text).toContain("У этой сходки пока нет расширений.");
   });
 });

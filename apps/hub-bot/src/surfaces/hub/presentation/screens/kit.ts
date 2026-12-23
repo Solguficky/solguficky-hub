@@ -9,6 +9,10 @@ import {
   pictogram,
 } from "../../../../core/pictograms.js";
 import type { CommunityDay } from "../../community-time.js";
+import type { MeetupSnapshot } from "../../meetups/port.js";
+import { descriptionHtml } from "../description-markup.js";
+import { escapeHtml } from "../escape-html.js";
+import { type MaterialsOrigin, materialsListData } from "./materials-data.js";
 
 // Словарь и сборщики экранов по дизайн-коду (docs/design/bot/design-code.md).
 // Экран собирается из трёх частей: жирный заголовок, абзацы и клавиатура с
@@ -19,13 +23,7 @@ export const retryLabel = "Повторить";
 export const cancelLabel = "Отмена";
 export const noLabel = confirmNoLabel;
 
-export function escapeHtml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
+export { escapeHtml } from "../escape-html.js";
 
 /** Заголовок экрана: жирная первая строка. Текст экранируется. */
 export function heading(title: string): string {
@@ -53,13 +51,34 @@ export function screenText(
  * пустую строку. Так заголовок называет экран, а человек видит, в какой он
  * сходке.
  */
+export type MeetupHeading = Pick<MeetupSnapshot, "title" | "titleEntities">;
+
+export function titleHtml(meetup: MeetupHeading): string {
+  if (!meetup.title.trim()) return "Без названия";
+  if (meetup.title.length > 512)
+    return escapeHtml(
+      `${[...meetup.title.replace(/[\r\n]/g, " ")].slice(0, 200).join("")}…`,
+    );
+  // Заголовок занимает одну строку. Блоки и код несовместимы с внешним начертанием.
+  return descriptionHtml(
+    meetup.title.replace(/[\r\n]/g, " "),
+    meetup.titleEntities?.filter(
+      (e) =>
+        !["pre", "code", "blockquote", "expandable_blockquote"].includes(
+          e.type,
+        ),
+    ),
+    { customEmoji: true },
+  );
+}
+
 export function submenuText(
   submenu: string,
-  meetupTitle: string,
+  meetupTitle: string | MeetupHeading,
   ...paragraphs: (string | undefined)[]
 ): string {
   return [
-    `${heading(submenu)}\n<i>${escapeHtml(meetupTitle)}</i>`,
+    `${heading(submenu)}\n<i>${typeof meetupTitle === "string" ? escapeHtml(meetupTitle) : titleHtml(meetupTitle)}</i>`,
     ...paragraphs.filter(
       (paragraph): paragraph is string =>
         paragraph !== undefined && paragraph !== "",
@@ -163,6 +182,60 @@ export function toCard(token: string): Parent {
   return { name: "Сходка", data: `v1:view:${token}` };
 }
 
+/** «Организаторы» сходки (PER-749): экран состава, токен сходки, 31 байт. */
+export function organizersData(token: string): `v1:mo:l:${string}` {
+  return `v1:mo:l:${token}`;
+}
+
+export function toOrganizers(token: string): Parent {
+  return { name: "Организаторы", data: organizersData(token) };
+}
+
+/** Просмотр состава пришедших с карточки сходки (D-4; PER-962): 29–34 байта. */
+export function attendeesViewData(token: string, page?: number): string {
+  return page === undefined || page === 0
+    ? `v1:at:v:${token}`
+    : `v1:at:v:${token}:${page}`;
+}
+
+export function toAttendees(token: string): Parent {
+  return { name: "Пришедшие", data: attendeesViewData(token) };
+}
+
+/** Правка состава пришедших из «Управления» сходкой (PER-962): 29–34 байта. */
+export function attendeesManageData(token: string, page?: number): string {
+  return page === undefined || page === 0
+    ? `v1:at:m:${token}`
+    : `v1:at:m:${token}:${page}`;
+}
+
+export function toAttendeesManage(token: string): Parent {
+  return { name: "Пришедшие", data: attendeesManageData(token) };
+}
+
+/**
+ * Экран «Управление» сходки — единственный вход её управления (PER-910):
+ * поля, публикация, завершение и отмена, рассылка и состав. Старые кнопки
+ * `v1:manage:edit` и `v1:manage:status` открывают его же.
+ */
+export function meetupManageData(token: string): string {
+  return `v1:manage:open:${token}`;
+}
+
+export function toMeetupManage(token: string): Parent {
+  return { name: "Управление", data: meetupManageData(token) };
+}
+
+/** «Публикация» — обратимая смена видимости сходки (PER-910). */
+export function publicationData(token: string): string {
+  return `v1:manage:publication:${token}`;
+}
+
+/** Старые данные «Завершить или отменить» — открывают «Статус и публикацию» (PER-937). */
+export function finishData(token: string): string {
+  return `v1:manage:finish:${token}`;
+}
+
 /**
  * Меню «Расширения» сходки (PER-605): вход в расширения с карточки. Данные —
  * токен сходки, 29 байт.
@@ -230,8 +303,8 @@ export function toAuctionRoot(auctionId: string): Parent {
   return { name: "Аукцион", data: auctionRootData(auctionId) };
 }
 
-export function toMaterials(token: string): Parent {
-  return { name: "Материалы", data: `v1:mm:list:${token}` };
+export function toMaterials(token: string, origin: MaterialsOrigin): Parent {
+  return { name: "Материалы", data: materialsListData(origin, token) };
 }
 
 /**
@@ -401,9 +474,20 @@ export function notificationToggleLabel(
   );
 }
 
+/**
+ * Обрезка до `limit` единиц UTF-16 без разрыва суррогатной пары на конце
+ * (PER-958): иначе непарный суррогат попадает в подпись кнопки или текста.
+ */
+export function truncateWellFormed(value: string, limit: number): string {
+  if (value.length <= limit) return value;
+  const cut = value.slice(0, limit);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
 /** Подпись кнопки не длиннее того, что Telegram покажет без обрыва на байтах. */
 export function buttonText(value: string): string {
-  return value.length <= 64 ? value : `${value.slice(0, 61)}…`;
+  return value.length <= 64 ? value : `${truncateWellFormed(value, 61)}…`;
 }
 
 /** Число со словом в нужной форме: «1 лот», «3 лота», «5 лотов». */

@@ -188,6 +188,18 @@ public sealed class NotificationStore(NpgsqlDataSource source)
             WHERE identity_id = @IdentityId AND NOT blocked AND @Preset = ANY(presets));
         """;
 
+    // Люди из названных, до которых дойдёт весть о составе: известный реплике
+    // человек не заблокирован и состоит в круге хаба; незнакомый допускается
+    // (см. AddOrganizerNotice).
+    private const string HubReachableSql = """
+        SELECT roster.identity_id
+        FROM unnest(@IdentityIds) AS roster(identity_id)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM identity_replica
+            WHERE identity_id = roster.identity_id AND (blocked OR circle IS DISTINCT FROM 'member'))
+        ORDER BY roster.identity_id;
+        """;
+
     private const string InsertSql = """
         INSERT INTO notification (
             notification_id, recipient_id, type, cause_kind, cause_id, meetup_id, payload, request_id, created_at,
@@ -476,6 +488,39 @@ public sealed class NotificationStore(NpgsqlDataSource source)
                     notAfter,
                     cancellationToken)),
 
+            // Состав организаторов (PER-746, ADR-076, п. 8): адресат — сам затронутый
+            // человек, а не подписчики сходки.
+            MeetupOccasion.OrganizerAppointed => new ProducedFacts(
+                NotificationFacts.OrganizerAppointedType,
+                await AddOrganizerNotice(
+                    work,
+                    fact,
+                    NotificationFacts.OrganizerAppointedType,
+                    id => NotificationFacts.OrganizerAppointed(id, fact, now, notAfter),
+                    now,
+                    notAfter,
+                    cancellationToken)),
+
+            MeetupOccasion.OrganizerDismissed => new ProducedFacts(
+                NotificationFacts.OrganizerDismissedType,
+                await AddOrganizerNotice(
+                    work,
+                    fact,
+                    NotificationFacts.OrganizerDismissedType,
+                    id => NotificationFacts.OrganizerDismissed(id, fact, now, notAfter),
+                    now,
+                    notAfter,
+                    cancellationToken))
+            {
+                // Тот же повод даёт вторую весть — оставшимся (PER-930).
+                Others =
+                [
+                    new ProducedFacts(
+                        NotificationFacts.OrganizerRosterChangedType,
+                        await AddRosterNotice(work, fact, now, notAfter, cancellationToken)),
+                ],
+            },
+
             // Остальные поводы различаются не типом, а разницей: пустая — не
             // повод (ADR-031), непустая — изменение сведений, состояния или
             // того и другого. Следующее изменение прежний неотправленный факт
@@ -580,6 +625,103 @@ public sealed class NotificationStore(NpgsqlDataSource source)
                     ? null
                     : new ProducedFacts(NotificationFacts.CircleChangedType, circleChanged);
         }
+    }
+
+    // Адресат — затронутый человек, категории и подписки нет, как у вести о
+    // назначении администратором. Человека, который сам сделал это с собой
+    // (performed_by совпал с затронутым), не извещают: выход по своей воле
+    // сообщения не порождает (ADR-076, п. 8), а о собственном действии не
+    // сообщают вообще. Заблокированному и человеку вне круга хаба весть не
+    // нужна: некому открыть сходку. Человека, которого реплика ещё не знает,
+    // не отсеивают: события двух источников приходят в разном порядке, и
+    // потерянное сообщение хуже лишнего. Повтор события упирается в ключ
+    // повода notification_cause_once_per_recipient.
+    private static async Task<FactCount> AddOrganizerNotice(
+        UnitOfWork work,
+        MeetupFact fact,
+        string type,
+        Func<Guid, Notification> build,
+        DateTimeOffset now,
+        DateTimeOffset notAfter,
+        CancellationToken cancellationToken)
+    {
+        var person = fact.OrganizerId
+            ?? throw new ArgumentException("the occasion names no person", nameof(fact));
+
+        if (fact.PerformedBy == person || !await CanReachHub(work, person, cancellationToken))
+        {
+            return FactCount.None;
+        }
+
+        return await Insert(
+            work,
+            FactCause.Of(fact, type),
+            [new AudienceRow { IdentityId = person, Enabled = true, DeliverySurface = NotificationSubjects.Hub }],
+            (id, _) => build(id),
+            now,
+            notAfter,
+            cancellationToken);
+    }
+
+    private static async Task<bool> CanReachHub(
+        UnitOfWork work,
+        Guid person,
+        CancellationToken cancellationToken)
+    {
+        var reachable = await work.Query<Guid>(
+            HubReachableSql,
+            new { IdentityIds = new[] { person } },
+            cancellationToken);
+
+        return reachable.Count > 0;
+    }
+
+    // Весть оставшимся организаторам (PER-930, ADR-076, дополнение 2026-11-22):
+    // когда человек вышел из состава сам или его снял администратор, каждый
+    // оставшийся узнаёт, что состав изменился. Адресаты — state.organizers
+    // снимка события, кроме ушедшего и кроме совершившего действие; отсев тот же,
+    // что у вести затронутому. Пустой состав получателей фактов не даёт, а число
+    // в факте — записи состава по снимку, а не число получателей.
+    private static async Task<FactCount> AddRosterNotice(
+        UnitOfWork work,
+        MeetupFact fact,
+        DateTimeOffset now,
+        DateTimeOffset notAfter,
+        CancellationToken cancellationToken)
+    {
+        var left = fact.OrganizerId
+            ?? throw new ArgumentException("the occasion names no person", nameof(fact));
+
+        var remaining = fact.Organizers
+            .Where(person => person != left && person != fact.PerformedBy)
+            .Distinct()
+            .ToArray();
+
+        if (remaining.Length == 0)
+        {
+            return FactCount.None;
+        }
+
+        var reachable = await work.Query<Guid>(
+            HubReachableSql,
+            new { IdentityIds = remaining },
+            cancellationToken);
+
+        return await Insert(
+            work,
+            FactCause.Of(fact, NotificationFacts.OrganizerRosterChangedType),
+            reachable
+                .Select(person => new AudienceRow
+                {
+                    IdentityId = person,
+                    Enabled = true,
+                    DeliverySurface = NotificationSubjects.Hub,
+                })
+                .ToArray(),
+            (id, recipient) => NotificationFacts.OrganizerRosterChanged(id, recipient, fact, now, notAfter),
+            now,
+            notAfter,
+            cancellationToken);
     }
 
     private static FactCount Combine(FactCount first, FactCount second) =>

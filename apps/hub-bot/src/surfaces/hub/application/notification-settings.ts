@@ -121,11 +121,24 @@ export function createNotificationSettings(
           ),
         );
       // Подписка возвращает карточку, а не кадр настроек: нажали её в P-04, и
-      // человек остаётся там же. Глобальный снимок для этого не нужен —
-      // сравнивать нечего, и лишнего вызова не делается. Действующие значения
-      // категорий команда возвращает сама, и карточка называет по ним, что
-      // будет приходить: из одной кнопки «Подписаться» этого не видно.
+      // человек остаётся там же (PER-938: представление правит карточку на
+      // месте). Глобальный снимок для этого не нужен — сравнивать нечего, и
+      // лишнего вызова не делается.
+      //
+      // Включение открывает уведомления о сходке, а Notifications видимость при
+      // подписке не проверяет: поэтому сходка сначала читается глазами этого
+      // человека, и запись идёт только после того, как он её увидел. Скрытую
+      // Meetups отдаёт как ненайденную, и подделанное нажатие по ней получает
+      // тот же ответ, что по снятой, без записи (PER-896). Карточка рисуется
+      // по этому же чтению — второго вызова нет. Отписка уведомлений не
+      // открывает и пишется первой, как прежде: снять подписку можно и со
+      // сходки, ставшей невидимой.
       case "set-meetup-subscription": {
+        const read = () =>
+          meetups.get(request.identity, request.meetupId, meta);
+        const seen = request.subscribed ? await read() : undefined;
+        if (seen?.kind === "not-found") return { kind: "meetup-not-found" };
+        if (seen !== undefined && seen.kind !== "ok") return rejection(seen);
         const changed = await notifications.setSubscription(
           identityId,
           request.meetupId,
@@ -133,18 +146,13 @@ export function createNotificationSettings(
           meta,
         );
         if (changed.kind !== "ok") return rejection(changed);
-        const card = await meetups.get(
-          request.identity,
-          request.meetupId,
-          meta,
-        );
+        const card = seen ?? (await read());
         if (card.kind === "not-found") return { kind: "meetup-not-found" };
         if (card.kind !== "ok") return rejection(card);
         return {
           kind: "meetup-card",
           meetup: card.meetup,
           subscribed: changed.preferences.subscribed,
-          categories: changed.preferences.categories,
         };
       }
       case "set-meetup-category":

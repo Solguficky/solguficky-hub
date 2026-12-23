@@ -9,7 +9,9 @@ open System
 type MeetupAttributes =
     {
         Title: string
+        TitleEntities: TextEntity list
         Description: string
+        DescriptionEntities: TextEntity list
         Venue: string
         Kind: string
         CalendarLink: string
@@ -38,6 +40,12 @@ type MeetupEvent =
     | MeetupMaterialRemoved of materialId: MaterialId
     | MaterialsReordered of materialIds: MaterialId list
     | MeetupHeld
+    /// Человек вошёл в состав. Кто выполнил команду, домену не нужен: это
+    /// `performed_by` конверта.
+    | MeetupOrganizerAppointed of person: PersonId
+    /// Человек вышел из состава: снят другим или вышел сам — повод один, их различает
+    /// `performed_by` (integration.md).
+    | MeetupOrganizerDismissed of person: PersonId
 
 /// Отклонённый переход состояния. Отказа по правам здесь нет: право действовать не
 /// является инвариантом перехода, и состояние в решении о нём не участвует. Само
@@ -64,6 +72,19 @@ type DomainError =
     // разные действия — переспросить время или посмотреть состояние сходки.
     | PublicationMomentInThePast
 
+/// Отказы команд состава. Отдельный тип по той же причине, что и у порядка
+/// материалов: у этих команд свой набор причин, и общий DomainError заставил бы
+/// остальные срезы разбирать невозможные для них случаи.
+[<RequireQualifiedAccess>]
+type RosterError =
+    | MeetupNotFound
+    /// Назначение в отменённую сходку; снятие и выход остаются открытыми.
+    | TransitionNotAllowed
+    /// Выход последнего человека в составе без администратора. Снятие этого
+    /// отказа не знает: снимает только администратор (ADR-076, дополнение
+    /// 2026-11-13 к п. 6).
+    | LastOrganizer
+
 [<RequireQualifiedAccess>]
 type MaterialOrderError =
     | MeetupNotFound
@@ -79,7 +100,9 @@ type Meetup =
             Id: MeetupId
             Author: PersonId
             Title: string
+            TitleEntities: TextEntity list
             Description: string
+            DescriptionEntities: TextEntity list
             Venue: string
             Kind: string
             CalendarLink: string
@@ -89,6 +112,7 @@ type Meetup =
             Visibility: MeetupVisibility
             FirstPublishedAt: DateTimeOffset option
             ScheduledPublishAt: DateTimeOffset option
+            Organizers: PersonId list
             Version: int64
         }
 
@@ -109,7 +133,9 @@ module Meetup =
             Id = id
             Author = author
             Title = ""
+            TitleEntities = []
             Description = ""
+            DescriptionEntities = []
             Venue = ""
             Kind = ""
             CalendarLink = ""
@@ -119,6 +145,8 @@ module Meetup =
             Visibility = Hidden
             FirstPublishedAt = None
             ScheduledPublishAt = None
+            // Автор — первый организатор своей сходки той же командой, что её завела.
+            Organizers = [ author ]
             Version = 1L
         }
 
@@ -128,7 +156,9 @@ module Meetup =
             | AttributesChanged attributes ->
                 { meetup with
                     Title = attributes.Title
+                    TitleEntities = attributes.TitleEntities
                     Description = attributes.Description
+                    DescriptionEntities = attributes.DescriptionEntities
                     Venue = attributes.Venue
                     Kind = attributes.Kind
                     CalendarLink = attributes.CalendarLink
@@ -254,6 +284,20 @@ module Meetup =
             Version = meetup.Version + 1L
         }
 
+    let private appointOrganizer (person: PersonId) (meetup: Meetup) : Meetup =
+        { meetup with
+            Organizers = meetup.Organizers @ [ person ]
+            Version = meetup.Version + 1L
+        }
+
+    let private dismissOrganizer (person: PersonId) (meetup: Meetup) : Meetup =
+        { meetup with
+            Organizers =
+                meetup.Organizers
+                |> List.filter (fun existing -> existing <> person)
+            Version = meetup.Version + 1L
+        }
+
     /// Применение события — единственный путь появления и изменения полей.
     /// Результат всегда существующая сходка: каждый повод оставляет её на месте.
     let apply (state: MeetupState) (event: MeetupEvent) : Meetup =
@@ -270,6 +314,8 @@ module Meetup =
         | Existing meetup, MeetupMaterialRemoved materialId -> removeMaterial materialId meetup
         | Existing meetup, MaterialsReordered materialIds -> reorderMaterials materialIds meetup
         | Existing meetup, MeetupHeld -> hold meetup
+        | Existing meetup, MeetupOrganizerAppointed person -> appointOrganizer person meetup
+        | Existing meetup, MeetupOrganizerDismissed person -> dismissOrganizer person meetup
         | Initial, MeetupChanged _
         | Initial, MeetupPublished _
         | Initial, MeetupUnpublished
@@ -281,6 +327,8 @@ module Meetup =
         | Initial, MeetupMaterialRemoved _
         | Initial, MaterialsReordered _
         | Initial, MeetupHeld
+        | Initial, MeetupOrganizerAppointed _
+        | Initial, MeetupOrganizerDismissed _
         | Existing _, MeetupCreated _ ->
             // Событие решено не из этого состояния. Ни одно решение такой пары не
             // возвращает, поэтому это нарушение внутреннего контракта оболочки, а не
@@ -293,7 +341,9 @@ module Meetup =
             Id = meetup.Id
             Author = meetup.Author
             Title = meetup.Title
+            TitleEntities = meetup.TitleEntities
             Description = meetup.Description
+            DescriptionEntities = meetup.DescriptionEntities
             Venue = meetup.Venue
             Kind = meetup.Kind
             CalendarLink = meetup.CalendarLink
@@ -303,6 +353,7 @@ module Meetup =
             Visibility = meetup.Visibility
             FirstPublishedAt = meetup.FirstPublishedAt
             ScheduledPublishAt = meetup.ScheduledPublishAt
+            Organizers = meetup.Organizers
             Version = meetup.Version
         }
 
@@ -317,7 +368,9 @@ module Meetup =
             Id = snapshot.Id
             Author = snapshot.Author
             Title = snapshot.Title
+            TitleEntities = snapshot.TitleEntities
             Description = snapshot.Description
+            DescriptionEntities = snapshot.DescriptionEntities
             Venue = snapshot.Venue
             Kind = snapshot.Kind
             CalendarLink = snapshot.CalendarLink
@@ -327,6 +380,7 @@ module Meetup =
             Visibility = snapshot.Visibility
             FirstPublishedAt = snapshot.FirstPublishedAt
             ScheduledPublishAt = snapshot.ScheduledPublishAt
+            Organizers = snapshot.Organizers
             Version = snapshot.Version
         }
 
@@ -614,6 +668,45 @@ module Meetup =
             | TransitionOutcome.Allowed -> Ok(Some MeetupHeld)
             | TransitionOutcome.Rejected -> Error TransitionNotAllowed
 
+    /// Назначение — целевое состояние «человек в составе». Человек, который уже там,
+    /// — успех без события, даже потеряв право: опора повтора — запись состава.
+    /// Право назначаемого у Identity спрашивает срез, и только когда решение
+    /// вернуло событие: после отмены и после повтора (integration.md).
+    let decideAppointOrganizer (person: PersonId) (state: MeetupState) : Result<MeetupEvent option, RosterError> =
+        match state with
+        | Initial -> Error RosterError.MeetupNotFound
+        | Existing meetup when List.contains person meetup.Organizers -> Ok None
+        | Existing meetup when meetup.Lifecycle = Cancelled -> Error RosterError.TransitionNotAllowed
+        | Existing _ -> Ok(Some(MeetupOrganizerAppointed person))
+
+    /// Снятие другого человека. Снимает только администратор (ADR-076, дополнение
+    /// 2026-11-13 к п. 6), поэтому у решения нет ни защиты автора, ни инварианта
+    /// последнего в составе: администратор снимает любого и может опустошить
+    /// состав. Право решает срез до загрузки; снять того, кого в составе уже нет,
+    /// — успех без события.
+    let decideDismissOrganizer (person: PersonId) (state: MeetupState) : Result<MeetupEvent option, RosterError> =
+        match state with
+        | Initial -> Error RosterError.MeetupNotFound
+        | Existing meetup when not (List.contains person meetup.Organizers) -> Ok None
+        | Existing _ -> Ok(Some(MeetupOrganizerDismissed person))
+
+    /// Выход — снятие самого себя, и автор может выйти (он перестаёт командовать, но
+    /// остаётся автором). Последний в составе без администратора выйти не может.
+    let decideLeaveOrganizers
+        (byAdministrator: bool)
+        (person: PersonId)
+        (state: MeetupState)
+        : Result<MeetupEvent option, RosterError> =
+        match state with
+        | Initial -> Error RosterError.MeetupNotFound
+        | Existing meetup when not (List.contains person meetup.Organizers) -> Ok None
+        | Existing meetup when
+            meetup.Organizers = [ person ]
+            && not byAdministrator
+            ->
+            Error RosterError.LastOrganizer
+        | Existing _ -> Ok(Some(MeetupOrganizerDismissed person))
+
     /// Достигнуто ли целевое состояние события текущим состоянием. Вопрос задаёт
     /// безопасный повтор: команда, принятая из показанного снимка, могла разойтись
     /// с записанной версией, но её цель уже в силе — тогда PER-78 разрешает вернуть
@@ -638,7 +731,9 @@ module Meetup =
         | Existing meetup, MeetupChanged(AttributesChanged attributes) ->
             meetup.Lifecycle <> Cancelled
             && meetup.Title = attributes.Title
+            && meetup.TitleEntities = attributes.TitleEntities
             && meetup.Description = attributes.Description
+            && meetup.DescriptionEntities = attributes.DescriptionEntities
             && meetup.Venue = attributes.Venue
             && meetup.Kind = attributes.Kind
             && meetup.CalendarLink = attributes.CalendarLink
@@ -673,3 +768,5 @@ module Meetup =
                 |> List.exists (fun existing -> existing.Id = materialId)
             )
         | Existing meetup, MaterialsReordered materialIds -> hasMaterialOrder materialIds meetup
+        | Existing meetup, MeetupOrganizerAppointed person -> List.contains person meetup.Organizers
+        | Existing meetup, MeetupOrganizerDismissed person -> not (List.contains person meetup.Organizers)

@@ -1,6 +1,8 @@
 package auction.entity
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.lot.AuctionId
 import auction.lot.LotFixtures.participant
@@ -47,7 +49,12 @@ final class AuctionPromoVideoIntegrationSpec
   private val person: ParticipantId = participant(1)
 
   private final class GrantingAuthority extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -95,7 +102,7 @@ final class AuctionPromoVideoIntegrationSpec
       val video = PromoVideo.parse(3_000_000_000L).get
       val auction = onDatabase(database) { node =>
         val auction = node.commands
-          .draft(meetup, newOp(), person)
+          .draft(meetup, newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
           .futureValue
           .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
         node.commands.setPromoVideo(auction, PromoVideo.parse(17), newOp(), person).futureValue shouldBe Right(())

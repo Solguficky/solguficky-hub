@@ -28,6 +28,7 @@
     <Compile Include="Infrastructure/DispatchReader.fs" />
     <Compile Include="Infrastructure/NatsBroker.fs" />
     <Compile Include="Infrastructure/DuePublicationReader.fs" />
+    <Compile Include="Infrastructure/AttendanceReader.fs" />
     <Compile Include="Infrastructure/MeetupCommands.fs" />
     <Compile Include="Scenarios/GrpcBoundaryTests.fs" />
     <Compile Include="Scenarios/CallerAuthenticationTests.fs" />
@@ -36,6 +37,8 @@
     <Compile Include="Scenarios/MeetupBoundaryTests.fs" />
     <Compile Include="Scenarios/MeetupArchiveTests.fs" />
     <Compile Include="Scenarios/HiddenMeetupReadTests.fs" />
+    <Compile Include="Scenarios/OrganizerRosterTests.fs" />
+    <Compile Include="Scenarios/MeetupAttendanceTests.fs" />
     <Compile Include="Scenarios/ListMeetupStatesTests.fs" />
     <Compile Include="Scenarios/MeetupDispatchTests.fs" />
     <Compile Include="Scenarios/JournalMaterialIdTests.fs" />

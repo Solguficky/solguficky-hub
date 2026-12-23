@@ -720,7 +720,7 @@ describe("auction bot", () => {
     expect(keyboardOf(shown?.payload)).toEqual([
       [
         {
-          text: "Написать в поддержку ↗",
+          text: "Написать в поддержку",
           url: "https://t.me/solguficky_support_bot?start=auction",
         },
       ],
@@ -1119,8 +1119,8 @@ describe("auction bot", () => {
     const rows = await rowsOf(root, hall);
     expect(rows).toHaveLength(1);
     expect(rows[0]?.map((button) => button.text)).toEqual([
-      "Стрим финала ↗",
-      "Экран финала ↗",
+      "Стрим финала",
+      "Экран финала",
     ]);
     expect(rows[0]?.[0]?.url).toBe("https://stream.example.org/live");
     expect(rows[0]?.[1]?.url).toMatch(

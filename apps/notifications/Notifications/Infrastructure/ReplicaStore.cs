@@ -150,6 +150,7 @@ public sealed class ReplicaStore(NpgsqlDataSource source, IOptions<FactOptions> 
         }
 
         ProducedFacts? facts = null;
+        OrganizerEntry? entry = null;
         int written;
 
         if (fact is MeetupFact meetup)
@@ -169,6 +170,16 @@ public sealed class ReplicaStore(NpgsqlDataSource source, IOptions<FactOptions> 
             var changed = written > 0 && before.Count == 1
                 ? MeetupDiff.Between(before[0].State(), meetup.State)
                 : [];
+
+            // Вход в состав подписывает человека на его сходку (PER-909,
+            // ADR-076, п. 5): автор — созданием сходки, назначенный —
+            // назначением. Подписка пишется той же транзакцией, что ключ
+            // события и снимок, и не зависит от того, сдвинул ли событие
+            // снимок: запоздавшее назначение даёт тот же итог, что обработка
+            // по порядку, потому что снятие подписку не снимает. Повтор сюда
+            // не доходит вовсе. Явная отписка сильнее входа, и решает это SQL
+            // автоподписки вместе с блокировкой пары.
+            entry = await SubscribeEnteredOrganizer(work, meetup, now, cancellationToken);
 
             // Повод со своим типом не зависит от того, тронул ли снимок
             // реплику: запоздавшее событие версию не двигает, но первая
@@ -209,7 +220,7 @@ public sealed class ReplicaStore(NpgsqlDataSource source, IOptions<FactOptions> 
         // трогает: без ключа его нечем подтвердить, и оно вернулось бы снова.
         await work.Commit(cancellationToken);
 
-        return new ReplicaApplication(written == 0 ? ReplicaOutcome.Stale : ReplicaOutcome.Applied, facts);
+        return new ReplicaApplication(written == 0 ? ReplicaOutcome.Stale : ReplicaOutcome.Applied, facts, entry);
     }
 
     /// <summary>
@@ -263,6 +274,31 @@ public sealed class ReplicaStore(NpgsqlDataSource source, IOptions<FactOptions> 
             new CommandDefinition(sql, cancellationToken: cancellationToken));
 
         return last is { } moment ? new DateTimeOffset(DateTime.SpecifyKind(moment, DateTimeKind.Utc)) : null;
+    }
+
+    // Вход в состав: автор входит в него созданием сходки, назначенный —
+    // назначением (PER-909, ADR-076, п. 2 и п. 5). Остальные поводы состава не
+    // трогают: выход и снятие подписку не снимают, и заново никого не подписывают.
+    private static async Task<OrganizerEntry?> SubscribeEnteredOrganizer(
+        UnitOfWork work,
+        MeetupFact fact,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        Guid? entered = fact.Occasion switch
+        {
+            MeetupOccasion.Created => fact.State.Author,
+            MeetupOccasion.OrganizerAppointed => fact.OrganizerId,
+            _ => null,
+        };
+
+        if (entered is not { } person)
+        {
+            return null;
+        }
+
+        var subscription = await SubscriptionStore.AutoSubscribe(work, person, fact.MeetupId, now, cancellationToken);
+        return new OrganizerEntry(person, subscription);
     }
 
     private static object MeetupRow(MeetupFact fact, DateTimeOffset now)

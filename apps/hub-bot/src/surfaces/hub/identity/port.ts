@@ -100,21 +100,117 @@ export type IdentityActor = {
   identityId: string;
 };
 
-// Ник автора сходки для карточки (PER-404). Identity отвечает только про
-// действующего администратора: для остальных, отсутствующих и заблокированных
-// — одинаковый `not-found`. Отсутствие ника — `resolved` без поля, а не отказ.
+// Ник автора или организатора сходки для карточки (PER-404, ADR-076, п. 10).
+// Identity отвечает, только если Meetups подтвердил, что человек — автор или
+// организатор этой сходки, видимой смотрящему, и человек держит
+// `organize-meetups`; иначе — отказ, и строки нет. Отсутствие ника —
+// `resolved` без поля, а не отказ.
 export type OrganizerUsernameResult =
   | { kind: "resolved"; telegramUsername?: string }
   | { kind: "not-found" }
   | { kind: "unavailable"; cause: unknown }
   | { kind: "rejected"; code: string; cause: unknown };
 
+// Кого и на какой карточке назвать: оба идентификатора — UUID, поэтому они
+// едут именованными полями, а не двумя строками подряд, которые легко
+// перепутать местами. `meetupId` — сходка карточки: по ней Identity спрашивает
+// Meetups `ConfirmMeetupContact` (PER-747), без неё вызов — `INVALID_ARGUMENT`.
+export type MeetupContactQuery = {
+  meetupId: string;
+  identityId: string;
+};
+
 export type OrganizerResolver = {
   resolveOrganizerUsername(
     viewer: IdentityActor,
-    identityId: string,
+    contact: MeetupContactQuery,
     meta?: RpcMetadata,
   ): Promise<OrganizerUsernameResult>;
+};
+
+// Человек, которого организатор сходки называет ником (ADR-076 п. 7,
+// дополнение 2026-11-13). Identity ищет только читая: профиль постороннему не
+// заводится. Отказы — значения ответа, каждый своим видом, как у назначения
+// администратора. `forbidden` — у смотрящего нет ни organize_meetups, ни
+// manage_meetups: о нике он тогда ничего не узнаёт. `invalid` — Identity не
+// разобрал запрос: ник не ник Telegram.
+export type OrganizerCandidateResult =
+  | { kind: "ok"; value: { identityId: string; telegramUsername: string } }
+  | { kind: "forbidden" }
+  | { kind: "username-unknown" }
+  | { kind: "username-unresolved" }
+  | { kind: "not-member" }
+  | { kind: "blocked" }
+  | { kind: "no-organize-right" }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; cause: unknown };
+
+export type OrganizerCandidateFinder = {
+  findOrganizerCandidate(
+    viewer: IdentityActor,
+    telegramUsername: string,
+    meta?: RpcMetadata,
+  ): Promise<OrganizerCandidateResult>;
+};
+
+// Поиск участников круга `member` и разбор ника для состава пришедших на сходку
+// (ADR-088, п. 3; PER-961): чтение без создания профилей, доступно ведущим
+// сходки (`organize_meetups` или `manage_meetups`).
+export type CommunityMemberMatch = {
+  identityId: string;
+  telegramUsername: string;
+};
+
+export type SearchCommunityMembersResult =
+  | { kind: "ok"; matches: readonly CommunityMemberMatch[] }
+  | { kind: "forbidden" }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; cause: unknown };
+
+export type ResolveAttendeeByUsernameResult =
+  | { kind: "bound"; identityId: string; normalizedUsername: string }
+  | { kind: "unbound"; normalizedUsername: string }
+  | { kind: "forbidden" }
+  | { kind: "username-unresolved" }
+  | { kind: "not-member" }
+  | { kind: "blocked" }
+  | { kind: "invalid" }
+  | { kind: "unavailable"; cause: unknown };
+
+export type MeetupAttendeeSearcher = {
+  searchCommunityMembers(
+    actor: IdentityActor,
+    query: string,
+    meta?: RpcMetadata,
+  ): Promise<SearchCommunityMembersResult>;
+  resolveAttendeeByUsername(
+    actor: IdentityActor,
+    username: string,
+    meta?: RpcMetadata,
+  ): Promise<ResolveAttendeeByUsernameResult>;
+};
+
+// Батч текущих ников привязанных пришедших для экрана «Пришедшие» (ADR-088,
+// п. 4; PER-961). Identity отдаёт только подтверждённые Meetups профили;
+// отсутствие `telegramUsername` означает профиль без ника.
+export type MeetupAttendeeUsername = {
+  identityId: string;
+  telegramUsername?: string;
+};
+
+export type MeetupAttendeeUsernamesResult =
+  | { kind: "ok"; attendees: readonly MeetupAttendeeUsername[] }
+  | { kind: "not-found" }
+  | { kind: "forbidden" }
+  | { kind: "unavailable"; cause: unknown }
+  | { kind: "rejected"; code: string; cause: unknown };
+
+export type MeetupAttendeeUsernameResolver = {
+  resolveMeetupAttendeeUsernames(
+    viewer: IdentityActor,
+    query: { meetupId: string; identityIds: readonly string[] },
+    meta?: RpcMetadata,
+  ): Promise<MeetupAttendeeUsernamesResult>;
 };
 
 // Настоящий аккаунт участника аукциона для экранов организатора (PER-648).

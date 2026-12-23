@@ -281,7 +281,7 @@ export type RenderOptions = {
   // «Формат»). По умолчанию часы процесса; тесты передают свой.
   now?: Date;
   // Имя бота поддержки без «@»: кадр ожидания допуска несёт ссылку
-  // «Написать в поддержку ↗» (PER-625, ADR-068). Нет — клавиатуры нет.
+  // «Написать в поддержку» (PER-625, ADR-068). Нет — клавиатуры нет.
   supportBotUsername?: string;
 };
 
@@ -345,8 +345,6 @@ const toSettings = {
   text: `‹ ${settingsTitle}`,
   callback_data: entryCallback("settings"),
 };
-const linkSign = " ↗";
-
 const heading = (text: string) => `<b>${escapeHtml(text)}</b>`;
 
 // Текст экрана (дизайн-код, «Формат»): заголовок, пустая строка, абзацы через
@@ -501,7 +499,7 @@ export function renderEntryScreen(
             : [
                 [
                   {
-                    text: `Прочитать подробнее${linkSign}`,
+                    text: "Прочитать подробнее",
                     url: faq.detailsUrl,
                   },
                 ],
@@ -512,7 +510,7 @@ export function renderEntryScreen(
                   text: "Задать вопрос",
                   callback_data: entryCallback("question"),
                 }
-              : { text: `Задать вопрос${linkSign}`, url: faq.questionUrl },
+              : { text: "Задать вопрос", url: faq.questionUrl },
           ],
           // «Аукционы» под FAQ — единственная кнопка, которая ставит отметку
           // ознакомления, и открывает список аукционов; последний ряд —
@@ -934,7 +932,7 @@ function yearOf(instant: string, timeZone: string, now?: Date): string {
   return shown === year(now ?? new Date()) ? "" : ` ${shown}`;
 }
 
-// Ссылки «Стрим финала ↗» и «Экран финала ↗» (PER-832) — одним рядом корня
+// Ссылки «Стрим финала» и «Экран финала» (PER-832) — одним рядом корня
 // аукциона над возвратом: у карточки лота их нет. Без настройки ряда нет.
 function hallRow(
   hall: HallLinks | undefined,

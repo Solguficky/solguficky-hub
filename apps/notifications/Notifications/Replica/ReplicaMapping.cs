@@ -17,8 +17,10 @@ namespace Notifications.Replica;
 /// Повод (<c>occasion</c>) реплике не нужен: она пишет снимок, а не повод.
 /// Разбор узнаёт из него только то, что различает адресные факты, —
 /// <see cref="MeetupOccasion" />: первую публикацию (PER-216), снятие с
-/// публикации и появление материала (PER-218); остальные поводы и пустой oneof
-/// для него одинаковы. Новая ветка <c>oneof</c> — совместимое изменение
+/// публикации и появление материала (PER-218), а с PER-909 — создание сходки и
+/// смену состава, по которым сервис подписывает организатора на его сходку;
+/// остальные поводы и пустой oneof для него одинаковы. Новая ветка <c>oneof</c> —
+/// совместимое изменение
 /// контракта, и сборка, которая её ещё не знает, видит пустой повод; сними она
 /// такое сообщение с доставки, реплика потеряла бы полный снимок из-за поля,
 /// которое ей не нужно. Значения перечислений в снимке — другое дело: их
@@ -117,15 +119,28 @@ public static class ReplicaMapping
         // сходку» значило бы поверить поводу вопреки состоянию.
         var occasion = message.OccasionCase switch
         {
+            MeetupEvent.OccasionOneofCase.MeetupCreated => MeetupOccasion.Created,
             MeetupEvent.OccasionOneofCase.MeetupPublished => MeetupOccasion.FirstPublication,
             MeetupEvent.OccasionOneofCase.MeetupUnpublished => MeetupOccasion.Unpublication,
             MeetupEvent.OccasionOneofCase.MeetupMaterialAttached => MeetupOccasion.MaterialAttached,
+            MeetupEvent.OccasionOneofCase.MeetupOrganizerAppointed => MeetupOccasion.OrganizerAppointed,
+            MeetupEvent.OccasionOneofCase.MeetupOrganizerDismissed => MeetupOccasion.OrganizerDismissed,
             _ => MeetupOccasion.Other,
         };
 
         if (occasion == MeetupOccasion.FirstPublication && firstPublishedAt is null)
         {
             return new Decoded.Poison("meetup_published carries no state.first_published_at");
+        }
+
+        // Создание — вход автора в состав (ADR-076, п. 2), и по этому поводу
+        // сервис подписывает автора на сходку (PER-909). Событие, где автор в
+        // составе не числится, противоречит само себе — тот же довод, что у
+        // материала и смены состава.
+        if (occasion == MeetupOccasion.Created
+            && !state.Organizers.Any(item => Guid.TryParse(item, out var member) && member == author))
+        {
+            return new Decoded.Poison($"meetup_created author {state.Author} is not in state.organizers");
         }
 
         // Тот же довод, что у отметки первой публикации: повод называет
@@ -147,6 +162,46 @@ public static class ReplicaMapping
             material = new AttachedMaterial(materialId, item.Title);
         }
 
+        // Состав организаторов: повод называет человека, и снимок обязан с ним
+        // согласоваться — назначенный в составе, покинувший его нет. Иначе
+        // событие противоречит само себе (тот же довод, что у материала).
+        Guid? organizerId = null;
+        if (occasion is MeetupOccasion.OrganizerAppointed or MeetupOccasion.OrganizerDismissed)
+        {
+            var named = occasion == MeetupOccasion.OrganizerAppointed
+                ? message.MeetupOrganizerAppointed.IdentityId
+                : message.MeetupOrganizerDismissed.IdentityId;
+            if (!Guid.TryParse(named, out var parsedOrganizer))
+            {
+                return new Decoded.Poison($"{occasion} identity_id '{named}' is not a UUID");
+            }
+
+            var onRoster = state.Organizers.Any(item => Guid.TryParse(item, out var member) && member == parsedOrganizer);
+            if (onRoster != (occasion == MeetupOccasion.OrganizerAppointed))
+            {
+                return new Decoded.Poison(
+                    $"{occasion} names {named}, who {(onRoster ? "is" : "is not")} in state.organizers");
+            }
+
+            organizerId = parsedOrganizer;
+        }
+
+        // Состав снимка — адресаты вести оставшимся организаторам (PER-930,
+        // ADR-076, дополнение 2026-11-22). Реплика его не хранит, поэтому он идёт
+        // из события, как карточка. Запись, не разбираемая как идентификатор,
+        // делает событие противоречащим контракту: состав — это внутренние
+        // идентификаторы Identity, и число в вести считается по его записям.
+        var organizers = new List<Guid>(state.Organizers.Count);
+        foreach (var member in state.Organizers)
+        {
+            if (!Guid.TryParse(member, out var parsedMember))
+            {
+                return new Decoded.Poison($"state.organizers holds '{member}', which is not a UUID");
+            }
+
+            organizers.Add(parsedMember);
+        }
+
         return new Decoded.Fact(new MeetupFact(
             Guid.Parse(message.EventId),
             meetupId,
@@ -164,11 +219,13 @@ public static class ReplicaMapping
                 firstPublishedAt,
                 schedule),
             Card(state),
+            organizers,
             occasion,
             message.HasRequestId ? message.RequestId : null,
             material,
             performedBy,
-            occasion == MeetupOccasion.FirstPublication && message.MeetupPublished.Silent));
+            occasion == MeetupOccasion.FirstPublication && message.MeetupPublished.Silent,
+            organizerId));
     }
 
     /// <summary>

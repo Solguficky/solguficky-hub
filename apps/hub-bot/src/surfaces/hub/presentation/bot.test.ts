@@ -39,13 +39,15 @@ import type {
   CommunityAdministrator,
   CommunityMemberResult,
   IdentityResolver,
+  OrganizerResolver,
+  OrganizerUsernameResult,
   RefusedApplication,
   RightRecordAdministrator,
   SourceChannel,
   SourceChannelAdministrator,
 } from "../identity/port.js";
-import type { MeetupSnapshot } from "../meetups/port.js";
-import type { CategoryState, MeetupCategory } from "../notifications/port.js";
+import type { MeetupSnapshot, Meetups } from "../meetups/port.js";
+import type { Notifications } from "../notifications/port.js";
 import { createBot } from "./bot.js";
 import { managerCommands } from "./commands.js";
 import { tokenToUuid, uuidToToken } from "./meetup-deep-link.js";
@@ -173,6 +175,8 @@ function replyUpdate(options: {
   replyFromId: number;
   replyText?: string | undefined;
   replyEntities?: unknown;
+  // Разметка самого ответа: Telegram отдаёт её сущностями (PER-902).
+  entities?: unknown;
   // Клавиатура вопроса: Telegram возвращает её в ответе, и по кнопке «Отмена»
   // бот читает шаг вопроса.
   replyMarkup?: unknown;
@@ -185,6 +189,9 @@ function replyUpdate(options: {
       chat: { id: 42, type: "private", first_name: "tester" },
       from: { id: options.fromId, is_bot: false, first_name: "tester" },
       text: options.text,
+      ...(options.entities === undefined
+        ? {}
+        : { entities: options.entities as never }),
       reply_to_message: {
         message_id: options.replyMessageId,
         date: 0,
@@ -204,6 +211,109 @@ function replyUpdate(options: {
   };
 }
 
+// Фотография как источник материала: подпись приходит в этом же сообщении (PER-912).
+function photoReplyUpdate(options: {
+  caption?: string | undefined;
+  fromId: number;
+  replyMessageId: number;
+  replyFromId: number;
+  group?: string;
+  photoId?: string;
+  messageId?: number;
+  replyMarkup?: unknown;
+}): Update {
+  return {
+    update_id: 6,
+    message: {
+      message_id: options.messageId ?? 12,
+      date: 0,
+      chat: { id: 42, type: "private", first_name: "tester" },
+      from: { id: options.fromId, is_bot: false, first_name: "tester" },
+      photo: [
+        { file_id: "small", file_unique_id: "small", width: 1, height: 1 },
+        {
+          file_id: options.photoId ?? "large",
+          file_unique_id: options.photoId ?? "large",
+          width: 2,
+          height: 2,
+        },
+      ],
+      ...(options.group === undefined ? {} : { media_group_id: options.group }),
+      ...(options.caption === undefined ? {} : { caption: options.caption }),
+      reply_to_message: {
+        message_id: options.replyMessageId,
+        date: 0,
+        chat: { id: 42, type: "private", first_name: "tester" },
+        from: {
+          id: options.replyFromId,
+          is_bot: options.replyFromId === 1,
+          first_name: "sender",
+        },
+        text: "Пришли материал",
+        ...(options.replyMarkup === undefined
+          ? {}
+          : { reply_markup: options.replyMarkup }),
+      } as never,
+    },
+  };
+}
+
+// Документ и пересланное медиа с подписью — те же источники материала (PER-912).
+function documentReplyUpdate(options: {
+  caption: string;
+  replyMessageId: number;
+}): Update {
+  return {
+    update_id: 7,
+    message: {
+      message_id: 14,
+      date: 0,
+      chat: { id: 42, type: "private", first_name: "tester" },
+      from: { id: 42, is_bot: false, first_name: "tester" },
+      document: { file_id: "paper", file_unique_id: "paper" },
+      caption: options.caption,
+      reply_to_message: {
+        message_id: options.replyMessageId,
+        date: 0,
+        chat: { id: 42, type: "private", first_name: "tester" },
+        from: { id: 1, is_bot: true, first_name: "stub" },
+        text: "Пришли материал",
+      } as never,
+    },
+  };
+}
+
+function forwardedPhotoReplyUpdate(options: {
+  caption: string;
+  replyMessageId: number;
+}): Update {
+  return {
+    update_id: 8,
+    message: {
+      message_id: 15,
+      date: 0,
+      chat: { id: 42, type: "private", first_name: "tester" },
+      from: { id: 42, is_bot: false, first_name: "tester" },
+      photo: [{ file_id: "post", file_unique_id: "post", width: 1, height: 1 }],
+      media_group_id: "forwarded-channel-album",
+      caption: options.caption,
+      forward_origin: {
+        type: "channel",
+        date: 0,
+        chat: { id: -1001234567890, type: "channel", title: "Сообщество" },
+        message_id: 77,
+      },
+      reply_to_message: {
+        message_id: options.replyMessageId,
+        date: 0,
+        chat: { id: 42, type: "private", first_name: "tester" },
+        from: { id: 1, is_bot: true, first_name: "stub" },
+        text: "Пришли материал",
+      } as never,
+    },
+  };
+}
+
 function publishedMeetup() {
   return {
     id: "0192f3a4-b5c6-7d8e-9f0a-1b2c3d4e5f60",
@@ -213,6 +323,7 @@ function publishedMeetup() {
     lifecycle: "planned" as const,
     visibility: "visible" as const,
     author: "0192f0a0-0000-7000-8000-00000000a001",
+    organizers: [],
     version: 1,
     materials: [],
   };
@@ -231,14 +342,20 @@ function draftMeetup() {
 const resolvedId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd";
 
 // Права участника — по умолчанию у любого незаблокированного: роль нужна
-// только «Управлению» до PER-534, а пускает право. Гостю и постороннему
-// тест передаёт права явно.
-const MEMBER_RIGHTS: readonly AccessRight[] = ["access-hub", "place-bids"];
+// только «Управлению» до PER-534, а пускает право. Право заводить сходки идёт
+// с кругом участника (ADR-076, п. 1). Гостю и постороннему тест передаёт права
+// явно.
+const MEMBER_RIGHTS: readonly AccessRight[] = [
+  "access-hub",
+  "place-bids",
+  "organize-meetups",
+];
 // Участник с набором `admin` (RFC-016): права круга и набора, как их отдаёт
 // Identity, и «Управление» бот показывает по ним.
 const ADMIN_RIGHTS: readonly AccessRight[] = [
   "access-hub",
   "place-bids",
+  "organize-meetups",
   "manage-members",
   "admit-bidders",
   "manage-meetups",
@@ -351,8 +468,20 @@ const strayAnswerText = (() => {
   return `<b>${hint.lead}</b> ${escapeHtml(hint.rest)}`;
 })();
 
+// Участник держит право заводить сходки (ADR-076, п. 1), и пустые «Сходки»
+// зовут его создать первую.
 const emptyMeetupsText =
-  "<b>Сходки</b>\n\nПока ни одной запланированной сходки нет.\n\nКогда организатор создаст новую, она появится здесь.";
+  "<b>Сходки</b>\n\nПока ни одной запланированной сходки нет.\n\nНовую создаёт кнопка «✨ Создать»: сначала это черновик, участники увидят сходку после публикации.";
+// Ряд действий «Сходок» (PER-900, PER-907, PER-957): «✨ Создать» несёт id
+// будущей сходки, рождённый при отрисовке, и стоит одним рядом с «🗂 Архив»
+// первым рядом, над списком.
+const meetupActionsRow = [
+  {
+    text: "✨ Создать",
+    callback_data: expect.stringMatching(/^v1:manage:new:[\w-]{22}:s$/),
+  },
+  { text: "🗂 Архив", callback_data: "v1:nav:archive" },
+];
 
 function expectBoundary(
   record: LogRecord | undefined,
@@ -660,6 +789,179 @@ describe("presentation adapter", () => {
     });
   });
 
+  // Материалы черновика (PER-913): тот же экран, что с карточки, но возврат
+  // «‹ Черновик», а вход — домен `md`. Вход живёт в `callback_data`, поэтому
+  // переживает рестарт процесса.
+  describe("draft materials", () => {
+    const draft = (): MeetupSnapshot => ({
+      ...draftMeetup(),
+      title: "Настолки",
+      description: "Берём свои игры",
+      venue: "Циферблат",
+    });
+    const attached = (title: string) => ({
+      id: "0199c0de-0000-7000-8000-00000000aa01",
+      title,
+      source: {
+        kind: "file" as const,
+        fileId: "photo-1",
+        fileKind: "photo" as const,
+      },
+    });
+
+    it("opens the materials from the draft and returns to it", async () => {
+      const meetup = { ...draft(), materials: [attached("Афиша")] };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:md:list:${uuidToToken(meetup.id)}`),
+      );
+
+      const shown = calls.at(-1);
+      expect(shown?.method).toBe("editMessageText");
+      const payload = JSON.stringify(shown?.payload);
+      expect(payload).toContain('"text":"‹ Черновик"');
+      expect(payload).toContain(`v1:manage:draft:${uuidToToken(meetup.id)}`);
+      expect(payload).toContain("v1:md:add:");
+    });
+
+    it("leads back to the draft with the counted materials after attaching", async () => {
+      let meetup = draft();
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+        if (request.intent === "view-meetup") {
+          return { kind: "meetup-card", meetup };
+        }
+        if (request.intent === "attach-material") {
+          meetup = { ...meetup, materials: [request.material] };
+          return { kind: "material-attached", meetup };
+        }
+        return { kind: "rejected", reason: "unexpected" };
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+      const token = uuidToToken(meetup.id);
+
+      await bot.handleUpdate(callbackUpdate(`v1:md:add:${token}`));
+      await bot.handleUpdate(forwardedReplyUpdate(lastQuestionId(calls)));
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "Афиша",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      const confirmation = calls.at(-1);
+      if (
+        confirmation?.method !== "sendMessage" ||
+        !("text" in confirmation.payload) ||
+        !("reply_markup" in confirmation.payload)
+      ) {
+        throw new Error("подтверждение прикрепления не пришло");
+      }
+      const confirmData = JSON.stringify(
+        confirmation.payload.reply_markup,
+      ).match(/v1:md:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/)?.[0];
+      expect(confirmData).toBeDefined();
+      if (confirmData === undefined) return;
+      expect(Buffer.byteLength(confirmData)).toBeLessThanOrEqual(64);
+
+      await bot.handleUpdate(
+        callbackMessageUpdate(confirmData, {
+          text: visible(String(confirmation.payload.text)),
+          reply_markup: confirmation.payload.reply_markup,
+        }),
+      );
+
+      const materials = calls.findLast((call) =>
+        JSON.stringify(call.payload ?? "").includes('"text":"‹ Черновик"'),
+      );
+      expect(materials).toBeDefined();
+
+      await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
+      const back = calls.findLast((call) =>
+        JSON.stringify(call.payload ?? "").includes("📎 Материалы (1)"),
+      );
+      expect(back).toBeDefined();
+      expect(JSON.stringify(back?.payload)).toContain(
+        `v1:manage:draft:${token}`,
+      );
+    });
+
+    it("refuses a forged draft action without the right", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup: publishedMeetup(),
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("member"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"),
+      );
+
+      expect(calls.at(-1)).toMatchObject({
+        method: "editMessageText",
+        payload: {
+          text: refusalText("Это действие доступно организатору сходки."),
+        },
+      });
+    });
+
+    it("names the card as the way back from a stale draft entry", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup: publishedMeetup(),
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate("v1:md:list:AZLzpLXGfY6fChssPU5fYA"),
+      );
+
+      const payload = JSON.stringify(calls.at(-1)?.payload);
+      expect(payload).toContain('"text":"‹ Сходка"');
+      expect(payload).not.toContain('"text":"‹ Черновик"');
+    });
+
+    it("names the card as the way back from a cancelled draft", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup: {
+          ...draftMeetup(),
+          lifecycle: "cancelled" as const,
+          title: "Отменённая",
+        },
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate("v1:md:list:AZLzpLXGfY6fChssPU5fYA"),
+      );
+
+      const payload = JSON.stringify(calls.at(-1)?.payload);
+      expect(payload).toContain('"text":"‹ Сходка"');
+    });
+  });
+
   it("paginates a long material collection for every meetup viewer", async () => {
     const materials = Array.from({ length: 25 }, (_, index) => ({
       id: `0199c0de-0000-7000-8000-${(index + 1).toString(16).padStart(12, "0")}`,
@@ -703,8 +1005,13 @@ describe("presentation adapter", () => {
     );
   });
 
-  it("does not open material attachment for a non-admin", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>();
+  // Участник вне состава сходку читает, но не ведёт (ADR-076, п. 4): отказ
+  // решается по снимку, который Meetups ему отдал.
+  it("does not open material attachment for a member outside the roster", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: publishedMeetup(),
+    });
     const { bot, calls, records } = createHarness(resolvedIdentity("member"), {
       execute,
     });
@@ -712,7 +1019,10 @@ describe("presentation adapter", () => {
 
     await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
 
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "view-meetup" }),
+    );
     expect(calls.at(-1)).toMatchObject({
       method: "editMessageText",
       payload: {
@@ -802,6 +1112,920 @@ describe("presentation adapter", () => {
       }),
     );
   });
+
+  it("takes a photo caption as the title and skips the title question", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return { kind: "meetup-card", meetup };
+      }
+      if (request.intent === "attach-material") {
+        return {
+          kind: "material-attached",
+          meetup: { ...meetup, materials: [request.material] },
+        };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        caption: "Афиша",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+
+    expect(
+      sentMessages(calls).some((call) =>
+        sendMessageText(call)?.includes("Как назвать материал"),
+      ),
+    ).toBe(false);
+    const confirmation = calls.at(-1);
+    expect(confirmation?.method).toBe("sendPhoto");
+    if (
+      confirmation?.method !== "sendPhoto" ||
+      !("reply_markup" in confirmation.payload) ||
+      !("caption" in confirmation.payload)
+    )
+      return;
+    expect(String(confirmation.payload.caption)).toContain("Название: Афиша");
+    const callbackData = JSON.stringify(
+      confirmation.payload.reply_markup,
+    ).match(/v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/)?.[0];
+    expect(callbackData).toBeDefined();
+    if (callbackData === undefined) return;
+    await bot.handleUpdate(
+      callbackMessageUpdate(callbackData, {
+        photo: [{ file_id: "large", file_unique_id: "large" }],
+        caption: visible(String(confirmation.payload.caption)),
+        reply_markup: confirmation.payload.reply_markup,
+      }),
+    );
+    expect(execute).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        intent: "attach-material",
+        material: expect.objectContaining({
+          title: "Афиша",
+          source: {
+            kind: "file",
+            fileId: "large",
+            fileKind: "photo",
+          },
+        }),
+      }),
+    );
+  });
+
+  it.each([
+    ["документа", documentReplyUpdate],
+    ["пересланной фотографии", forwardedPhotoReplyUpdate],
+  ])("takes the caption of %s as the title", async (_label, updateOf) => {
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? { kind: "meetup-card", meetup: publishedMeetup() }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    await bot.handleUpdate(
+      updateOf({
+        caption: "Афиша",
+        replyMessageId: lastQuestionId(calls),
+      }),
+    );
+
+    expect(
+      sentMessages(calls).some((call) =>
+        sendMessageText(call)?.includes("Как назвать материал"),
+      ),
+    ).toBe(false);
+    const confirmation = calls.at(-1);
+    const label =
+      confirmation?.method === "sendDocument" &&
+      "caption" in confirmation.payload
+        ? String(confirmation.payload.caption)
+        : sendMessageText(confirmation);
+    expect(label).toContain("Название: Афиша");
+  });
+
+  it.each([undefined, "я".repeat(250)])(
+    "confirms a photo without asking for a title",
+    async (caption) => {
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "view-meetup"
+          ? { kind: "meetup-card", meetup: publishedMeetup() }
+          : { kind: "rejected", reason: "unexpected" },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"),
+      );
+      await bot.handleUpdate(
+        photoReplyUpdate({
+          caption,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      const confirmation = calls.findLast(
+        (call) => call.method === "sendPhoto",
+      );
+      expect(confirmation?.payload).toMatchObject({
+        caption: expect.stringContaining(
+          caption === undefined ? "Фото 1" : "я".repeat(200),
+        ),
+      });
+      expect(
+        sentMessages(calls).some((call) =>
+          sendMessageText(call)?.includes("Как назвать материал"),
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("continues photo numbering from materials already attached", async () => {
+    const meetup: MeetupSnapshot = {
+      ...publishedMeetup(),
+      materials: [
+        {
+          id: "previous",
+          title: "Фото 1",
+          source: { kind: "file", fileId: "previous", fileKind: "photo" },
+        },
+      ],
+    };
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup,
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    expect(
+      calls.findLast((call) => call.method === "sendPhoto")?.payload,
+    ).toMatchObject({ caption: expect.stringContaining("Фото 2") });
+  });
+
+  it("confirms an album once and attaches each photo with its title", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup")
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    for (const [index, photoId] of ["one", "two", "three"].entries()) {
+      await bot.handleUpdate(
+        photoReplyUpdate({
+          fromId: 42,
+          replyMessageId: questionId,
+          replyFromId: 1,
+          group: "group",
+          photoId,
+          messageId: 12 + index,
+          ...(index === 0 ? { caption: "Афиша" } : {}),
+        }),
+      );
+    }
+    await vi.waitFor(
+      () =>
+        expect(
+          sentMessages(calls).some((call) =>
+            sendMessageText(call)?.includes("Прикрепить альбом?"),
+          ),
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+    const confirmation = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    if (
+      confirmation === undefined ||
+      !("reply_markup" in confirmation.payload) ||
+      !("text" in confirmation.payload)
+    )
+      throw new Error("album confirmation missing");
+    const keyboard = confirmation.payload.reply_markup;
+    const callback = JSON.stringify(keyboard).match(
+      /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    if (callback === undefined) throw new Error("album callback missing");
+    expect(String(confirmation.payload.text)).toContain(
+      "<pre>Афиша (1)\nАфиша (2)\nАфиша (3)</pre>",
+    );
+    expect(meetup.materials).toHaveLength(0);
+    await bot.handleUpdate(
+      callbackMessageUpdate(callback, {
+        text: visible(String(confirmation.payload.text)),
+        reply_markup: keyboard,
+      }),
+    );
+    expect(meetup.materials.map((material) => material.title)).toEqual([
+      "Афиша (1)",
+      "Афиша (2)",
+      "Афиша (3)",
+    ]);
+  });
+
+  it("renames a single photo before confirmation and supports retry on empty input", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      }
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: questionId,
+        replyFromId: 1,
+        photoId: "single-1",
+        messageId: 20,
+      }),
+    );
+    const confirmCall = calls.findLast((call) => call.method === "sendPhoto");
+    expect(confirmCall?.payload).toMatchObject({
+      caption: expect.stringContaining("Название: Фото 1"),
+    });
+    const confirmMarkup = (
+      confirmCall?.payload as { reply_markup?: unknown; caption?: string }
+    )?.reply_markup;
+    const renameData = JSON.stringify(confirmMarkup).match(
+      /v1:mm:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(renameData).toBeDefined();
+    expect(JSON.stringify(confirmMarkup)).toContain("Изменить название");
+
+    await bot.handleUpdate(
+      callbackMessageUpdate(renameData ?? "", {
+        caption: visible(
+          String((confirmCall?.payload as { caption?: string })?.caption ?? ""),
+        ),
+        photo: [{ file_id: "single-1" }],
+        reply_markup: confirmMarkup,
+      }),
+    );
+    const renameQ1 = lastQuestionId(calls);
+    // Пустой ввод даёт отказ с «Ввести заново» и «‹ Материалы».
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "   ",
+        fromId: 42,
+        replyMessageId: renameQ1,
+        replyFromId: 1,
+      }),
+    );
+    const refusalCall = sentMessages(calls).at(-1);
+    expect(JSON.stringify(refusalCall?.payload)).toContain("Ввести заново");
+    expect(JSON.stringify(refusalCall?.payload)).toContain("‹ Материалы");
+    const retryData = JSON.stringify(refusalCall?.payload).match(
+      /v1:mm:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(retryData).toBe(renameData);
+
+    await bot.handleUpdate(callbackUpdate(retryData ?? ""));
+    const renameQ2 = lastQuestionId(calls);
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Схема проезда",
+        fromId: 42,
+        replyMessageId: renameQ2,
+        replyFromId: 1,
+      }),
+    );
+    const updatedCall = calls.findLast((call) => call.method === "sendPhoto");
+    expect(updatedCall?.payload).toMatchObject({
+      caption: expect.stringContaining("Название: Схема проезда"),
+    });
+    const updatedMarkup = (
+      updatedCall?.payload as { reply_markup?: unknown; caption?: string }
+    )?.reply_markup;
+    const yesData = JSON.stringify(updatedMarkup).match(
+      /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    await bot.handleUpdate(
+      callbackMessageUpdate(yesData ?? "", {
+        caption: visible(
+          String((updatedCall?.payload as { caption?: string })?.caption ?? ""),
+        ),
+        photo: [{ file_id: "single-1" }],
+        reply_markup: updatedMarkup,
+      }),
+    );
+    expect(meetup.materials.map((m) => m.title)).toEqual(["Схема проезда"]);
+  });
+
+  it("renames an album before confirmation with 1-line base, N lines, and rejects wrong line count", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      }
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    let rights: readonly AccessRight[] = ADMIN_RIGHTS;
+    const { bot, calls } = createHarness(
+      {
+        resolve: async () => ({
+          kind: "resolved" as const,
+          identityId: resolvedId,
+          rights,
+          blocked: false,
+        }),
+      },
+      { execute },
+    );
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    for (const [index, photoId] of ["a1", "a2", "a3"].entries()) {
+      await bot.handleUpdate(
+        photoReplyUpdate({
+          fromId: 42,
+          replyMessageId: questionId,
+          replyFromId: 1,
+          group: "rename-album",
+          photoId,
+          messageId: 30 + index,
+        }),
+      );
+    }
+    await vi.waitFor(
+      () =>
+        expect(
+          sentMessages(calls).some((call) =>
+            sendMessageText(call)?.includes("Прикрепить альбом?"),
+          ),
+        ).toBe(true),
+      { timeout: 5000 },
+    );
+    const firstConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(firstConfirm)).toContain(
+      "<pre>Фото 1\nФото 2\nФото 3</pre>",
+    );
+    const renameData = JSON.stringify(firstConfirm?.payload).match(
+      /v1:md:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(renameData).toBeDefined();
+
+    // 1. Неверное число строк -> отказ с «Ввести заново» и возврат к
+    // подтверждению этого же альбома (`ac`), а не сброс в «Материалы»
+    // (PER-954).
+    await bot.handleUpdate(callbackUpdate(renameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Только раз\nТолько два",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const badCount = sentMessages(calls).at(-1);
+    expect(sendMessageText(badCount)).toContain("ровно 3");
+    const badCountPayload = JSON.stringify(badCount?.payload);
+    expect(badCountPayload).toContain("Ввести заново");
+    expect(badCountPayload).toContain("‹ Альбом");
+    expect(badCountPayload).toContain(renameData);
+    expect(badCountPayload).not.toContain("v1:md:list:");
+    const albumConfirmData = badCountPayload.match(
+      /v1:md:ac:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(albumConfirmData).toBeDefined();
+    // Право вести сходку отозвали до нажатия «‹ Альбом» — отказ до показа
+    // подтверждения, с возвратом в «‹ Материалы».
+    rights = ["access-hub", "place-bids"];
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const forbiddenPayload = JSON.stringify(calls.at(-1)?.payload);
+    expect(forbiddenPayload).toContain(
+      "Это действие доступно организатору сходки.",
+    );
+    expect(forbiddenPayload).toContain("v1:md:list:AZLzpLXGfY6fChssPU5fYA");
+    expect(forbiddenPayload).not.toContain("Прикрепить альбом?");
+    rights = ADMIN_RIGHTS;
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const restored = calls.at(-1);
+    expect(restored?.method).toBe("editMessageText");
+    const restoredPayload = restored?.payload as {
+      text?: string;
+      reply_markup?: unknown;
+    };
+    expect(restoredPayload.text).toContain("Прикрепить альбом?");
+    expect(restoredPayload.text).toContain("<pre>Фото 1\nФото 2\nФото 3</pre>");
+    expect(JSON.stringify(restoredPayload.reply_markup)).toContain("v1:md:ca:");
+    expect(JSON.stringify(restoredPayload.reply_markup)).toContain(
+      "Изменить названия",
+    );
+
+    // 2. Одна строка -> общая основа `S (1)`, `S (2)`, `S (3)`.
+    await bot.handleUpdate(callbackUpdate(renameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Зал",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const baseConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(baseConfirm)).toContain(
+      "<pre>Зал (1)\nЗал (2)\nЗал (3)</pre>",
+    );
+
+    // 3. Ровно N строк -> индивидуальные имена по порядку и сохранение 1-в-1.
+    // Кнопка правки берётся уже с обновлённого подтверждения (старый токен отозван).
+    const baseRenameData = JSON.stringify(baseConfirm?.payload).match(
+      /v1:md:rn:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    expect(baseRenameData).toBeDefined();
+    expect(baseRenameData).not.toBe(renameData);
+    await bot.handleUpdate(callbackUpdate(baseRenameData ?? ""));
+    await bot.handleUpdate(
+      replyUpdate({
+        text: "Вход\nСцена\nБар",
+        fromId: 42,
+        replyMessageId: lastQuestionId(calls),
+        replyFromId: 1,
+      }),
+    );
+    const finalConfirm = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    expect(sendMessageText(finalConfirm)).toContain(
+      "<pre>Вход\nСцена\nБар</pre>",
+    );
+    const finalPayload = finalConfirm?.payload as {
+      text: string;
+      reply_markup: unknown;
+    };
+    const yesData = JSON.stringify(finalPayload.reply_markup).match(
+      /v1:md:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    await bot.handleUpdate(
+      callbackMessageUpdate(yesData ?? "", {
+        text: visible(finalPayload.text),
+        reply_markup: finalPayload.reply_markup,
+      }),
+    );
+    expect(meetup.materials.map((m) => m.title)).toEqual([
+      "Вход",
+      "Сцена",
+      "Бар",
+    ]);
+
+    // Устаревший токен альбома (альбом уже прикреплён) даёт отказ с
+    // возвратом в «‹ Материалы» (PER-954).
+    calls.length = 0;
+    await bot.handleUpdate(callbackUpdate(albumConfirmData ?? ""));
+    const stalePayload = JSON.stringify(calls.at(-1)?.payload);
+    expect(stalePayload).toContain("Этот альбом устарел");
+    expect(stalePayload).toContain("v1:md:list:AZLzpLXGfY6fChssPU5fYA");
+  }, 15000);
+
+  it("returns strictly to Materials of the same origin on card and draft refusals", async () => {
+    const cancelledMeetup = {
+      ...publishedMeetup(),
+      lifecycle: "cancelled" as const,
+    };
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup: cancelledMeetup,
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    // Отсутствующий файл с карточки -> `[‹ Материалы]` домена `mm`.
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:file:AZLzpLXGfY6fChssPU5fYA:AZLzpLXGfY6fChssPU5fYA",
+      ),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:mm:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    // Отменённая сходка с черновика -> `[‹ Материалы]` домена `md`.
+    await bot.handleUpdate(callbackUpdate("v1:md:add:AZLzpLXGfY6fChssPU5fYA"));
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:md:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    // Старая кнопка правки текста с карточки -> `[‹ Материалы]` домена `mm`.
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:et:AZLzpLXGfY6fChssPU5fYA:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"‹ Материалы","callback_data":"v1:mm:list:AZLzpLXGfY6fChssPU5fYA"',
+    );
+  });
+
+  it("rejects an entire album when Identity fails on one item", async () => {
+    const base = resolvedIdentity("admin");
+    let resolutions = 0;
+    const identity: IdentityResolver = {
+      resolve: async (input, meta) => {
+        resolutions += 1;
+        return resolutions === 3
+          ? { kind: "unavailable", cause: new Error("unavailable") }
+          : base.resolve(input, meta);
+      },
+    };
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup: publishedMeetup(),
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    for (const [index, photoId] of ["one", "two", "three"].entries()) {
+      await bot.handleUpdate(
+        photoReplyUpdate({
+          fromId: 42,
+          replyMessageId: questionId,
+          replyFromId: 1,
+          group: "failed",
+          photoId,
+          messageId: 12 + index,
+        }),
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    expect(JSON.stringify(calls)).toContain("Альбом не принят целиком");
+    expect(JSON.stringify(calls)).not.toContain("Прикрепить альбом?");
+    expect(
+      execute.mock.calls.some(
+        ([request]) => request.intent === "attach-material",
+      ),
+    ).toBe(false);
+  });
+
+  it("invalidates a confirmation when an album item arrives late", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup,
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: questionId,
+        replyFromId: 1,
+        group: "late",
+        photoId: "one",
+      }),
+    );
+    await vi.waitFor(
+      () => expect(JSON.stringify(calls)).toContain("Прикрепить альбом?"),
+      { timeout: 5000 },
+    );
+    const confirmation = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    if (
+      confirmation === undefined ||
+      !("reply_markup" in confirmation.payload) ||
+      !("text" in confirmation.payload)
+    )
+      throw new Error("album confirmation missing");
+    const keyboard = confirmation.payload.reply_markup;
+    const yes = JSON.stringify(keyboard).match(
+      /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    if (yes === undefined) throw new Error("album button missing");
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: questionId,
+        replyFromId: 1,
+        group: "late",
+        photoId: "two",
+        messageId: 13,
+      }),
+    );
+    expect(JSON.stringify(calls)).toContain("пришли альбом заново целиком");
+    await bot.handleUpdate(
+      callbackMessageUpdate(yes, {
+        text: visible(String(confirmation.payload.text)),
+        reply_markup: keyboard,
+      }),
+    );
+    expect(JSON.stringify(calls)).toContain("Этот альбом устарел");
+    expect(
+      execute.mock.calls.some(
+        ([request]) => request.intent === "attach-material",
+      ),
+    ).toBe(false);
+  });
+
+  it("asks to resend an album when its question was opened before restart", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "view-meetup"
+        ? {
+            kind: "meetup-card",
+            meetup: publishedMeetup(),
+            viewer: { manages: true, administrator: true },
+          }
+        : { kind: "rejected", reason: "unexpected" },
+    );
+    const first = createHarness(resolvedIdentity("admin"), { execute });
+    await first.bot.init();
+    await first.bot.handleUpdate(
+      callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    const question = first.calls.findLast(
+      (call) => call.method === "sendMessage",
+    );
+    const markup = question?.payload as { reply_markup?: unknown } | undefined;
+    const restarted = createHarness(resolvedIdentity("admin"), { execute });
+    await restarted.bot.init();
+    await restarted.bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: lastQuestionId(first.calls),
+        replyFromId: 1,
+        group: "restart",
+        replyMarkup: markup?.reply_markup,
+      }),
+    );
+    expect(JSON.stringify(restarted.calls)).toContain(
+      "Этот вопрос устарел после перезапуска",
+    );
+  });
+
+  it("reads the saved result when an album write reply is lost", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup")
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      if (request.intent === "attach-material") {
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "dependency-rejected", reason: "unavailable" };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const questionId = lastQuestionId(calls);
+    await bot.handleUpdate(
+      photoReplyUpdate({
+        fromId: 42,
+        replyMessageId: questionId,
+        replyFromId: 1,
+        group: "lost",
+        photoId: "one",
+      }),
+    );
+    await vi.waitFor(
+      () => expect(JSON.stringify(calls)).toContain("Прикрепить альбом?"),
+      { timeout: 5000 },
+    );
+    const confirmation = sentMessages(calls).findLast((call) =>
+      sendMessageText(call)?.includes("Прикрепить альбом?"),
+    );
+    if (
+      confirmation === undefined ||
+      !("reply_markup" in confirmation.payload) ||
+      !("text" in confirmation.payload)
+    )
+      throw new Error("album confirmation missing");
+    const keyboard = confirmation.payload.reply_markup;
+    const yes = JSON.stringify(keyboard).match(
+      /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+    )?.[0];
+    if (yes === undefined) throw new Error("album button missing");
+    await bot.handleUpdate(
+      callbackMessageUpdate(yes, {
+        text: visible(String(confirmation.payload.text)),
+        reply_markup: keyboard,
+      }),
+    );
+    expect(JSON.stringify(calls)).toContain("Фото 1");
+    expect(JSON.stringify(calls)).not.toContain("Прикреплено 1 из 1");
+  });
+
+  it("leaves an album untouched on no and skips already attached photos after a partial failure", async () => {
+    let meetup: MeetupSnapshot = publishedMeetup();
+    let failSecond = true;
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup")
+        return {
+          kind: "meetup-card",
+          meetup,
+          viewer: { manages: true, administrator: true },
+        };
+      if (request.intent === "attach-material") {
+        if (
+          request.material.source.kind === "file" &&
+          request.material.source.fileId === "two" &&
+          failSecond
+        ) {
+          failSecond = false;
+          return { kind: "dependency-rejected", reason: "unavailable" };
+        }
+        meetup = {
+          ...meetup,
+          version: meetup.version + 1,
+          materials: [...meetup.materials, request.material],
+        };
+        return { kind: "material-attached", meetup };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    async function sendAlbum(group: string) {
+      await bot.handleUpdate(
+        callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"),
+      );
+      const questionId = lastQuestionId(calls);
+      const before = sentMessages(calls).length;
+      for (const [index, photoId] of ["one", "two"].entries()) {
+        await bot.handleUpdate(
+          photoReplyUpdate({
+            fromId: 42,
+            replyMessageId: questionId,
+            replyFromId: 1,
+            group,
+            photoId,
+            messageId: 12 + index,
+          }),
+        );
+      }
+      await vi.waitFor(
+        () =>
+          expect(
+            sentMessages(calls)
+              .slice(before)
+              .some((call) =>
+                sendMessageText(call)?.includes("Прикрепить альбом?"),
+              ),
+          ).toBe(true),
+        { timeout: 5000 },
+      );
+      const confirmation = sentMessages(calls)
+        .slice(before)
+        .findLast((call) =>
+          sendMessageText(call)?.includes("Прикрепить альбом?"),
+        );
+      if (
+        confirmation === undefined ||
+        !("reply_markup" in confirmation.payload) ||
+        !("text" in confirmation.payload)
+      )
+        throw new Error("album confirmation missing");
+      const keyboard = confirmation.payload.reply_markup;
+      const yes = JSON.stringify(keyboard).match(
+        /v1:mm:ca:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+:\d+/,
+      )?.[0];
+      const no = JSON.stringify(keyboard).match(/v1:mm:no:[A-Za-z0-9_-]+/)?.[0];
+      if (yes === undefined || no === undefined)
+        throw new Error("album buttons missing");
+      return {
+        yes,
+        no,
+        message: {
+          text: visible(String(confirmation.payload.text)),
+          reply_markup: keyboard,
+        },
+      };
+    }
+    const cancelled = await sendAlbum("cancelled");
+    await bot.handleUpdate(
+      callbackMessageUpdate(cancelled.no, cancelled.message),
+    );
+    expect(meetup.materials).toHaveLength(0);
+    const first = await sendAlbum("first");
+    await bot.handleUpdate(callbackMessageUpdate(first.yes, first.message));
+    expect(meetup.materials).toHaveLength(1);
+    expect(JSON.stringify(calls)).toContain("Прикреплено 1 из 2");
+    const retry = await sendAlbum("retry");
+    await bot.handleUpdate(callbackMessageUpdate(retry.yes, retry.message));
+    expect(meetup.materials.map((material) => material.title)).toEqual([
+      "Фото 1",
+      "Фото 2",
+    ]);
+  }, 15000);
 
   // Источник принимается только ответом на вопрос. Отказ — своё сообщение
   // исхода с «Ввести заново», а новый вопрос задаёт эта кнопка: фотография
@@ -1103,6 +2327,29 @@ describe("presentation adapter", () => {
     });
   });
 
+  // PER-957: инструкция прикрепления — одна строка и не повторяет название
+  // сходки.
+  it("asks for a material under the meetup title", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:add:AZLzpLXGfY6fChssPU5fYA"));
+    const question = calls.find((call) => call.method === "sendMessage");
+    const text = String(
+      (question?.payload as { text?: string } | undefined)?.text,
+    );
+    expect(text).toBe(
+      "<b>Добавить материал</b>\n<i>Настолки</i>\n\nПришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+    );
+    expect(text).toContain(meetup.title);
+  });
+
   it("passes a confirmed file id to Meetups", async () => {
     const meetup = publishedMeetup();
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
@@ -1193,6 +2440,18 @@ describe("presentation adapter", () => {
       method: "editMessageText",
       payload: { text: expect.stringContaining("Материалы · 2 из 2") },
     });
+  });
+
+  it("answers an edge arrow without reordering", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>();
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(callbackUpdate("v1:mm:e:AZLzpLXGfY6fChssPU5fYA"));
+    expect(execute).not.toHaveBeenCalled();
+    expect(calls.map((call) => call.method)).toEqual(["answerCallbackQuery"]);
+    expect(calls[0]?.payload).toMatchObject({ text: "Уже край." });
   });
 
   it("removes a material only after confirming that the original stays", async () => {
@@ -1374,11 +2633,12 @@ describe("presentation adapter", () => {
     expect(JSON.stringify(calls)).toContain("Пока ничего не прикреплено.");
   });
 
-  it("refuses a confirmation without a version from a non-admin without reading the meetup", async () => {
+  it("refuses a confirmation without a version from a person without the organizer right without reading the meetup", async () => {
     const execute = vi.fn<Dispatcher["execute"]>();
-    const { bot, calls } = createHarness(resolvedIdentity("member"), {
-      execute,
-    });
+    const { bot, calls } = createHarness(
+      resolvedIdentity("member", false, ["access-hub", "place-bids"]),
+      { execute },
+    );
     await bot.init();
 
     await bot.handleUpdate(
@@ -1426,7 +2686,7 @@ describe("presentation adapter", () => {
       method: "sendMessage",
       payload: {
         text: expect.stringContaining(
-          "Начни прикрепление заново из карточки сходки.",
+          "Начни прикрепление заново из материалов сходки.",
         ),
       },
     });
@@ -1524,7 +2784,7 @@ describe("presentation adapter", () => {
     });
     expect(buttonLabels(calls[0])).toEqual([
       "Сходки",
-      "Ближайшая сходка",
+      "Ближайшая",
       "Настройки",
       "Помощь",
     ]);
@@ -1594,6 +2854,8 @@ describe("presentation adapter", () => {
     ["/start s_tg_ads", "v1:apply:tg_ads"],
     ["/start s_", "v1:apply:"],
     ["/start m_AZLzpLXGfY6fChssPU5fYA", "v1:apply"],
+    ["/start meetups", "v1:apply"],
+    ["/start events", "v1:apply"],
     ["/start", "v1:apply"],
   ])("welcomes on %s without an application", async (text, data) => {
     const execute = vi.fn<Dispatcher["execute"]>();
@@ -1631,6 +2893,69 @@ describe("presentation adapter", () => {
         inline_keyboard: [[{ callback_data: "v1:apply" }]],
       },
     });
+  });
+
+  // Вход в «Сходки» из шёпота чата сообщества (PER-683): `/start meetups`
+  // открывает раздел, как команда `/meetups`, новым сообщением.
+  it("opens the meetups section from the /start meetups link", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>(listing().execute);
+    const { bot, calls, records } = createHarness(resolvedIdentity(), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(messageUpdate("/start meetups"));
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "list-visible-meetups",
+        useCase: "find_meetup",
+      }),
+    );
+    expect(sentMessages(calls)).toHaveLength(1);
+    expect(sendMessageText(calls[0])).toMatch(/^<b>Сходки<\/b>/);
+    expectBoundary(records[0], {
+      level: "info",
+      result: "ok",
+      use_case: "find_meetup",
+    });
+  });
+
+  // Вход в «События» из шёпота `/events` (PER-884): `/start events`
+  // открывает раздел, как команда `/events`, новым сообщением. Бот без
+  // Auction событий не знает — раздел с пустым состоянием.
+  it("opens the events section from the /start events link", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "rejected", reason: "meetups-not-configured" },
+    );
+    const { bot, calls, records } = createHarness(resolvedIdentity(), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(messageUpdate("/start events"));
+    expect(sentMessages(calls)).toHaveLength(1);
+    expect(sendMessageText(calls[0])).toBe(
+      "<b>События</b>\n\nСейчас не идут события, привязанные к сходкам.",
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "claim-pending-attendance",
+        normalizedUsername: "",
+      }),
+    );
+    expect(records[0]?.message).toBe("events sent");
+  });
+
+  it("shows the closed frame on /start meetups when the person is blocked", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>();
+    const { bot, calls } = createHarness(resolvedIdentity("member", true), {
+      execute,
+    });
+    await bot.init();
+    await bot.handleUpdate(messageUpdate("/start meetups"));
+    expect(sendMessageText(calls[0])).toBe(refusalText(blockedHubAccessText));
+    expect(execute).not.toHaveBeenCalled();
   });
 
   it("shows the closed frame on /start when the person is blocked", async () => {
@@ -1738,7 +3063,7 @@ describe("presentation adapter", () => {
         inline_keyboard: [
           [
             {
-              text: "Написать в поддержку ↗",
+              text: "Написать в поддержку",
               url: "https://t.me/solguficky_support_bot?start=hub",
             },
           ],
@@ -2810,10 +4135,10 @@ describe("presentation adapter", () => {
         const payload = JSON.stringify(calls.at(-1)?.payload);
         if (hasUsername) {
           expect(payload).toContain("https://t.me/ivan_p");
-          expect(payload).toContain("Профиль ↗");
+          expect(payload).toContain("Профиль");
         } else {
           expect(payload).not.toContain("https://t.me/");
-          expect(payload).not.toContain("Профиль ↗");
+          expect(payload).not.toContain("Профиль");
         }
       },
     );
@@ -3185,9 +4510,11 @@ describe("presentation adapter", () => {
   });
 
   it("logs a missing meetup as visibility, not as hub access", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
-      kind: "meetup-not-found",
-    });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "meetup-not-found" },
+    );
     const { bot, calls, records } = createHarness(resolvedIdentity(), {
       execute,
     });
@@ -3225,7 +4552,7 @@ describe("presentation adapter", () => {
         parse_mode: "HTML",
         reply_markup: {
           inline_keyboard: [
-            [{ text: "🗂 Архив", callback_data: "v1:nav:archive" }],
+            meetupActionsRow,
             [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
           ],
         },
@@ -3283,9 +4610,10 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nС датой\n• 15 августа, сб — Настолки\n\nБез даты\n• Без даты",
+        text: "<b>Сходки</b>\n\n• 15 августа, сб — Настолки\n• Без даты (Без даты)",
         reply_markup: {
           inline_keyboard: [
+            meetupActionsRow,
             [
               {
                 text: "15 августа · Настолки",
@@ -3298,7 +4626,6 @@ describe("presentation adapter", () => {
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
-            [{ text: "🗂 Архив", callback_data: "v1:nav:archive" }],
             [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
           ],
         },
@@ -3330,7 +4657,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nБез даты\n• Черновик (скрыта)\n• Настолки",
+        text: "<b>Сходки</b>\n\n• Черновик (скрыта, Без даты)\n• Настолки (Без даты)",
       },
     });
   });
@@ -3354,7 +4681,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\nБез даты\n• Без названия",
+        text: "<b>Сходки</b>\n\n• Без названия (Без даты)",
         reply_markup: {
           inline_keyboard: expect.arrayContaining([
             [
@@ -3573,7 +4900,7 @@ describe("presentation adapter", () => {
               },
               {
                 text: "✖️ Нет",
-                callback_data: "v1:manage:status:AZLzpLXGfY6fChssPU5fYA",
+                callback_data: "v1:manage:finish:AZLzpLXGfY6fChssPU5fYA",
               },
             ],
           ],
@@ -3720,6 +5047,7 @@ describe("presentation adapter", () => {
         lifecycle: "planned",
         visibility: "hidden",
         author: "0192f0a0-0000-7000-8000-00000000a001",
+        organizers: [],
         version: 1,
         materials: [],
       },
@@ -3763,11 +5091,14 @@ describe("presentation adapter", () => {
     );
     const question = first.calls.find((call) => call.method === "sendMessage");
     const questionText = sendMessageText(question);
-    expect(questionText).toContain("Сейчас: Циферблат");
+    expect(questionText).toContain("Новое место встречи?");
+    expect(questionText).toContain("нажми, чтобы скопировать");
+    expect(questionText).toContain("<code>Циферблат</code>");
     expect(questionText).not.toContain("Шаг:");
     expect(questionText).not.toContain("v1:manage");
     // Шаг лежит в кнопке «Отмена», а не в тексте вопроса.
     expect(question?.payload).toMatchObject({
+      parse_mode: "HTML",
       reply_markup: {
         force_reply: true,
         inline_keyboard: [
@@ -3819,7 +5150,7 @@ describe("presentation adapter", () => {
     expect(sendMessageText(answered[0])).toBe(
       "<b>Изменение сохранено</b>\n\n<b>Настолки</b>",
     );
-    expect(JSON.stringify(answered[0]?.payload)).toContain("‹ Сходка");
+    expect(JSON.stringify(answered[0]?.payload)).toContain("‹ Управление");
   });
 
   // Вопрос после рестарта знает, кому задан, из своей кнопки, и чужой ответ
@@ -3885,7 +5216,7 @@ describe("presentation adapter", () => {
               },
               {
                 text: "✖️ Нет",
-                callback_data: "v1:manage:status:AZLzpLXGfY6fChssPU5fYA",
+                callback_data: "v1:manage:publication:AZLzpLXGfY6fChssPU5fYA",
               },
             ],
           ],
@@ -3894,7 +5225,7 @@ describe("presentation adapter", () => {
     });
 
     await bot.handleUpdate(
-      callbackUpdate("v1:manage:status:AZLzpLXGfY6fChssPU5fYA"),
+      callbackUpdate("v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"),
     );
     expect(execute).toHaveBeenCalledTimes(2);
     expect(execute).toHaveBeenLastCalledWith(
@@ -3930,6 +5261,160 @@ describe("presentation adapter", () => {
     });
     if (!("expectedVersion" in version)) {
       expect(request).not.toHaveProperty("expectedVersion");
+    }
+  });
+
+  // Экран «Управление» и его подэкраны отрисовываются харнессом: линтер
+  // видит только отправленные экраны, и без прохода по ним их правила не
+  // проверяются (PER-910, PER-937).
+  it("opens management and its sub-screens", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:open:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "<b>Управление</b>",
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"callback_data":"v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"',
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"callback_data":"v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"',
+    );
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "<b>Редактировать</b>",
+    );
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "Запланирована · видна в списке",
+    );
+
+    // Старые данные «Завершить или отменить» из прошлых сообщений открывают
+    // объединённый экран (PER-937).
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:finish:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("🚫 Отменить");
+  });
+
+  // У отменённой сходки «Управление» открывается: там остаются рассылка и
+  // состав (PER-910). У состоявшейся «Завершить или отменить» отказывает:
+  // подтверждение там не изменило бы состояние.
+  it("opens management of a cancelled meetup and refuses finish on a held one", async () => {
+    const cancelled = { ...publishedMeetup(), lifecycle: "cancelled" as const };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: cancelled,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:open:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Рассылка");
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Организаторы");
+    expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain("уже отменена");
+
+    const held = { ...publishedMeetup(), lifecycle: "held" as const };
+    execute.mockResolvedValue({ kind: "meetup-card", meetup: held });
+    await bot.handleUpdate(
+      callbackUpdate("v1:manage:finish:AZLzpLXGfY6fChssPU5fYA"),
+    );
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "Сходка уже отмечена состоявшейся.",
+    );
+    expect(execute).not.toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "change-meetup-state" }),
+    );
+  });
+
+  // Исход скрытия и снятия отложенной публикации — свой экран с возвратом в
+  // «Управление» (PER-910, вариант A дизайн-кода «Возвраты»).
+  it.each([
+    {
+      action: "unpublish",
+      data: "v1:manage:confirm-unpublish:AZLzpLXGfY6fChssPU5fYA:1",
+      shown: "Сходка скрыта",
+      meetup: { visibility: "hidden" as const },
+    },
+    {
+      action: "unschedule",
+      data: "v1:manage:confirm-unschedule:AZLzpLXGfY6fChssPU5fYA:1",
+      shown: "Отложенная публикация отменена",
+      meetup: { visibility: "hidden" as const },
+    },
+  ] as const)("returns the $action outcome to management", async (test) => {
+    const meetup = { ...publishedMeetup(), ...test.meetup };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-state-changed",
+      action: test.action,
+      meetup,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(test.data));
+
+    const shown = calls.findLast(
+      (call) =>
+        call.method === "editMessageText" || call.method === "sendMessage",
+    );
+    expect(JSON.stringify(shown?.payload)).toContain(test.shown);
+    expect(JSON.stringify(shown?.payload)).toContain(
+      '"text":"‹ Управление","callback_data":"v1:manage:open:AZLzpLXGfY6fChssPU5fYA"',
+    );
+  });
+
+  // Конфликт и «уже такое состояние» — тоже исходы: у скрытия и отметки они
+  // ведут в «Управление», у отмены — на карточку (PER-910, PER-472).
+  it("returns unchanged and conflicting state actions to management", async () => {
+    const meetup = publishedMeetup();
+    const execute = vi
+      .fn<Dispatcher["execute"]>()
+      .mockResolvedValueOnce({ kind: "conflict", action: "hold", meetup })
+      .mockResolvedValueOnce({
+        kind: "meetup-state-unchanged",
+        reason: "already-hidden",
+        meetup: { ...meetup, visibility: "hidden" },
+      });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    for (const data of [
+      "v1:manage:confirm-hold:AZLzpLXGfY6fChssPU5fYA:1",
+      "v1:manage:confirm-unpublish:AZLzpLXGfY6fChssPU5fYA:1",
+    ]) {
+      await bot.handleUpdate(callbackUpdate(data));
+      const shown = calls.findLast(
+        (call) =>
+          call.method === "editMessageText" || call.method === "sendMessage",
+      );
+      expect(JSON.stringify(shown?.payload)).toContain(
+        '"text":"‹ Управление","callback_data":"v1:manage:open:AZLzpLXGfY6fChssPU5fYA"',
+      );
     }
   });
 
@@ -4092,7 +5577,7 @@ describe("presentation adapter", () => {
     );
 
     // Публикация выходит наружу и идёт через выбор; «Отмена» вернёт в
-    // «Статус», кнопки несут версию показанного снимка.
+    // «Публикацию», кнопки несут версию показанного снимка.
     expect(execute).not.toHaveBeenCalledWith(
       expect.objectContaining({ intent: "publish-meetup" }),
     );
@@ -4109,7 +5594,7 @@ describe("presentation adapter", () => {
       '"text":"Опубликовать без оповещения","callback_data":"v1:manage:confirm-publish:AZLzpLXGfY6fChssPU5fYA:1:s"',
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      '"text":"Отмена","callback_data":"v1:manage:status:AZLzpLXGfY6fChssPU5fYA"',
+      '"text":"Отмена","callback_data":"v1:manage:publication:AZLzpLXGfY6fChssPU5fYA"',
     );
 
     await bot.handleUpdate(
@@ -4130,6 +5615,47 @@ describe("presentation adapter", () => {
     });
     expect(calls.at(-1)).toMatchObject({ method: "editMessageText" });
   });
+
+  // Исход публикации из «Публикации» ведёт в «Управление» (PER-910) и тогда,
+  // когда подтверждение устарело или публикация уже прошла (PER-472).
+  it.each([
+    {
+      name: "conflict",
+      result: { kind: "conflict", meetup: publishedMeetup() },
+      shown: "Сходка уже изменилась",
+    },
+    {
+      name: "repeated publication",
+      result: {
+        kind: "published",
+        meetup: publishedMeetup(),
+        repeated: true,
+      },
+      shown: "Сходка уже опубликована",
+    },
+  ] as const)(
+    "returns a $name publication outcome to management",
+    async ({ result, shown }) => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue(result);
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate("v1:manage:confirm-publish:AZLzpLXGfY6fChssPU5fYA:1"),
+      );
+
+      const shownCall = calls.findLast(
+        (call) =>
+          call.method === "editMessageText" || call.method === "sendMessage",
+      );
+      expect(JSON.stringify(shownCall?.payload)).toContain(shown);
+      expect(JSON.stringify(shownCall?.payload)).toContain(
+        '"text":"‹ Управление","callback_data":"v1:manage:open:AZLzpLXGfY6fChssPU5fYA"',
+      );
+    },
+  );
 
   /// Конфликт версий — не молчаливая перезапись и не общий сбой: человек видит
   /// актуальные данные рядом со своим несохранённым вводом, а повторить правку
@@ -4465,7 +5991,7 @@ describe("presentation adapter", () => {
     expect(execute).toHaveBeenCalledWith({
       identity: {
         identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd",
-        rights: ["access-hub", "place-bids"],
+        rights: ["access-hub", "place-bids", "organize-meetups"],
       },
       intent: "list-visible-meetups",
       requestId: expect.any(String),
@@ -4498,17 +6024,17 @@ describe("presentation adapter", () => {
       text: "<b>Сходка опубликована</b>\n\n<b>Настолки</b>\n\nТеперь она видна в списке. Ссылка для чата: https://t.me/stub_bot?start=m_AZLzpLXGfY6fChssPU5fYA",
       parse_mode: "HTML",
     });
-    // Исход — свой экран: ряды карточки на нём не стоят, возврат — «‹ Сходка».
+    // Исход публикации — свой экран: рядов карточки на нём нет, возврат —
+    // «‹ Управление».
     expect(JSON.stringify(edited?.payload)).toContain(
       '"text":"‹ Сходка","callback_data":"v1:view:AZLzpLXGfY6fChssPU5fYA"',
     );
-    expect(JSON.stringify(edited?.payload)).not.toContain(
-      "v1:manage:status:AZLzpLXGfY6fChssPU5fYA",
-    );
+    expect(JSON.stringify(edited?.payload)).not.toContain("v1:manage:open:");
+    expect(JSON.stringify(edited?.payload)).not.toContain("v1:mm:list:");
     // Ряды карточки — после «‹ Сходка».
     await bot.handleUpdate(callbackUpdate("v1:view:AZLzpLXGfY6fChssPU5fYA"));
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "v1:manage:status:AZLzpLXGfY6fChssPU5fYA",
+      "v1:manage:open:AZLzpLXGfY6fChssPU5fYA",
     );
     const published = records.find(
       (record) => record.message === "meetup published",
@@ -4799,10 +6325,15 @@ describe("presentation adapter", () => {
 
   it("opens the published meetup from the generated start link", async () => {
     const meetup = publishedMeetup();
-    const execute = vi
-      .fn<Dispatcher["execute"]>()
-      .mockResolvedValueOnce({ kind: "published", meetup })
-      .mockResolvedValueOnce({ kind: "meetup-card", meetup });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "claim-pending-attendance") {
+        return { kind: "attendance-claims", claims: [] };
+      }
+      if (request.intent === "view-meetup") {
+        return { kind: "meetup-card", meetup };
+      }
+      return { kind: "published", meetup };
+    });
     const { bot, calls } = createHarness(resolvedIdentity(), { execute });
     await bot.init();
     await bot.handleUpdate(
@@ -4817,7 +6348,7 @@ describe("presentation adapter", () => {
     expect(execute).toHaveBeenLastCalledWith({
       identity: {
         identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd",
-        rights: ["access-hub", "place-bids"],
+        rights: ["access-hub", "place-bids", "organize-meetups"],
       },
       intent: "view-meetup",
       meetupId: "0192f3a4-b5c6-7d8e-9f0a-1b2c3d4e5f60",
@@ -4863,6 +6394,7 @@ describe("presentation adapter", () => {
         lifecycle: "planned",
         visibility: "visible",
         author: "0192f0a0-0000-7000-8000-00000000a001",
+        organizers: [],
         version: 1,
         materials: [],
       },
@@ -4873,7 +6405,7 @@ describe("presentation adapter", () => {
     expect(execute).toHaveBeenCalledWith({
       identity: {
         identityId: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cd",
-        rights: ["access-hub", "place-bids"],
+        rights: ["access-hub", "place-bids", "organize-meetups"],
       },
       intent: "view-meetup",
       meetupId: "0192f3a4-b5c6-7d8e-9f0a-1b2c3d4e5f60",
@@ -4892,10 +6424,11 @@ describe("presentation adapter", () => {
   });
 
   it("answers a deep link when Meetups is unavailable", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
-      kind: "dependency-rejected",
-      reason: "unavailable",
-    });
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : { kind: "dependency-rejected", reason: "unavailable" },
+    );
     const { bot, calls, records } = createHarness(resolvedIdentity(), {
       execute,
     });
@@ -5086,7 +6619,7 @@ describe("presentation adapter", () => {
       );
     });
 
-    // Ряд «Написать в поддержку ↗» стоит над «‹ Меню», когда адрес бота
+    // Ряд «Написать в поддержку» стоит над «‹ Меню», когда адрес бота
     // поддержки задан, и ведёт в него с меткой поверхности (PER-625, ADR-068).
     it("puts the support row above the menu exit in the help", async () => {
       const { bot, calls } = createHarness(
@@ -5106,7 +6639,7 @@ describe("presentation adapter", () => {
             [{ text: "Что нового", callback_data: "v1:wn" }],
             [
               {
-                text: "Написать в поддержку ↗",
+                text: "Написать в поддержку",
                 url: "https://t.me/solguficky_support_bot?start=hub",
               },
             ],
@@ -6238,7 +7771,7 @@ describe("confirmations", () => {
     );
 
     expect(calls.at(-1)?.payload).toMatchObject({
-      text: "<b>Убрать материал?</b>\n\n«Афиша» исчезнет из сходки. Оригинал в Telegram останется на месте.",
+      text: "<b>Убрать материал?</b>\n<i>Настолки</i>\n\n«Афиша» исчезнет из сходки. Оригинал в Telegram останется на месте.",
     });
     expect(keyboardOf(calls.at(-1))).toEqual([
       [
@@ -6339,7 +7872,7 @@ describe("confirmations", () => {
     // Текст в кнопку не помещается: «Ввести заново» задаёт вопрос снова.
     expect(keyboardOf(calls.at(-1))).toEqual([
       [{ text: "Ввести заново", callback_data: `v1:bc:m:${token}` }],
-      [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
+      [{ text: "‹ Управление", callback_data: `v1:manage:open:${token}` }],
     ]);
 
     await bot.handleUpdate(callbackUpdate("v1:bc:no"));
@@ -6453,8 +7986,8 @@ describe("questions", () => {
       }),
     );
 
-    // Вопрос удаляется, а карточка приходит новым сообщением: правка вопроса
-    // режим ответа в клиенте не снимает. Значение никуда не ушло.
+    // Вопрос удаляется, а экран «Управление» приходит новым сообщением: правка
+    // вопроса режим ответа в клиенте не снимает. Значение никуда не ушло.
     expect(execute).toHaveBeenCalledTimes(1);
     expect(execute).toHaveBeenLastCalledWith(
       expect.objectContaining({ intent: "view-meetup" }),
@@ -6462,7 +7995,7 @@ describe("questions", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "deleteMessage",
       "answerCallbackQuery",
-      "sendRichMessage",
+      "sendMessage",
     ]);
     expect(calls[0]?.payload).toMatchObject({ message_id: 9 });
   });
@@ -6628,6 +8161,33 @@ describe("questions", () => {
     expect(calls.at(-1)?.method).toMatch(/^send(Rich)?Message$/);
   });
 
+  // Вход рассылки — ряд «Управления» (PER-910), и «Отмена» под вопросом
+  // возвращает туда же, а не на карточку.
+  it("returns a cancelled broadcast question to management", async () => {
+    const execute = viewing();
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackMessageUpdate(`v1:q:bm:${token}`, {
+        text: "Вопрос",
+        reply_markup: cancel(`v1:q:bm:${token}`),
+      }),
+    );
+
+    const shown = calls.findLast(
+      (call) =>
+        call.method === "sendMessage" || call.method === "sendRichMessage",
+    );
+    // «Отмена» возвращает на экран, с которого задан вопрос, — в «Управление».
+    expect(JSON.stringify(shown?.payload)).toContain("<b>Управление</b>");
+    expect(JSON.stringify(shown?.payload)).toContain(
+      `"callback_data":"v1:bc:m:${token}"`,
+    );
+  });
+
   it("returns a cancelled publication question to the draft it was asked from", async () => {
     const draft: MeetupSnapshot = {
       ...publishedMeetup(),
@@ -6741,7 +8301,12 @@ describe("questions", () => {
                 callback_data: `v1:manage:field:${token}:venue`,
               },
             ],
-            [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
+            [
+              {
+                text: "‹ Управление",
+                callback_data: `v1:manage:open:${token}`,
+              },
+            ],
           ],
         },
       });
@@ -6791,6 +8356,15 @@ function screen(call: RecordedCall | undefined): RenderedScreen {
   return (call?.payload ?? {}) as RenderedScreen;
 }
 
+// Карточка идёт rich-сообщением: её HTML лежит в `rich_message`, а не в
+// `text`. Обычный кадр читается из `text`.
+function shownHtml(call: RecordedCall | undefined): string {
+  const payload = call?.payload as
+    | { text?: string; rich_message?: { html?: string } }
+    | undefined;
+  return payload?.text ?? payload?.rich_message?.html ?? "";
+}
+
 describe("notification frames", () => {
   const token = "AZjypHwefTqbIU-OEqs0zw";
   const meetupId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34cf";
@@ -6802,6 +8376,7 @@ describe("notification frames", () => {
     lifecycle: "planned" as const,
     visibility: "visible" as const,
     author: "0192f0a0-0000-7000-8000-00000000a001",
+    organizers: [],
     version: 1,
     materials: [],
   };
@@ -6872,10 +8447,10 @@ describe("notification frames", () => {
     );
   });
 
-  // Подписка — экран исхода (PER-472, решение владельца 10 октября 2026
-  // года): исход в заголовке, сходка в кавычках, «Настроить уведомления» над
-  // выходом к сходке. Сообщение правится на месте, нового нет.
-  it("answers a subscription press with an outcome screen", async () => {
+  // Подписка правит карточку и клавиатуру на месте (PER-938, пересматривает
+  // экран исхода PER-472): исход виден на самой карточке, лишнего перехода
+  // «‹ Сходка» нет, настройки сходки остаются её кнопкой.
+  it("updates the card and keyboard in place after subscribing", async () => {
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
       meetup,
@@ -6892,22 +8467,53 @@ describe("notification frames", () => {
     );
     expect(calls[1]?.method).toBe("editMessageText");
     const shown = screen(calls[1]);
-    expect(shown.text).toBe(
-      "<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>",
-    );
-    expect(shown.reply_markup?.inline_keyboard).toEqual([
-      [
-        {
-          text: "Настроить уведомления",
-          callback_data: `v1:notify:settings:${token}`,
-        },
-      ],
-      [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
+    expect(shownHtml(calls[1])).toContain("Настолки у Лёши");
+    expect(shownHtml(calls[1])).not.toContain("Подписка включена");
+    expect(shown.reply_markup?.inline_keyboard[1]).toEqual([
+      {
+        text: "🔕 Отписаться",
+        callback_data: `v1:notify:sub:${token}:0`,
+      },
+      {
+        text: "⚙️ Уведомления сходки",
+        callback_data: `v1:notify:settings:${token}`,
+      },
     ]);
   });
 
-  // Отписка устроена так же, без продолжения: настраивать больше нечего.
-  it("answers an unsubscription press with an outcome screen", async () => {
+  // Подделанное «Подписаться» по сходке, которой человек не видит (PER-896):
+  // нажатие проходит настоящий диспетчер, Meetups отдаёт скрытую сходку
+  // ненайденной, запись в Notifications не идёт, а человек видит тот же кадр,
+  // что на «сходка не найдена».
+  it("writes no subscription for a forged press on a meetup the person cannot see", async () => {
+    const setSubscription = vi.fn();
+    const meetups = {
+      get: vi.fn().mockResolvedValue({ kind: "not-found" }),
+    } as unknown as Meetups;
+    const notifications = { setSubscription } as unknown as Notifications;
+    const forged = createHarness(
+      resolvedIdentity(),
+      createDispatcher(meetups, notifications),
+    );
+    await forged.bot.init();
+    await forged.bot.handleUpdate(callbackUpdate(`v1:notify:sub:${token}:1`));
+
+    expect(setSubscription).not.toHaveBeenCalled();
+    const notFound = createHarness(resolvedIdentity(), {
+      execute: vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-not-found" }),
+    });
+    await notFound.bot.init();
+    await notFound.bot.handleUpdate(callbackUpdate(`v1:notify:sub:${token}:1`));
+    expect(forged.calls.map((call) => [call.method, call.payload])).toEqual(
+      notFound.calls.map((call) => [call.method, call.payload]),
+    );
+  });
+
+  // Отписка устроена так же: карточка сразу показывает прежнюю кнопку
+  // подписки, а не экран исхода.
+  it("updates the card and keyboard in place after unsubscribing", async () => {
     const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
       kind: "meetup-card",
       meetup,
@@ -6916,153 +8522,16 @@ describe("notification frames", () => {
     const { bot, calls } = createHarness(resolvedIdentity(), { execute });
     await bot.init();
     await bot.handleUpdate(callbackUpdate(`v1:notify:sub:${token}:0`));
+    expect(calls[1]?.method).toBe("editMessageText");
     const shown = screen(calls[1]);
-    expect(shown.text).toBe(
-      "<b>Подписка выключена</b>\n\n<b>Настолки у Лёши</b>\n\nУведомления по этой сходке больше не придут.",
-    );
-    expect(shown.reply_markup?.inline_keyboard).toEqual([
-      [{ text: "‹ Сходка", callback_data: `v1:view:${token}` }],
-    ]);
-  });
-
-  // Из одной кнопки не видно, что даёт подписка (PER-402): ответ на неё
-  // называет, что будет приходить, и куда идти за выключенным напоминанием.
-  describe("subscription note", () => {
-    // Полезная нагрузка записана как unknown: заметка подписки — экран исхода
-    // с текстом, карточка идёт rich-сообщением, а отсутствие поля даёт пустую
-    // строку, а не падение.
-    const cardHtml = (call: RecordedCall | undefined): string => {
-      const payload = call?.payload as
-        | { text?: string; rich_message?: { html?: string } }
-        | undefined;
-      return payload?.text ?? payload?.rich_message?.html ?? "";
-    };
-    const allCategories = (
-      enabled: Partial<Record<MeetupCategory, boolean>>,
-    ): CategoryState<MeetupCategory>[] =>
-      (["changes", "material", "reminder", "organizer"] as const).map(
-        (category) => ({ category, enabled: enabled[category] ?? false }),
-      );
-    const subscribe = async (
-      result: Awaited<ReturnType<Dispatcher["execute"]>>,
-      data = `v1:notify:sub:${token}:1`,
-    ): Promise<string> => {
-      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue(result);
-      const { bot, calls } = createHarness(resolvedIdentity(), { execute });
-      await bot.init();
-      await bot.handleUpdate(callbackUpdate(data));
-      return cardHtml(calls[1]);
-    };
-
-    it("lists what will come and points to the disabled reminder", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: true },
-          { category: "material", enabled: true },
-          { category: "reminder", enabled: false },
-          { category: "organizer", enabled: true },
-        ],
-      });
-      expect(html).toContain(
-        "<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>\n\nПо этой сходке будут приходить: изменения данных и статуса, новые материалы, сообщения организатора.",
-      );
-      expect(html).toContain(
-        "Напоминание перед началом выключено, включить его можно в «Уведомлениях сходки».",
-      );
-    });
-
-    // Перечень берётся из действующих значений: включённое заранее напоминание
-    // входит в список, выключенные материалы из него выпадают.
-    it("follows the effective values rather than product defaults", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: true },
-          { category: "material", enabled: false },
-          { category: "reminder", enabled: true },
-          { category: "organizer", enabled: true },
-        ],
-      });
-      expect(html).toContain(
-        "будут приходить: изменения данных и статуса, напоминание перед началом, сообщения организатора.",
-      );
-      expect(html).not.toContain("новые материалы");
-      expect(html).not.toContain("Напоминание перед началом выключено");
-    });
-
-    it("says nothing will come when every category is off", async () => {
-      const html = await subscribe({
-        kind: "meetup-card",
-        meetup,
-        subscribed: true,
-        categories: [
-          { category: "changes", enabled: false },
-          { category: "material", enabled: false },
-          { category: "reminder", enabled: false },
-          { category: "organizer", enabled: false },
-        ],
-      });
-      expect(html).toContain("<b>Подписка включена</b>");
-      expect(html).toContain(
-        "По этой сходке сейчас ничего не приходит: все категории выключены.",
-      );
-      expect(html).toContain("Включить их можно в «Уведомлениях сходки».");
-    });
-
-    // Пропуск категории в ответе неотличим от «выключено»: пояснения тогда
-    // нет вовсе, а не «ничего не приходит».
-    it.each([
-      ["an empty", []],
-      ["an incomplete", [{ category: "changes" as const, enabled: true }]],
-    ])(
-      "explains nothing for %s category snapshot",
-      async (_name, categories) => {
-        const html = await subscribe({
-          kind: "meetup-card",
-          meetup,
-          subscribed: true,
-          categories,
-        });
-        expect(html).toBe("<b>Подписка включена</b>\n\n<b>Настолки у Лёши</b>");
+    expect(shownHtml(calls[1])).toContain("Настолки у Лёши");
+    expect(shownHtml(calls[1])).not.toContain("Подписка выключена");
+    expect(shown.reply_markup?.inline_keyboard[1]).toEqual([
+      {
+        text: "🔔 Подписаться на сходку",
+        callback_data: `v1:notify:sub:${token}:1`,
       },
-    );
-
-    it("explains no categories on unsubscribing or on a plain card view", async () => {
-      const everything = allCategories({
-        changes: true,
-        material: true,
-        organizer: true,
-      });
-      const unsubscribed = await subscribe(
-        {
-          kind: "meetup-card",
-          meetup,
-          subscribed: false,
-          categories: everything,
-        },
-        `v1:notify:sub:${token}:0`,
-      );
-      expect(unsubscribed).toContain("<b>Подписка выключена</b>");
-      expect(unsubscribed).not.toContain("будут приходить");
-      // Категории в результате есть, но заметка — ответ на нажатие, а не
-      // свойство карточки: просмотр её не показывает.
-      const viewed = await subscribe(
-        {
-          kind: "meetup-card",
-          meetup,
-          subscribed: true,
-          categories: everything,
-        },
-        `v1:view:${token}`,
-      );
-      expect(viewed).toContain("Настолки у Лёши");
-      expect(viewed).not.toContain("Подписка включена");
-    });
+    ]);
   });
 
   // Кадр настроек кнопки подписки не несёт: действие живёт в карточке, и макет
@@ -8213,17 +9682,9 @@ describe("deferred publication frames", () => {
         inline_keyboard: [
           [
             {
-              text: "Дата и время",
-              callback_data: `v1:manage:draft:${draftToken}:schedule`,
+              text: "Название",
+              callback_data: `v1:manage:draft:${draftToken}:title`,
             },
-          ],
-          [
-            {
-              text: "Место",
-              callback_data: `v1:manage:draft:${draftToken}:venue`,
-            },
-          ],
-          [
             {
               text: "Описание",
               callback_data: `v1:manage:draft:${draftToken}:description`,
@@ -8231,13 +9692,27 @@ describe("deferred publication frames", () => {
           ],
           [
             {
-              text: "Опубликовать",
-              callback_data: `v1:manage:republish:${draftToken}:d`,
+              text: "Дата и время",
+              callback_data: `v1:manage:draft:${draftToken}:schedule`,
+            },
+            {
+              text: "Место",
+              callback_data: `v1:manage:draft:${draftToken}:venue`,
             },
           ],
           [
             {
-              text: "Опубликовать позже",
+              text: "📎 Материалы (0)",
+              callback_data: `v1:md:list:${draftToken}`,
+            },
+          ],
+          [
+            {
+              text: "Опубликовать",
+              callback_data: `v1:manage:republish:${draftToken}:d`,
+            },
+            {
+              text: "Отложить",
               callback_data: `v1:manage:publish-later:${draftToken}:d`,
             },
           ],
@@ -8264,7 +9739,7 @@ describe("deferred publication frames", () => {
 
     const question = calls.findLast((call) => call.method === "sendMessage");
     expect(question?.payload).toMatchObject({
-      text: "Где встречаемся?",
+      text: "<b>Место</b>\n<i>Без названия</i>\n\nГде встречаемся?",
       reply_markup: {
         force_reply: true,
         inline_keyboard: [
@@ -8287,6 +9762,10 @@ describe("deferred publication frames", () => {
                 text: "Опубликовать",
                 callback_data: `v1:manage:republish:${draftToken}:d`,
               },
+              {
+                text: "Отложить",
+                callback_data: `v1:manage:publish-later:${draftToken}:d`,
+              },
             ],
           ]),
         },
@@ -8295,6 +9774,545 @@ describe("deferred publication frames", () => {
     for (const [request] of execute.mock.calls) {
       expect(request.intent).toBe("view-meetup");
     }
+  });
+
+  describe("description markup", () => {
+    const draft = draftMeetup();
+    const draftToken = uuidToToken(draft.id);
+
+    it("keeps the answer's formatting and shows it on the draft card", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? {
+              kind: "draft",
+              meetup: {
+                ...draft,
+                description: request.value,
+                descriptionEntities: request.entities ?? [],
+              },
+            }
+          : { kind: "meetup-card", meetup: draft },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      // «Берём игры» жирным, ссылка под «тут», вторая строка цитатой.
+      const text = "Берём игры, правила тут\nДо встречи!";
+      await bot.handleUpdate(
+        replyUpdate({
+          text,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+          entities: [
+            { type: "bold", offset: 0, length: 10 },
+            {
+              type: "text_link",
+              offset: 20,
+              length: 3,
+              url: "https://example.org/rules",
+            },
+            { type: "blockquote", offset: 24, length: 11 },
+          ],
+        }),
+      );
+
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: text,
+        entities: [
+          { type: "bold", offset: 0, length: 10 },
+          {
+            type: "text_link",
+            offset: 20,
+            length: 3,
+            url: "https://example.org/rules",
+          },
+          { type: "blockquote", offset: 24, length: 11 },
+        ],
+      });
+      const card = calls.findLast((call) => call.method === "sendRichMessage");
+      const html = (
+        card?.payload as { rich_message?: { html?: string } } | undefined
+      )?.rich_message?.html;
+      expect(html).toContain(
+        '<b>Берём игры</b>, правила <a href="https://example.org/rules">тут</a></p><blockquote>До встречи!</blockquote>',
+      );
+    });
+
+    it("refuses a description longer than the limit without a command", async () => {
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup: draft });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "а".repeat(3001),
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "set-meetup-field",
+        ),
+      ).toBe(false);
+      expect(
+        calls.some((call) =>
+          JSON.stringify(call.payload).includes("Описание длиннее 3000 знаков"),
+        ),
+      ).toBe(true);
+    });
+
+    it("shows and keeps a draft description with its markup", async () => {
+      const filled = {
+        ...draft,
+        description: "<b>Свои</b> игры\n<blockquote>и чай</blockquote>",
+      };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      expect(sentMessages(calls).at(-2)?.payload).toMatchObject({
+        text: filled.description,
+        parse_mode: "HTML",
+      });
+      expect(sendMessageText(question)).toBe(
+        "<b>Описание</b>\n<i>Без названия</i>\n\nНовое описание сходки?",
+      );
+
+      const edited = "Свои игры\nи чай в 20:00";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+          entities: [{ type: "bold", offset: 0, length: 4 }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: edited,
+        entities: [{ type: "bold", offset: 0, length: 4 }],
+      });
+    });
+
+    it("keeps a draft description and its entities across a restart", async () => {
+      const filled = { ...draft, description: "<b>Свои</b> игры" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const first = createHarness(resolvedIdentity("admin"), { execute });
+      await first.bot.init();
+      await first.bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = first.calls.findLast(
+        (call) => call.method === "sendMessage",
+      );
+      const markup = question?.payload as
+        | { reply_markup?: unknown }
+        | undefined;
+      const restarted = createHarness(resolvedIdentity("admin"), { execute });
+      await restarted.bot.init();
+
+      const edited = "Свои игры и чай";
+      await restarted.bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(first.calls),
+          replyFromId: 1,
+          replyMarkup: markup?.reply_markup,
+          entities: [{ type: "pre", offset: 0, length: edited.length }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    // Ревью Neon 1 и CodeRabbit: сущности plain-описания не экранируются
+    // второй раз — ни при правке, ни без неё.
+    it("keeps stored entities of a plain draft description", async () => {
+      const filled = { ...draft, description: "Чай &amp; кофе" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const edited = "Чай &amp; кофе и чай";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    // Ревью CodeRabbit: усечённый блок не предлагается — иначе его возврат
+    // заменил бы полное описание началом.
+    it("does not offer a truncated description source", async () => {
+      const filled = { ...draft, description: "&amp;".repeat(3000) };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "set-meetup-field"
+          ? { kind: "draft", meetup: { ...filled, description: request.value } }
+          : {
+              kind: "meetup-card",
+              meetup: filled,
+              viewer: { manages: true, administrator: true },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:description`),
+      );
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      const text = sendMessageText(question);
+      expect(text).not.toContain("<pre>");
+      expect(sendMessageText(sentMessages(calls).at(-2))).toBe(
+        filled.description,
+      );
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "Коротко",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "set-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: "Коротко" });
+    });
+
+    it("shows the current description with its markup when editing", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        description: "<b>Свои</b> игры &amp; чай",
+      };
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      expect(question?.payload).toMatchObject({
+        text: "<b>Описание</b>\n<i>Настолки</i>\n\nНовое описание сходки?",
+
+        parse_mode: "HTML",
+      });
+    });
+
+    it("accepts the copied source unchanged and keeps its formatting", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        description:
+          '<b>Свои</b> игры <a href="https://example.org/rules">тут</a>',
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      expect(sendMessageText(sentMessages(calls).at(-2))).toBe(
+        meetup.description,
+      );
+      const copied = "Свои игры тут";
+      const entities = [
+        { type: "bold" as const, offset: 0, length: 4 },
+        {
+          type: "text_link" as const,
+          offset: 10,
+          length: 3,
+          url: "https://example.org/rules",
+        },
+      ];
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: copied,
+          entities,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: copied,
+        entities,
+      });
+    });
+
+    it("keeps literal tags inside a native pre entity", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        description: "<b>Свои</b> игры\n<blockquote>и чай в 19:00</blockquote>",
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      const edited = "<b>Свои</b> игры\n<blockquote>и чай в 20:00</blockquote>";
+      await bot.handleUpdate(
+        replyUpdate({
+          text: edited,
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+          entities: [{ type: "pre", offset: 0, length: edited.length }],
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({ field: "description", value: edited });
+    });
+
+    it("keeps a typed plain line plain", async () => {
+      const meetup = { ...publishedMeetup(), description: "Берём свои игры" };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "Берём свои игры и чай",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: "Берём свои игры и чай",
+      });
+    });
+
+    it("stores an unmatched tag as plain text", async () => {
+      const meetup = { ...publishedMeetup(), description: "Берём свои игры" };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "<b>текст",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+      const answer = execute.mock.calls.find(
+        ([request]) => request.intent === "update-meetup-field",
+      )?.[0];
+      expect(answer).toMatchObject({
+        field: "description",
+        value: "<b>текст",
+      });
+    });
+  });
+
+  describe("meetup field edit questions", () => {
+    it("retries the question without the custom emoji rejected in its heading", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        title: "🎲",
+        titleEntities: [
+          {
+            type: "custom_emoji" as const,
+            offset: 0,
+            length: 2,
+            custom_emoji_id: "1",
+          },
+        ],
+      };
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      const reject = vi.fn(() => ({
+        ok: false as const,
+        error_code: 400,
+        description: "CUSTOM_EMOJI_INVALID",
+      }));
+      bot.api.config.use((prev, method, payload, signal) =>
+        "text" in payload && String(payload.text).includes("<tg-emoji ")
+          ? Promise.resolve(reject())
+          : prev(method, payload, signal),
+      );
+      await bot.init();
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:venue`),
+      );
+      expect(reject).toHaveBeenCalledOnce();
+      expect(sendMessageText(sentMessages(calls).at(-1))).toContain(
+        "<b>Место</b>\n<i>🎲</i>",
+      );
+    });
+
+    it("asks «Добавь …» without a value block for an empty field", async () => {
+      const meetup = { ...publishedMeetup(), venue: "", description: "" };
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:description`),
+      );
+      const descriptionQuestion = sendMessageText(
+        calls.findLast((call) => call.method === "sendMessage"),
+      );
+      expect(descriptionQuestion).toContain("Добавь короткое описание сходки.");
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:venue`),
+      );
+      const venueQuestion = sendMessageText(
+        calls.findLast((call) => call.method === "sendMessage"),
+      );
+      expect(venueQuestion).toContain("Добавь место встречи?");
+      expect(venueQuestion).not.toContain("<code>");
+    });
+
+    it("truncates an oversized value with a marker without breaking the question", async () => {
+      const meetup = { ...publishedMeetup(), title: "а".repeat(5000) };
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:title`),
+      );
+      const question = calls.findLast((call) => call.method === "sendMessage");
+      const text = sendMessageText(question);
+      expect(text).toContain("Новое название сходки?");
+      expect(text).toContain("нажми, чтобы скопировать");
+      expect(text).toContain("…</code>");
+      expect(text?.length).toBeLessThanOrEqual(4096);
+      expect(question?.payload).toMatchObject({ parse_mode: "HTML" });
+    });
   });
 
   describe("date presets", () => {
@@ -8347,6 +10365,145 @@ describe("deferred publication frames", () => {
       ]);
     });
 
+    it("marks the current day and time when editing the schedule", async () => {
+      const meetup = {
+        ...publishedMeetup(),
+        schedule: {
+          year: 2026,
+          month: 10,
+          day: 3,
+          hours: 19,
+          minutes: 30,
+        },
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup,
+        viewer: { manages: true, administrator: true },
+      });
+      const { bot, calls } = createHarness(
+        resolvedIdentity("admin"),
+        { execute },
+        [],
+        undefined,
+        undefined,
+        () => ({ year: 2026, month: 10, day: 1 }),
+      );
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:field:${uuidToToken(meetup.id)}:schedule`),
+      );
+      const dayScreen = calls.at(-1);
+      expect(dayScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(dayScreen)).toEqual([
+        ["чт 1", "пт 2", "✓ сб 3", "вс 4"],
+        ["сб 10", "вс 11"],
+        ["Ввести дату"],
+        ["Отмена"],
+      ]);
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${uuidToToken(meetup.id)}:e:03102026`),
+      );
+      const timeScreen = calls.at(-1);
+      expect(timeScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(timeScreen)?.[1]).toEqual([
+        "19:00",
+        "✓ 19:30",
+        "20:00",
+        "21:00",
+      ]);
+
+      // «Отмена» возвращает в «Управление»: команды правки нет, значение
+      // остаётся прежним.
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${uuidToToken(meetup.id)}:e:x`),
+      );
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "update-meetup-field",
+        ),
+      ).toBe(false);
+      expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+        "<b>Управление</b>",
+      );
+    });
+
+    it("marks the date of a draft with a schedule already set", async () => {
+      const filled = {
+        ...draft,
+        schedule: {
+          year: 2026,
+          month: 10,
+          day: 3,
+          hours: 19,
+          minutes: 30,
+        },
+      };
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "meetup-card",
+        meetup: filled,
+        viewer: { manages: true, administrator: true },
+      });
+      const { bot, calls } = createHarness(
+        resolvedIdentity("admin"),
+        { execute },
+        [],
+        undefined,
+        undefined,
+        () => ({ year: 2026, month: 10, day: 1 }),
+      );
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:draft:${draftToken}:schedule`),
+      );
+
+      const screen = calls.at(-1);
+      expect(screen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(screen)?.[0]).toEqual(["чт 1", "пт 2", "✓ сб 3", "вс 4"]);
+
+      // Нажатие дня не теряет «Сейчас» и отметку времени (PER-935).
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:c:03102026`),
+      );
+      const timeScreen = calls.at(-1);
+      expect(timeScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(timeScreen)?.[1]).toEqual([
+        "19:00",
+        "✓ 19:30",
+        "20:00",
+        "21:00",
+      ]);
+
+      // Возврат «‹ День» тоже сохраняет отметку дня.
+      await bot.handleUpdate(callbackUpdate(`v1:manage:when:${draftToken}:c`));
+      const dayScreen = calls.at(-1);
+      expect(dayScreen).toMatchObject({
+        method: "editMessageText",
+        payload: { text: expect.stringContaining("Сейчас: 03.10.2026 19:30") },
+      });
+      expect(labels(dayScreen)?.[0]).toEqual([
+        "чт 1",
+        "пт 2",
+        "✓ сб 3",
+        "вс 4",
+      ]);
+    });
+
     it("asks the date as text from the other date button", async () => {
       const execute = vi
         .fn<Dispatcher["execute"]>()
@@ -8361,14 +10518,16 @@ describe("deferred publication frames", () => {
       );
 
       // Экран выбора уступает место вопросу: он удаляется, вопрос приходит новым.
-      expect(execute).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "view-meetup" }),
+      );
       expect(
         calls.find((call) => call.method === "deleteMessage")?.payload,
       ).toMatchObject({ message_id: 9 });
       expect(sentMessages(calls).at(-1)).toMatchObject({
         method: "sendMessage",
         payload: {
-          text: "Когда встречаемся? Напиши дату и время: ДД.ММ.ГГГГ ЧЧ:ММ",
+          text: "<b>Дата и время</b>\n<i>Без названия</i>\n\nКогда встречаемся? Напиши дату и время: ДД.ММ.ГГГГ ЧЧ:ММ",
           reply_markup: {
             force_reply: true,
             inline_keyboard: [
@@ -8466,10 +10625,23 @@ describe("deferred publication frames", () => {
         }),
       );
       expect(calls.at(-1)?.method).toBe("editMessageText");
+      // PER-954: с черновика отложенная публикация возвращает обновлённый
+      // черновик с [Перенести], а не полную карточку сходки.
+      const scheduledDraft = JSON.stringify(calls.at(-1)?.payload);
+      expect(scheduledDraft).toContain("Публикация назначена на");
+      expect(scheduledDraft).toContain(
+        `"text":"Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
+      );
+      expect(scheduledDraft).toContain("v1:manage:draft:");
+      expect(scheduledDraft).not.toContain("v1:manage:open:");
     });
 
     it("turns the day presets into time presets in the same message", async () => {
-      const execute = vi.fn<Dispatcher["execute"]>();
+      // Черновик читается и в режиме `c`: иначе шаг времени теряет «Сейчас»
+      // и отметку текущего выбора (PER-935, ревью CodeRabbit).
+      const execute = vi
+        .fn<Dispatcher["execute"]>()
+        .mockResolvedValue({ kind: "meetup-card", meetup: draft });
       const { bot, calls } = createHarness(
         resolvedIdentity("admin"),
         { execute },
@@ -8484,8 +10656,14 @@ describe("deferred publication frames", () => {
         callbackUpdate(`v1:manage:when:${draftToken}:c:03102026`),
       );
 
-      // Сервис не нужен: день сменяется временем на месте.
-      expect(execute).not.toHaveBeenCalled();
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({ intent: "view-meetup" }),
+      );
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "set-meetup-field",
+        ),
+      ).toBe(false);
       const edited = calls.at(-1);
       expect(edited).toMatchObject({
         method: "editMessageText",
@@ -8498,9 +10676,10 @@ describe("deferred publication frames", () => {
         ["12:00", "15:00", "17:00", "18:00"],
         ["19:00", "19:30", "20:00", "21:00"],
         ["‹ День"],
-        ["Ввести дату"],
+        ["Ввести время"],
         ["Отмена"],
       ]);
+      expect(JSON.stringify(edited?.payload)).not.toContain("Сейчас:");
       expect(JSON.stringify(edited?.payload)).toContain(
         `v1:manage:when:${draftToken}:c:x`,
       );
@@ -8604,6 +10783,371 @@ describe("deferred publication frames", () => {
         }),
       );
     });
+
+    // «Ввести время» (PER-907): день уже выбран, и вопрос спрашивает только
+    // `ЧЧ:ММ`. День едет в кнопке вопроса, поэтому ответ принимается и после
+    // рестарта, а к выбранному дню его приставляет бот.
+    it("asks only the time from the time step and takes it as the day's moment", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "draft",
+        meetup: {
+          ...draft,
+          schedule: {
+            year: 2026,
+            month: 10,
+            day: 3,
+            hours: 19,
+            minutes: 45,
+          },
+        },
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:c:t:03102026`),
+      );
+
+      expect(sentMessages(calls).at(-1)).toMatchObject({
+        method: "sendMessage",
+        payload: {
+          text: "<b>Дата и время</b>\n<i>Сходка</i>\n\nВо сколько встречаемся? Напиши время: ЧЧ:ММ",
+          reply_markup: {
+            force_reply: true,
+            inline_keyboard: [
+              [
+                {
+                  text: "Отмена",
+                  callback_data: `v1:q:fc:${draftToken}:03102026:42`,
+                },
+              ],
+            ],
+          },
+        },
+      });
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "19:45",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          intent: "set-meetup-field",
+          field: "schedule",
+          value: "03.10.2026 19:45",
+          meetupId: draft.id,
+        }),
+      );
+      // Принятый ответ возвращает черновик новым сообщением: карточка называет
+      // выбранный день и время.
+      const shown = calls.findLast(
+        (call) =>
+          call.method === "sendMessage" || call.method === "sendRichMessage",
+      );
+      expect(JSON.stringify(shown?.payload)).toContain("19:45");
+    });
+
+    it.each(["25:00", "abc"])(
+      "keeps the meetup when the time %s cannot be parsed",
+      async (text) => {
+        const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+          kind: "draft",
+          meetup: draft,
+        });
+        const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+          execute,
+        });
+        await bot.init();
+
+        await bot.handleUpdate(
+          callbackUpdate(`v1:manage:when:${draftToken}:c:t:03102026`),
+        );
+        await bot.handleUpdate(
+          replyUpdate({
+            text,
+            fromId: 42,
+            replyMessageId: lastQuestionId(calls),
+            replyFromId: 1,
+          }),
+        );
+
+        expect(
+          execute.mock.calls.some(
+            ([request]) => request.intent === "set-meetup-field",
+          ),
+        ).toBe(false);
+        expect(
+          calls.some((call) =>
+            JSON.stringify(call.payload).includes(
+              "Не получилось разобрать время",
+            ),
+          ),
+        ).toBe(true);
+        expect(
+          calls.some((call) =>
+            JSON.stringify(call.payload).includes("Напиши, например: 19:45"),
+          ),
+        ).toBe(true);
+      },
+    );
+
+    // День вопроса «Ввести время» едет в кнопке «Отмена», поэтому ответ
+    // принимается и после рестарта процесса (PER-907).
+    it("recovers the time question with its day after restart", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "view-meetup"
+          ? { kind: "meetup-card", meetup: draft }
+          : { kind: "draft", meetup: draft },
+      );
+      const first = createHarness(resolvedIdentity("admin"), { execute });
+      await first.bot.init();
+      await first.bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:c:t:03102026`),
+      );
+      const question = sentMessages(first.calls).at(-1);
+      const questionText = sendMessageText(question);
+
+      const restarted = createHarness(resolvedIdentity("admin"), { execute });
+      await restarted.bot.init();
+      await restarted.bot.handleUpdate(
+        replyUpdate({
+          text: "19:45",
+          fromId: 42,
+          replyMessageId: lastQuestionId(first.calls),
+          replyFromId: 1,
+          replyText: questionText,
+          replyMarkup: (
+            question?.payload as { reply_markup?: unknown } | undefined
+          )?.reply_markup,
+        }),
+      );
+
+      expect(execute).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          intent: "set-meetup-field",
+          field: "schedule",
+          value: "03.10.2026 19:45",
+          meetupId: draft.id,
+        }),
+      );
+    });
+
+    // «Ввести заново» после неразобранного времени спрашивает тот же вопрос, а
+    // не открывает заготовки (PER-907).
+    it("asks the same time again after a rejected answer", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "draft",
+        meetup: draft,
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:c:t:03102026`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "25:00",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      const retry = calls.findLast((call) => call.method === "sendMessage")
+        ?.payload as
+        | {
+            reply_markup?: {
+              inline_keyboard?: { text: string; callback_data: string }[][];
+            };
+          }
+        | undefined;
+      const data = retry?.reply_markup?.inline_keyboard
+        ?.flat()
+        .find((button) => button.text === "Ввести заново")?.callback_data;
+      expect(data).toBe(`v1:manage:when:${draftToken}:c:t:03102026`);
+
+      await bot.handleUpdate(callbackUpdate(data ?? ""));
+
+      expect(sentMessages(calls).at(-1)).toMatchObject({
+        method: "sendMessage",
+        payload: {
+          text: "<b>Дата и время</b>\n<i>Сходка</i>\n\nВо сколько встречаемся? Напиши время: ЧЧ:ММ",
+        },
+      });
+    });
+
+    // Тот же шаг у отложенной публикации (PER-907): день едет в кнопке, ответ
+    // несёт только время, а Auction получает полный момент.
+    it("asks only the time of the publication moment and sends it whole", async () => {
+      const titled = { ...draft, title: "Настолки" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "view-meetup"
+          ? { kind: "meetup-card", meetup: titled }
+          : {
+              kind: "publication-scheduled",
+              meetup: {
+                ...titled,
+                publishAt: {
+                  year: 2026,
+                  month: 10,
+                  day: 3,
+                  hours: 19,
+                  minutes: 45,
+                },
+              },
+            },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:d:t:03102026`),
+      );
+
+      expect(sentMessages(calls).at(-1)).toMatchObject({
+        method: "sendMessage",
+        payload: {
+          text: "<b>Публикация</b>\n<i>Настолки</i>\n\nВо сколько опубликовать? Напиши время: ЧЧ:ММ",
+          reply_markup: {
+            force_reply: true,
+            inline_keyboard: [
+              [
+                {
+                  text: "Отмена",
+                  callback_data: `v1:q:pd:${draftToken}:03102026:42`,
+                },
+              ],
+            ],
+          },
+        },
+      });
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "19:45",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      expect(execute).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          intent: "schedule-publication",
+          value: "03.10.2026 19:45",
+          meetupId: draft.id,
+        }),
+      );
+    });
+
+    it("keeps the publication moment when its time cannot be parsed", async () => {
+      const titled = { ...draft, title: "Настолки" };
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "view-meetup"
+          ? { kind: "meetup-card", meetup: titled }
+          : { kind: "publication-scheduled", meetup: titled },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(
+        callbackUpdate(`v1:manage:when:${draftToken}:d:t:03102026`),
+      );
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "9 часов",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      expect(
+        execute.mock.calls.some(
+          ([request]) => request.intent === "schedule-publication",
+        ),
+      ).toBe(false);
+      expect(
+        calls.some((call) =>
+          JSON.stringify(call.payload).includes(
+            "Не получилось разобрать время",
+          ),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  // Черновик получает «Название» сразу после создания (PER-907): переименовать
+  // сходку можно до публикации, тем же вопросом, что и в «Управлении».
+  describe("draft title", () => {
+    const draft = draftMeetup();
+    const token = uuidToToken(draft.id);
+
+    it("renames the draft from its own row", async () => {
+      const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+        request.intent === "view-meetup"
+          ? { kind: "meetup-card", meetup: draft }
+          : { kind: "draft", meetup: { ...draft, title: "Новое имя" } },
+      );
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
+
+      expect(buttonLabels(calls.at(-1))).toContain("Название");
+      expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+        `v1:manage:draft:${token}:title`,
+      );
+
+      await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}:title`));
+      expect(sentMessages(calls).at(-1)).toMatchObject({
+        method: "sendMessage",
+        payload: {
+          text: "<b>Название</b>\n<i>Без названия</i>\n\nКак называется сходка?",
+        },
+      });
+
+      await bot.handleUpdate(
+        replyUpdate({
+          text: "Новое имя",
+          fromId: 42,
+          replyMessageId: lastQuestionId(calls),
+          replyFromId: 1,
+        }),
+      );
+
+      expect(execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          intent: "set-meetup-field",
+          field: "title",
+          value: "Новое имя",
+          meetupId: draft.id,
+        }),
+      );
+      // Принятый ответ возвращает черновик новым сообщением: подпись вопроса
+      // снимает `answered` после отправки.
+      const shown = calls.findLast(
+        (call) =>
+          call.method === "sendMessage" || call.method === "sendRichMessage",
+      );
+      expect(JSON.stringify(shown?.payload)).toContain("Новое имя");
+    });
   });
 
   it("opens a published meetup as the card under a stale draft button", async () => {
@@ -8621,7 +11165,7 @@ describe("deferred publication frames", () => {
     );
 
     const shown = JSON.stringify(calls.at(-1)?.payload);
-    expect(shown).toContain("v1:manage:status:");
+    expect(shown).toContain("v1:manage:open:");
     expect(shown).not.toContain("v1:manage:draft:");
   });
 
@@ -8641,7 +11185,7 @@ describe("deferred publication frames", () => {
     });
     await bot.init();
 
-    await bot.handleUpdate(callbackUpdate(`v1:manage:status:${token}`));
+    await bot.handleUpdate(callbackUpdate(`v1:manage:publication:${token}`));
     expect(payloadText(calls.at(-1))).toContain(
       `"callback_data":"v1:manage:publish-later:${token}"`,
     );
@@ -8682,6 +11226,9 @@ describe("deferred publication frames", () => {
     });
     expect(sendMessageText(sentMessages(calls).at(-1))).toContain(
       "<b>Публикация назначена на 01.10.2026 19:30</b>",
+    );
+    expect(JSON.stringify(sentMessages(calls).at(-1)?.payload)).toContain(
+      `v1:manage:open:${token}`,
     );
     expectBoundary(records.at(-1), {
       level: "info",
@@ -8822,7 +11369,7 @@ describe("deferred publication frames", () => {
       method: "editMessageText",
       payload: {
         text: refusalText(
-          "У сходки нет названия, а без него публикацию не назначить. Добавь название через «Изменить» на карточке.",
+          "У сходки нет названия, а без него публикацию не назначить. Добавь название в «Управлении» сходкой.",
         ),
       },
     });
@@ -8876,11 +11423,11 @@ describe("deferred publication frames", () => {
     // Снятие обратимо и наружу не выходит: кнопка «Статуса» — сразу команда с
     // версией показанного снимка, без подтверждения (решение владельца
     // 10 октября 2026 года).
-    await bot.handleUpdate(callbackUpdate(`v1:manage:status:${token}`));
+    await bot.handleUpdate(callbackUpdate(`v1:manage:publication:${token}`));
     expect(payloadText(calls.at(-1))).toContain(
       `"callback_data":"v1:manage:confirm-unschedule:${token}:1"`,
     );
-    expect(payloadText(calls.at(-1))).toContain("Перенести публикацию");
+    expect(payloadText(calls.at(-1))).toContain("⏰ Перенести");
 
     // Кнопка, оставшаяся в чате до решения, по-прежнему открывает подтверждение.
     await bot.handleUpdate(callbackUpdate(`v1:manage:unschedule:${token}`));
@@ -8896,7 +11443,10 @@ describe("deferred publication frames", () => {
                 text: "✔️ Да, отменить публикацию",
                 callback_data: `v1:manage:confirm-unschedule:${token}:1`,
               },
-              { text: "✖️ Нет", callback_data: `v1:manage:status:${token}` },
+              {
+                text: "✖️ Нет",
+                callback_data: `v1:manage:publication:${token}`,
+              },
             ],
           ],
         },
@@ -9122,7 +11672,7 @@ describe("broadcast frames", () => {
     };
   }
 
-  it("shows the broadcast entry on the card to an admin only", async () => {
+  it("moves the broadcast entry from the card into management", async () => {
     const meetup = publishedMeetup();
     const execute = vi
       .fn<Dispatcher["execute"]>()
@@ -9135,8 +11685,13 @@ describe("broadcast frames", () => {
     await admin.bot.handleUpdate(callbackUpdate(`v1:view:${meetupToken}`));
     await member.bot.handleUpdate(callbackUpdate(`v1:view:${meetupToken}`));
 
-    expect(JSON.stringify(admin.calls)).toContain(`v1:bc:m:${meetupToken}`);
+    // На карточке рассылки нет: она — ряд «Управления» (PER-910).
+    expect(JSON.stringify(admin.calls)).not.toContain(`v1:bc:m:${meetupToken}`);
+    expect(JSON.stringify(admin.calls)).toContain(
+      `v1:manage:open:${meetupToken}`,
+    );
     expect(JSON.stringify(member.calls)).not.toContain("v1:bc:");
+    expect(JSON.stringify(member.calls)).not.toContain("v1:manage:open:");
   });
 
   it("offers the community announcement in management to an admin only", async () => {
@@ -9273,11 +11828,12 @@ describe("broadcast frames", () => {
     });
   });
 
-  it("does not ask a non-admin for broadcast text", async () => {
+  it("does not ask a person without the organizer right for broadcast text", async () => {
     const execute = vi.fn<Dispatcher["execute"]>();
-    const { bot, calls, records } = createHarness(resolvedIdentity("member"), {
-      execute,
-    });
+    const { bot, calls, records } = createHarness(
+      resolvedIdentity("member", false, ["access-hub", "place-bids"]),
+      { execute },
+    );
     await bot.init();
 
     await bot.handleUpdate(callbackUpdate(`v1:bc:m:${meetupToken}`));
@@ -9660,98 +12216,344 @@ describe("broadcast frames", () => {
   });
 });
 
-describe("meetup author", () => {
-  const organizer = {
-    kind: "organizer" as const,
-    telegramUsername: "organizer_nick",
-  };
+describe("meetup people and the organizer", () => {
+  const leshaId = "0192f0a0-0000-7000-8000-00000000a001";
+  const mashaId = "0192f0a0-0000-7000-8000-00000000a002";
+  const token = "AZLzpLXGfY6fChssPU5fYA";
+
+  // Identity называет только тех, кого подтвердил Meetups (ADR-076, п. 10):
+  // фейк отвечает ником по id, остальным — отказом.
+  function namingIdentity(
+    holder: Holder,
+    names: Readonly<Record<string, OrganizerUsernameResult>>,
+    rights?: readonly AccessRight[],
+  ) {
+    const resolveOrganizerUsername = vi.fn<
+      OrganizerResolver["resolveOrganizerUsername"]
+    >(async (_, contact) => names[contact.identityId] ?? { kind: "not-found" });
+    return {
+      identity: {
+        ...resolvedIdentity(holder, false, rights),
+        resolveOrganizerUsername,
+      },
+      resolveOrganizerUsername,
+    };
+  }
 
   async function viewCard(
-    card: Awaited<ReturnType<Dispatcher["execute"]>>,
+    meetup: MeetupSnapshot,
+    identity: IdentityResolver & Partial<OrganizerResolver>,
     presentation?: "rich" | "plain",
   ) {
-    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue(card);
+    const execute = vi
+      .fn<Dispatcher["execute"]>()
+      .mockResolvedValue({ kind: "meetup-card", meetup });
     const harness = createHarness(
-      resolvedIdentity("member"),
+      identity,
       { execute },
       [],
       undefined,
       presentation,
     );
     await harness.bot.init();
-    await harness.bot.handleUpdate(
-      callbackUpdate("v1:view:AZLzpLXGfY6fChssPU5fYA"),
-    );
-    const card_ = harness.calls.find(
+    await harness.bot.handleUpdate(callbackUpdate(`v1:view:${token}`));
+    const card = harness.calls.find(
       (call) => call.method === "editMessageText",
     );
     return {
-      payload: JSON.stringify(card_?.payload),
+      payload: JSON.stringify(card?.payload),
       records: harness.records,
     };
   }
 
-  it("tells the author that the meetup is theirs", async () => {
-    const { payload } = await viewCard({
-      kind: "meetup-card",
-      meetup: publishedMeetup(),
-      author: { kind: "self" },
+  it("names the organizers and the author by the usernames Identity confirms", async () => {
+    const { identity, resolveOrganizerUsername } = namingIdentity("member", {
+      [leshaId]: { kind: "resolved", telegramUsername: "lesha" },
+      [mashaId]: { kind: "resolved", telegramUsername: "masha" },
     });
-    expect(payload).toContain("Ты автор этой сходки");
-    expect(payload).not.toContain("Автор:");
+    const { payload, records } = await viewCard(
+      { ...publishedMeetup(), organizers: [leshaId, mashaId] },
+      identity,
+    );
+
+    expect(payload).toContain("Организаторы: @lesha, @masha");
+    expect(payload).toContain("Автор: @lesha");
+    // Автор стоит и в составе: один человек — один вопрос, и каждый — с
+    // id сходки, без которого Identity отвечает INVALID_ARGUMENT (PER-747).
+    expect(resolveOrganizerUsername).toHaveBeenCalledTimes(2);
+    expect(resolveOrganizerUsername).toHaveBeenCalledWith(
+      { identityId: resolvedId, rights: expect.any(Array) },
+      { meetupId: tokenToUuid(token), identityId: leshaId },
+      expect.anything(),
+    );
+    expect(JSON.stringify(records)).not.toContain("lesha");
   });
 
-  it("names the organizer in the rich card and keeps the username out of the log", async () => {
-    const { payload, records } = await viewCard({
-      kind: "meetup-card",
-      meetup: publishedMeetup(),
-      author: organizer,
+  it("leaves out a person Identity does not name and keeps the card", async () => {
+    const { identity } = namingIdentity("member", {
+      [leshaId]: { kind: "unavailable", cause: new Error("down") },
+      [mashaId]: { kind: "resolved", telegramUsername: "masha" },
     });
-    expect(payload).toContain("Автор: @organizer_nick");
-    expect(JSON.stringify(records)).not.toContain("organizer_nick");
-  });
-
-  it("names the organizer in the plain card", async () => {
     const { payload } = await viewCard(
-      { kind: "meetup-card", meetup: publishedMeetup(), author: organizer },
+      { ...publishedMeetup(), organizers: [leshaId, mashaId] },
+      identity,
+    );
+
+    expect(payload).toContain("Организатор: @masha");
+    expect(payload).not.toContain("Автор:");
+    expect(payload).toContain("Настолки");
+  });
+
+  it("opens the card without people when Identity refuses everyone", async () => {
+    const { identity } = namingIdentity("member", {});
+    const { payload } = await viewCard(
+      { ...publishedMeetup(), organizers: [leshaId] },
+      identity,
+    );
+
+    expect(payload).not.toContain("Организатор");
+    expect(payload).not.toContain("Автор:");
+    expect(payload).toContain("Настолки");
+  });
+
+  it("names the viewer without asking Identity", async () => {
+    const { identity, resolveOrganizerUsername } = namingIdentity("member", {});
+    const { payload } = await viewCard(
+      {
+        ...publishedMeetup(),
+        author: resolvedId,
+        organizers: [resolvedId],
+      },
+      identity,
+    );
+
+    expect(payload).toContain("Ты организатор этой сходки");
+    expect(payload).toContain("Ты автор этой сходки");
+    expect(resolveOrganizerUsername).not.toHaveBeenCalled();
+  });
+
+  it("names the people in the plain card", async () => {
+    const { identity } = namingIdentity("member", {
+      [leshaId]: { kind: "resolved", telegramUsername: "lesha" },
+    });
+    const { payload } = await viewCard(
+      { ...publishedMeetup(), organizers: [leshaId] },
+      identity,
       "plain",
     );
-    expect(payload).toContain("Автор: @organizer_nick");
+
+    expect(payload).toContain("Организатор: @lesha");
+    expect(payload).toContain("Автор: @lesha");
   });
 
-  it("draws no author line when there is nothing to name", async () => {
-    const { payload } = await viewCard({
-      kind: "meetup-card",
-      meetup: publishedMeetup(),
-    });
-    expect(payload).not.toContain("Автор:");
-    expect(payload).not.toContain("Ты автор");
-  });
-
-  it("keeps the author line on the card redrawn after a state change", async () => {
-    const meetup = publishedMeetup();
+  it("keeps the people on the card redrawn after a state change", async () => {
+    const meetup = { ...publishedMeetup(), organizers: [leshaId] };
     const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
       request.intent === "view-meetup"
-        ? { kind: "meetup-card", meetup, author: organizer }
+        ? { kind: "meetup-card", meetup }
         : {
             kind: "meetup-state-changed",
             action: "hold",
             meetup: { ...meetup, lifecycle: "held" as const },
-            author: organizer,
           },
     );
-    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
-      execute,
+    const { identity } = namingIdentity("admin", {
+      [leshaId]: { kind: "resolved", telegramUsername: "lesha" },
     });
+    const { bot, calls } = createHarness(identity, { execute });
     await bot.init();
 
-    await bot.handleUpdate(
-      callbackUpdate("v1:manage:confirm-hold:AZLzpLXGfY6fChssPU5fYA"),
+    // Исход отметки ведёт в «Управление» (PER-910), а карточку с людьми
+    // открывает «‹ Сходка».
+    await bot.handleUpdate(callbackUpdate(`v1:manage:confirm-hold:${token}`));
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      `v1:manage:open:${token}`,
+    );
+    await bot.handleUpdate(callbackUpdate(`v1:view:${token}`));
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain("Автор: @lesha");
+  });
+
+  it("shows the management buttons to an organizer from the roster", async () => {
+    const { identity } = namingIdentity("member", {});
+    const { payload } = await viewCard(
+      { ...draftMeetup(), title: "Настолки", organizers: [resolvedId] },
+      identity,
     );
 
-    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "Автор: @organizer_nick",
+    expect(payload).toContain(`v1:manage:open:${token}`);
+    expect(payload).not.toContain(`v1:bc:m:${token}`);
+    expect(payload).toContain("скрыта");
+    // Свой черновик организатор видит в «Сходках»: «Скрытые сходки» живут в
+    // «Управлении», которого у него нет (ADR-076, п. 9).
+    expect(payload).toContain('"callback_data":"v1:nav:hub"');
+    expect(payload).not.toContain("v1:manage:hidden");
+  });
+
+  it("hides the management buttons on a meetup the member does not organize", async () => {
+    const { identity } = namingIdentity("member", {});
+    const { payload } = await viewCard(
+      { ...publishedMeetup(), organizers: [leshaId] },
+      identity,
     );
+
+    expect(payload).not.toContain("v1:manage:");
+    expect(payload).not.toContain("v1:bc:m:");
+  });
+
+  it("does not take a roster entry without the right for the organizer", async () => {
+    const { identity } = namingIdentity("member", {}, [
+      "access-hub",
+      "place-bids",
+    ]);
+    const { payload } = await viewCard(
+      { ...publishedMeetup(), organizers: [resolvedId] },
+      identity,
+    );
+
+    expect(payload).not.toContain("v1:manage:");
+  });
+
+  it("refuses a forged management press on a foreign meetup before the edit screen", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...publishedMeetup(), organizers: [leshaId] },
+    });
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls, records } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:manage:edit:${token}`));
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(payload).toContain("Это действие доступно организатору сходки.");
+    expect(payload).not.toContain("Запланирована · видна в списке");
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(records).toContainEqual(
+      expect.objectContaining({
+        level: "warn",
+        fields: expect.objectContaining({
+          error_category: "authorization",
+          error: "meetup_action_forbidden",
+        }),
+      }),
+    );
+  });
+
+  it("answers a forged press on a hidden foreign meetup as on an absent one", async () => {
+    // Чужую скрытую сходку Meetups не отдаёт (ADR-076, п. 9): бот отвечает
+    // тем же кадром, что на отсутствующую, и существования не выдаёт.
+    const execute = vi
+      .fn<Dispatcher["execute"]>()
+      .mockResolvedValue({ kind: "meetup-not-found" });
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:manage:status:${token}`));
+    await bot.handleUpdate(callbackUpdate(`v1:bc:m:${token}`));
+    await bot.handleUpdate(callbackUpdate(`v1:mm:add:${token}`));
+
+    const texts = calls
+      .filter((call) => call.method === "editMessageText")
+      .map((call) => (call.payload as { text?: string }).text);
+    expect(texts).toHaveLength(3);
+    for (const text of texts) {
+      expect(text).toContain("Сходка не найдена или больше недоступна.");
+    }
+  });
+
+  it("lets an organizer start writing to the subscribers of their meetup", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...publishedMeetup(), organizers: [resolvedId] },
+    });
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:bc:m:${token}`));
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).not.toContain(
+      "Писать подписчикам может только организатор сходки.",
+    );
+    expect(calls.at(-1)?.method).toBe("sendMessage");
+  });
+
+  it("refuses an organizer writing to the subscribers of another meetup", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...publishedMeetup(), organizers: [leshaId] },
+    });
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:bc:m:${token}`));
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "Писать подписчикам может только организатор сходки.",
+    );
+  });
+
+  it("lets a member create a meetup from the meetups list", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>();
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:manage:new:${token}:s`));
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "Как называется сходка?",
+    );
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("returns an organizer from their draft to the meetups list", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...draftMeetup(), organizers: [resolvedId] },
+    });
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(payload).toContain(`v1:manage:draft:${token}:venue`);
+    expect(payload).toContain('"callback_data":"v1:nav:hub"');
+    expect(payload).not.toContain("v1:manage:hidden");
+  });
+
+  it("returns the administrator from a draft to the hidden list", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...draftMeetup(), organizers: [leshaId] },
+    });
+    const { identity } = namingIdentity("admin", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"callback_data":"v1:manage:hidden"',
+    );
+  });
+
+  it("keeps the community announcement for the administrator", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>();
+    const { identity } = namingIdentity("member", {});
+    const { bot, calls } = createHarness(identity, { execute });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:bc:c"));
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      "Объявления сообществу доступны администратору.",
+    );
+    expect(execute).not.toHaveBeenCalled();
   });
 });
 
@@ -10070,8 +12872,18 @@ describe("auction queue and moderation", () => {
   // `/manage`, ни «Создать сходку», а подделанное создание отказывает до
   // Meetups (решение владельца 20.10.2026).
   it("opens neither management nor /manage nor a new meetup to a holder of the right to run auctions alone", async () => {
-    const runner: readonly AccessRight[] = [...MEMBER_RIGHTS, "run-auctions"];
-    const execute = vi.fn<Dispatcher["execute"]>();
+    // Одно право вести аукцион, без права заводить сходки: «Создать сходку»
+    // пускает `organize-meetups` (ADR-076, п. 1), а не `run-auctions`.
+    const runner: readonly AccessRight[] = [
+      "access-hub",
+      "place-bids",
+      "run-auctions",
+    ];
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
+      request.intent === "claim-pending-attendance"
+        ? { kind: "attendance-claims", claims: [] }
+        : Promise.reject(new Error(`unexpected ${request.intent}`)),
+    );
     const { bot, calls, commands } = createHarness(
       resolvedIdentity("member", false, runner),
       { execute },
@@ -10087,9 +12899,15 @@ describe("auction queue and moderation", () => {
       callbackUpdate("v1:manage:new:AZLzpLXGfY6fChssPU5fYA"),
     );
     expect(JSON.stringify(calls.at(-1))).toContain(
-      "Управление сходками доступно администратору.",
+      "Это действие тебе недоступно.",
     );
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        intent: "claim-pending-attendance",
+        normalizedUsername: "",
+      }),
+    );
   });
 
   it("offers the administrator both queues side by side", async () => {

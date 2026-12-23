@@ -4,7 +4,6 @@ import {
   confirmNoLabel,
   confirmYesPrefix,
   lotGroupSigns,
-  marked,
   pictogram,
   pictogramWords,
   refreshLabel,
@@ -76,19 +75,30 @@ const carryingMethods: ReadonlySet<string> = new Set([
   "editMessageCaption",
   "editMessageMedia",
   "editMessageReplyMarkup",
+  // Шёпот правится своим методом по трём адресным параметрам (PER-686).
+  "editEphemeralMessageText",
 ]);
 
 // Словарь у обоих ботов один (дизайн-код, «Аукцион: тело, шлюз, оболочка»).
 const backSign = "‹ ";
 // Выход кадра исхода аукциона — к карточке лота, как у кнопки следа.
 const toLotLabel = "К лоту";
-const removeMaterialLabel = marked(pictogram.remove, "Убрать");
+const removeMaterialLabel = pictogram.remove;
 const moveUpLabel = "↑";
 const moveDownLabel = "↓";
 const adminSign = `${pictogram.admin} `;
 const linkSign = " ↗";
 const callbackDataLimit = 64;
 const defaultMaxRows = 12;
+// Предел подписи в ряду из двух кнопок (PER-907). Выведен из двух подписей
+// прогона 20.11, обрезавшихся на телефоне: «➕ Создать сходку» и «Ближайшая
+// сходка» — по 16 знаков. Подпись длиннее встаёт своим рядом, а не парой.
+const pairCaptionLimit = 15;
+
+// Длина подписи в знаках: знак эмодзи и его селектор начертания — один знак.
+function captionWidth(text: string): number {
+  return [...text.replaceAll("\uFE0F", "")].length;
+}
 
 function isMaterialManageRow(row: readonly Button[]): boolean {
   const removeCount = row.filter(
@@ -98,10 +108,30 @@ function isMaterialManageRow(row: readonly Button[]): boolean {
   const arrows = row.filter(
     (button) => button.text === moveUpLabel || button.text === moveDownLabel,
   );
+  if (arrows.length !== 0 && arrows.length !== 2) return false;
   if (arrows.length !== new Set(arrows.map((button) => button.text)).size) {
     return false;
   }
   return row.length - 1 - arrows.length === 1;
+}
+
+// Ряд выбора-номера шёпота `/attach` (PER-957): компактные кнопки-действия
+// с подписью-числом, до пяти в ряду.
+function isNumberedChoicesRow(
+  entry: ScreenEntry,
+  row: readonly Button[],
+): boolean {
+  return (
+    entry.numberedChoices === true &&
+    row.length >= 1 &&
+    row.length <= 5 &&
+    row.every(
+      (button) =>
+        button.url === undefined &&
+        button.callback_data !== undefined &&
+        /^[1-9]\d*$/.test(button.text),
+    )
+  );
 }
 
 // Слова, которые дизайн-код заменил: возврат называет родителя, подтверждение —
@@ -188,12 +218,24 @@ function checkRules(
     (row ?? []).map((button) => button.text);
   const last = rows.at(-1);
 
-  if (entry.class === "screen" && method !== "editMessageReplyMarkup") {
+  if (
+    (entry.class === "screen" || entry.subject === true) &&
+    method !== "editMessageReplyMarkup"
+  ) {
     const title = titleProblem(call, entry.title, entry.subject === true);
     if (title !== undefined) found.push(["title", title]);
     const body = bodyProblem(call, entry.subject === true);
     if (body !== undefined) found.push(["body", body]);
   }
+
+  const hasConfirmSecondary =
+    entry.nav === "confirm" &&
+    entry.confirmSecondary !== undefined &&
+    rows.length >= 2 &&
+    last !== undefined &&
+    last.length === 1 &&
+    last[0]?.url === undefined &&
+    entry.confirmSecondary.includes(last[0]?.text ?? "");
 
   switch (entry.nav) {
     case "root":
@@ -220,14 +262,20 @@ function checkRules(
     case "confirm": {
       // Ответы подтверждения — один ряд `[✔️ Да, …] [✖️ Нет]` (решение
       // владельца 10 октября 2026 года); над ним — только ссылки источника.
-      const [yes, no, ...rest] = labels(last);
+      // При `confirmSecondary` под парой допускается одна кнопка-действие
+      // из каталога (например, правка названий до прикрепления, PER-939).
+      const pairRow = hasConfirmSecondary ? rows.at(-2) : last;
+      const leadRows = hasConfirmSecondary
+        ? rows.slice(0, -2)
+        : rows.slice(0, -1);
+      const [yes, no, ...rest] = labels(pairRow);
       const pairOk =
         yes?.startsWith(confirmYesPrefix) === true &&
         no === confirmNoLabel &&
         rest.length === 0;
-      const leadOk = rows
-        .slice(0, -1)
-        .every((row) => row.every((button) => button.url !== undefined));
+      const leadOk = leadRows.every((row) =>
+        row.every((button) => button.url !== undefined),
+      );
       if (!pairOk || !leadOk) {
         found.push([
           "nav",
@@ -277,14 +325,50 @@ function checkRules(
       // Кадр без доступа, которому есть куда уйти вне бота: ссылка не ведёт
       // по дереву, поэтому возврат здесь нарушение, как у `none`.
       // Пустая клавиатура — тоже нарушение: кадр без выхода — это `none`, и
-      // потерянная ссылка иначе прошла бы молча.
+      // потерянная ссылка иначе прошла бы молча. Ручной «↗» не ставится:
+      // системный индикатор рисует клиент (PER-938).
       const stray = buttons.filter(
-        (button) => button.url === undefined || !button.text.endsWith(linkSign),
+        (button) => button.url === undefined || button.text.endsWith(linkSign),
       );
       if (buttons.length === 0 || stray.length > 0) {
         found.push([
           "nav",
-          `здесь хотя бы одна кнопка и только ссылки со знаком «↗», а пришло ${describeRows(rows)}`,
+          `здесь хотя бы одна кнопка и только ссылки без ручной «↗», а пришло ${describeRows(rows)}`,
+        ]);
+      }
+      break;
+    }
+    case "whisper": {
+      // Шёпот с действиями (PER-686, PER-914, PER-938): ссылки в бот и действия
+      // на самом шёпоте по одной в ряд, без возврата. Ручной знак «↗» у ссылки
+      // не ставится: системный индикатор рисует клиент, и вторая стрелка на
+      // телефоне читалась как лишняя. Зависимые кнопки — пара одной группы: у
+      // кадра с `pairedContent` ссылка на сходку и её колокольчик без текста,
+      // относящийся к этой сходке, стоят одним рядом, первой идёт ссылка,
+      // вторым — действие шёпота.
+      const paired = (row: readonly Button[]): boolean =>
+        entry.pairedContent === true &&
+        row.length === 2 &&
+        row[0]?.url !== undefined &&
+        row[1]?.callback_data !== undefined;
+      const numbered = (row: readonly Button[]): boolean =>
+        isNumberedChoicesRow(entry, row);
+      const links = buttons.filter((button) => button.url !== undefined);
+      const stray = rows.filter(
+        (row) =>
+          (row.length > 1 && !paired(row) && !numbered(row)) ||
+          row.some(
+            (button) =>
+              button.text.startsWith(backSign) ||
+              (button.url === undefined) ===
+                (button.callback_data === undefined) ||
+              (button.url !== undefined && button.text.endsWith(linkSign)),
+          ),
+      );
+      if (links.length === 0 || stray.length > 0) {
+        found.push([
+          "nav",
+          `здесь URL-кнопки без ручной «↗» и действия шёпота по одной в ряд (кроме пары «ссылка + действие» у pairedContent и номерного ряда numberedChoices), без возврата, а пришло ${describeRows(rows)}`,
         ]);
       }
       break;
@@ -325,24 +409,38 @@ function checkRules(
     // Шире двух — только ряд коротких заготовок вроде времени или листания
     // либо ряд, который дизайн-код называет поимённо: листание лотов с
     // «🔄 Обновить» посередине (PER-669), строка материала со стрелками
-    // порядка (PER-848).
-    const short = row.every((button) => button.text.length <= 6);
+    // порядка (PER-859).
+    const short = row.every(
+      (button) =>
+        button.text.length <= 6 ||
+        (entry.currentPreset === true &&
+          button.text.startsWith("✓ ") &&
+          button.text.length <= 7),
+    );
     const pair = labels(row).join("|");
     const named =
       config.namedPairs?.has(pair) === true ||
       config.namedPairs?.has(pair.replace(/\d+/g, "#")) === true;
     const materialRow = isMaterialManageRow(row);
-    if (row.length > (short ? 4 : 2) && !named && !materialRow) {
+    const hasArrows = row.some(
+      (button) => button.text === moveUpLabel || button.text === moveDownLabel,
+    );
+    const numberedRow = isNumberedChoicesRow(entry, row);
+    if (
+      (hasArrows && !materialRow) ||
+      (row.length > (short ? 4 : 2) && !named && !materialRow && !numberedRow)
+    ) {
       found.push(["rows", `в ряду ${row.length} кнопок: ${describeRow(row)}`]);
       return;
     }
     // Две в ряду — только у пар, которые дизайн-код называет поимённо: ряд
     // навигации, разделы меню, листание и заготовки, пары дерева бота,
-    // материал с «🗑 Убрать» и стрелками порядка.
+    // материал с «🗑» и стрелками порядка.
     const allowed =
       short ||
       named ||
       index === rows.length - 1 ||
+      (hasConfirmSecondary && index === rows.length - 2) ||
       entry.nav === "root" ||
       // Содержимое парами — люди «Ставок зала»; «Обновить» и возврат парой
       // с ними не встают.
@@ -354,7 +452,9 @@ function checkRules(
       materialRow;
     // Кнопка управления не делит ряд с кнопкой участника (решение владельца
     // 19 октября 2026 года, PER-669). Исключение — действие над строкой
-    // таблицы: «🗑 Убрать» у своего материала знака управления не несёт.
+    // таблицы: «🗑» у своего материала знака управления не несёт. Внутри
+    // админского экрана знак 🛠 не ставится, а смысловые пиктограммы словаря
+    // (PER-957) правило пропускает: они не adminSign.
     const admin = row.filter((button) => button.text.startsWith(adminSign));
     if (admin.length > 0 && admin.length < row.length) {
       found.push([
@@ -364,6 +464,24 @@ function checkRules(
     }
     if (row.length === 2 && !allowed) {
       found.push(["rows", `пара вне дизайн-кода: ${describeRow(row)}`]);
+    }
+    // Длинная подпись в паре обрезается на телефоне (PER-907): у экрана дерева
+    // пара без имени в дизайн-коде ставится только с подписями не длиннее
+    // предела. Поимённая пара и содержимое парами — решение дизайна, и их
+    // подписи держит дизайн-код; кадры подтверждения, шёпота и сообщений вне
+    // дерева ряд не делят по смыслу — их пара и есть сам кадр.
+    if (
+      row.length === 2 &&
+      !named &&
+      !materialRow &&
+      entry.pairedContent !== true &&
+      (entry.nav === "root" || entry.nav === "tree") &&
+      row.some((button) => captionWidth(button.text) > pairCaptionLimit)
+    ) {
+      found.push([
+        "rows",
+        `подпись в ряду из двух длиннее ${pairCaptionLimit} знаков: ${describeRow(row)}`,
+      ]);
     }
     // Бинарная пара выбора стоит одним рядом (решение владельца 10 октября
     // 2026 года): допуск — рядом с отказом или закрытием, а не над ним.
@@ -390,7 +508,18 @@ function checkRules(
   }
   for (const button of buttons) {
     const red = final && button === yes && button.style === "danger";
-    if (button.style !== undefined && !red) {
+    const current =
+      entry.currentPreset === true &&
+      /^✓ (?:[а-я]{2} \d{1,2}(?:\.\d{2}\.\d{4})?|\d{2}:\d{2})$/.test(
+        button.text,
+      );
+    if (current && button.style !== "primary")
+      found.push(["style", "Текущая дата или время без primary"]);
+    if (
+      button.style !== undefined &&
+      !red &&
+      !(current && button.style === "primary")
+    ) {
       found.push([
         "style",
         `цвет ${button.style} у «${button.text}»: красится только «${confirmYesPrefix}…» необратимого подтверждения (danger)`,
@@ -429,7 +558,13 @@ function checkRules(
         "«Отмена» — выход из вопроса или выбора даты, а не с экрана",
       ]);
     }
-    if (button.text === "Открыть сходку" && entry.class !== "trace") {
+    if (
+      button.text === "Открыть сходку" &&
+      entry.class !== "trace" &&
+      // Шёпот не живёт в дереве и возврата «‹ Сходка» у него нет: карточку
+      // открывает эта ссылка, и ADR-078 называет её подпись прямо (PER-938).
+      entry.nav !== "whisper"
+    ) {
       found.push([
         "vocabulary",
         "«Открыть сходку» — кнопка следа; экран возвращает «‹ Сходка»",
@@ -556,7 +691,8 @@ function titleProblem(
     return `заголовок «${heading}», а в каталоге «${title}»`;
   }
   const second = lines[at + 1] ?? "";
-  return subject && !second.startsWith("<i>")
+  return subject &&
+    (at !== 0 || !/^<b>.+<\/b>$/.test(heading) || !/^<i>.+<\/i>$/.test(second))
     ? `под заголовком подменю «${second}», а не название сходки курсивом`
     : undefined;
 }

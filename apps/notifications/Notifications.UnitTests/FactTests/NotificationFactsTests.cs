@@ -1,3 +1,4 @@
+using Notifications.Broadcasts;
 using Notifications.Facts;
 using Notifications.Infrastructure;
 using Notifications.Replica;
@@ -444,6 +445,85 @@ public class NotificationFactsTests
             .ShouldBeOfType<Decoded.Fact>().Event.ShouldBeOfType<IdentityFact>();
 
         Should.Throw<ArgumentException>(() => NotificationFacts.PresetGranted(NotificationId, fact, Now, NotAfter));
+    }
+
+    [Fact]
+    public void OrganizerAppointed_AddressesAppointedPersonWithCard()
+    {
+        var person = EventFactory.NewId();
+        var message = EventFactory.OrganizerChange(
+            EventFactory.NewId(), version: 4, person, appointed: true, performedBy: EventFactory.NewId());
+        message.RequestId = "req-11";
+        var fact = Decode(message);
+
+        var notification = NotificationFacts.OrganizerAppointed(NotificationId, fact, Now, NotAfter);
+
+        notification.RecipientId.ShouldBe(person);
+        notification.Cause.MeetupEventId.ShouldBe(fact.EventId.ToString());
+        notification.RequestId.ShouldBe("req-11");
+        notification.NotAfter.ShouldBe("2026-09-26T10:15:30Z");
+        notification.TypeCase.ShouldBe(Notification.TypeOneofCase.OrganizerAppointed);
+        notification.OrganizerAppointed.Meetup.ShouldBe(fact.Card);
+    }
+
+    [Fact]
+    public void OrganizerDismissed_AddressesRemovedPersonWithCard()
+    {
+        var person = EventFactory.NewId();
+        var fact = Decode(EventFactory.OrganizerChange(
+            EventFactory.NewId(), version: 4, person, appointed: false, performedBy: EventFactory.NewId()));
+
+        var notification = NotificationFacts.OrganizerDismissed(NotificationId, fact, Now, NotAfter);
+
+        notification.RecipientId.ShouldBe(person);
+        notification.TypeCase.ShouldBe(Notification.TypeOneofCase.OrganizerDismissed);
+        notification.OrganizerDismissed.Meetup.ShouldBe(fact.Card);
+    }
+
+    /// <summary>
+    /// Весть оставшимся (PER-930, ADR-076, дополнение 2026-11-22): карточка
+    /// сходки и число записей состава из снимка события. Имени ушедшего в факте
+    /// нет по построению контракта — в сообщении для него нет поля.
+    /// </summary>
+    [Fact]
+    public void OrganizerRosterChanged_AddressesRecipientWithCardAndRosterCount()
+    {
+        var person = EventFactory.NewId();
+        var remaining = EventFactory.NewId();
+        var fact = Decode(EventFactory.OrganizerChange(
+            EventFactory.NewId(),
+            version: 4,
+            person,
+            appointed: false,
+            performedBy: EventFactory.NewId(),
+            organizers: [remaining]));
+
+        var notification = NotificationFacts.OrganizerRosterChanged(NotificationId, RecipientId, fact, Now, NotAfter);
+
+        notification.RecipientId.ShouldBe(RecipientId.ToString());
+        notification.Cause.MeetupEventId.ShouldBe(fact.EventId.ToString());
+        notification.TypeCase.ShouldBe(Notification.TypeOneofCase.OrganizerRosterChanged);
+        notification.OrganizerRosterChanged.Meetup.ShouldBe(fact.Card);
+        notification.OrganizerRosterChanged.OrganizerCount.ShouldBe(2u);
+    }
+
+    [Fact]
+    public void OrganizerRosterChanged_AppointmentOccasion_Throws()
+    {
+        var fact = Decode(EventFactory.OrganizerChange(
+            EventFactory.NewId(), version: 4, EventFactory.NewId(), appointed: true, performedBy: null));
+
+        Should.Throw<ArgumentException>(() =>
+            NotificationFacts.OrganizerRosterChanged(NotificationId, RecipientId, fact, Now, NotAfter));
+    }
+
+    [Fact]
+    public void OrganizerAppointed_OtherOccasion_Throws()
+    {
+        var fact = Decode(EventFactory.OrganizerChange(
+            EventFactory.NewId(), version: 4, EventFactory.NewId(), appointed: false, performedBy: null));
+
+        Should.Throw<ArgumentException>(() => NotificationFacts.OrganizerAppointed(NotificationId, fact, Now, NotAfter));
     }
 
     private static MeetupFact Decode(Meetups.V1.MeetupEvent message) =>

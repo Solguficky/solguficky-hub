@@ -100,13 +100,13 @@ module SchemaSql =
             dsn
             """
             INSERT INTO meetups (
-                id, author, lifecycle, visibility, version,
+                id, author, organizers, lifecycle, visibility, version,
                 first_published_at, scheduled_publish_at,
                 schedule_form, schedule_precision,
                 schedule_start_date, schedule_start_time,
                 schedule_end_date, schedule_end_time
             ) VALUES (
-                @id, @author, @lifecycle, @visibility, @version,
+                @id, @author, ARRAY[@author], @lifecycle, @visibility, @version,
                 @first_published_at, @scheduled_publish_at,
                 @form, @precision,
                 @start_date, @start_time,
@@ -933,4 +933,255 @@ type SchemaTests() =
                 rewrite = Some "MT001"
                 && blank = Some "23514"
                 && oversized = Some "23514"
+            @>
+
+    /// Миграция 012: таблицы состава пришедших и отметок «Я не был» идемпотентны,
+    /// держат взаимное исключение цели, формат ника, согласованность автопривязки,
+    /// частичную уникальность и ссылку на `meetups`.
+    [<Fact>]
+    member _.``Attendance tables enforce mutual exclusion, uniqueness, claim consistency and foreign keys``() =
+        use db = SchemaSql.applyIsolated ()
+        let dsn = db.ConnectionString
+        let meetupId = Guid.Parse("0199c0de-0000-7000-8000-0000000000c1")
+        let personId = Guid.Parse("0199c0de-0000-7000-8000-0000000000c2")
+        let now = DateTimeOffset.Parse("2026-12-20T12:00:00Z")
+
+        SchemaSql.insertNoDate dsn meetupId "hidden" SchemaSql.absent SchemaSql.absent
+
+        let insertAttendee
+            (rowId: Guid)
+            (targetMeetup: Guid)
+            (identity: obj)
+            (username: obj)
+            (claimedAt: obj)
+            (claimToken: obj)
+            (ackAt: obj)
+            =
+            SchemaSql.exec
+                dsn
+                """
+                INSERT INTO meetup_attendees (
+                    id, meetup_id, identity_id, normalized_username, added_by, added_at,
+                    claimed_at, claim_token, claim_acknowledged_at
+                ) VALUES (
+                    @id, @meetup_id, @identity_id, @normalized_username, NULL, @added_at,
+                    @claimed_at, @claim_token, @ack_at
+                )
+                """
+                [
+                    "id", box rowId
+                    "meetup_id", box targetMeetup
+                    "identity_id", identity
+                    "normalized_username", username
+                    "added_at", box now
+                    "claimed_at", claimedAt
+                    "claim_token", claimToken
+                    "ack_at", ackAt
+                ]
+
+        // Валидные привязанная и непривязанная строки принимаются.
+        insertAttendee
+            (Guid.CreateVersion7())
+            meetupId
+            (box personId)
+            SchemaSql.absent
+            SchemaSql.absent
+            SchemaSql.absent
+            SchemaSql.absent
+
+        insertAttendee
+            (Guid.CreateVersion7())
+            meetupId
+            SchemaSql.absent
+            (box "guest_42")
+            SchemaSql.absent
+            SchemaSql.absent
+            SchemaSql.absent
+
+        // Оба поля пустые или оба заданы — CHECK.
+        let neitherTarget =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        let bothTargets =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    (box personId)
+                    (box "guest_99")
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        // Ненормализованный ник — CHECK.
+        let badUsername =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    SchemaSql.absent
+                    (box "@Guest")
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        // Дубль по identity_id и по normalized_username — UNIQUE.
+        let dupBound =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    (box personId)
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        let dupUnbound =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    SchemaSql.absent
+                    (box "guest_42")
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        // Несогласованные отметки автопривязки — CHECK.
+        let claimedWithoutToken =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    (box (Guid.CreateVersion7()))
+                    SchemaSql.absent
+                    (box now)
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        let ackWithoutClaim =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    meetupId
+                    (box (Guid.CreateVersion7()))
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    (box now)
+            )
+
+        // Ссылка на отсутствующую сходку — FK.
+        let missingMeetup =
+            SchemaSql.attempt (fun () ->
+                insertAttendee
+                    (Guid.CreateVersion7())
+                    (Guid.CreateVersion7())
+                    (box personId)
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+                    SchemaSql.absent
+            )
+
+        // Таблица отказов: повтор (meetup_id, identity_id) — UNIQUE, чужая сходка — FK.
+        SchemaSql.exec
+            dsn
+            "INSERT INTO meetup_attendance_declines (meetup_id, identity_id, declined_at) VALUES (@m, @p, @at)"
+            [
+                "m", box meetupId
+                "p", box personId
+                "at", box now
+            ]
+
+        let dupDecline =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec
+                    dsn
+                    "INSERT INTO meetup_attendance_declines (meetup_id, identity_id, declined_at) VALUES (@m, @p, @at)"
+                    [
+                        "m", box meetupId
+                        "p", box personId
+                        "at", box now
+                    ]
+            )
+
+        let missingDeclineMeetup =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec
+                    dsn
+                    "INSERT INTO meetup_attendance_declines (meetup_id, identity_id, declined_at) VALUES (@m, @p, @at)"
+                    [
+                        "m", box (Guid.CreateVersion7())
+                        "p", box personId
+                        "at", box now
+                    ]
+            )
+
+        test
+            <@
+                neitherTarget
+                |> Option.exists SchemaSql.isCheckViolation
+                && bothTargets
+                   |> Option.exists SchemaSql.isCheckViolation
+                && badUsername
+                   |> Option.exists SchemaSql.isCheckViolation
+                && dupBound
+                   |> Option.exists SchemaSql.isUniqueViolation
+                && dupUnbound
+                   |> Option.exists SchemaSql.isUniqueViolation
+                && claimedWithoutToken
+                   |> Option.exists SchemaSql.isCheckViolation
+                && ackWithoutClaim
+                   |> Option.exists SchemaSql.isCheckViolation
+                && missingMeetup
+                   |> Option.exists SchemaSql.isForeignKeyViolation
+                && dupDecline
+                   |> Option.exists SchemaSql.isUniqueViolation
+                && missingDeclineMeetup
+                   |> Option.exists SchemaSql.isForeignKeyViolation
+            @>
+
+    [<Fact>]
+    member _.``Text entity columns cannot be anything but arrays``() =
+        use db = SchemaSql.applyIsolated ()
+        let dsn = db.ConnectionString
+        let id = Guid.Parse("0199c0de-0000-7000-8000-000000000099")
+
+        SchemaSql.insertNoDate dsn id "hidden" SchemaSql.absent SchemaSql.absent
+
+        let badTitle =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec dsn "UPDATE meetups SET title_entities = '{}'::jsonb WHERE id = @id" [ "id", box id ]
+            )
+
+        let badDescription =
+            SchemaSql.attempt (fun () ->
+                SchemaSql.exec
+                    dsn
+                    "UPDATE meetups SET description_entities = '{}'::jsonb WHERE id = @id"
+                    [ "id", box id ]
+            )
+
+        test
+            <@
+                badTitle
+                |> Option.exists SchemaSql.isCheckViolation
+                && badDescription
+                   |> Option.exists SchemaSql.isCheckViolation
             @>

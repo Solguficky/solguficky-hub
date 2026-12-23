@@ -60,7 +60,11 @@ public sealed class ReplicaHandler(
         telemetry.Record(feed.Source, outcomeName, outcome == ReplicaOutcome.Applied ? fact.OccurredAt : null);
         if (application.Facts is { } produced)
         {
-            facts.Record(produced.Type, produced.Facts);
+            foreach (var part in produced.All())
+            {
+                facts.Record(part.Type, part.Facts);
+            }
+
             facts.RecordWithdrawn(produced.WithdrawalReason, produced.Withdrawn ?? []);
         }
 
@@ -80,19 +84,19 @@ public sealed class ReplicaHandler(
             {
                 ReplicaTelemetry.Fail("dependency_unavailable");
                 await message.Retry(stoppingToken);
-                Log(LogLevel.Error, message, startedAt, fact, outcomeName, "dependency_unavailable", "reminder schedule failed; message returned to the stream", ex, application.Facts);
+                Log(LogLevel.Error, message, startedAt, fact, outcomeName, "dependency_unavailable", "reminder schedule failed; message returned to the stream", ex, application.Facts, application.Entry);
                 return;
             }
         }
 
         await message.Accept(stoppingToken);
-        Log(LogLevel.Information, message, startedAt, fact, outcomeName, null, null, null, application.Facts);
+        Log(LogLevel.Information, message, startedAt, fact, outcomeName, null, null, null, application.Facts, application.Entry);
     }
 
     private void Log(
         LogLevel level, EventDelivery message, long startedAt, ReplicaEvent? fact,
         string outcome, string? errorCategory, string? error, Exception? exception,
-        ProducedFacts? produced = null)
+        ProducedFacts? produced = null, OrganizerEntry? entry = null)
     {
         var fields = new Dictionary<string, object>
         {
@@ -123,10 +127,28 @@ public sealed class ReplicaHandler(
             fields["occasion"] = produced.Type;
             fields["facts_created"] = produced.Facts.Created;
             fields["facts_suppressed"] = produced.Facts.Suppressed;
+            if (produced.Others.Count > 0)
+            {
+                fields["other_occasions"] = string.Join(",", produced.Others.Select(other => other.Type));
+                fields["other_facts_created"] = produced.Others.Sum(other => other.Facts.Created);
+                fields["other_facts_suppressed"] = produced.Others.Sum(other => other.Facts.Suppressed);
+            }
+
             if (produced.Withdrawn is { } withdrawn)
             {
                 fields["facts_withdrawn"] = withdrawn.Sum(facts => facts.Count);
             }
+        }
+        if (entry is not null)
+        {
+            fields["identity_id"] = entry.IdentityId;
+            fields["organizer_subscription"] = entry.Subscription switch
+            {
+                OrganizerSubscription.Subscribed => "subscribed",
+                OrganizerSubscription.AlreadySubscribed => "already_subscribed",
+                OrganizerSubscription.KeptUnsubscribed => "kept_unsubscribed",
+                _ => throw new ArgumentOutOfRangeException(nameof(entry), entry.Subscription, "unknown organizer subscription outcome"),
+            };
         }
         if (telemetry.AgeSeconds(feed.Source) is { } age)
         {

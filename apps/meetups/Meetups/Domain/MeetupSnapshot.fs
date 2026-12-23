@@ -27,7 +27,9 @@ type MeetupSnapshot =
         Id: MeetupId
         Author: PersonId
         Title: string
+        TitleEntities: TextEntity list
         Description: string
+        DescriptionEntities: TextEntity list
         Venue: string
         Kind: string
         CalendarLink: string
@@ -37,5 +39,10 @@ type MeetupSnapshot =
         Visibility: MeetupVisibility
         FirstPublishedAt: DateTimeOffset option
         ScheduledPublishAt: DateTimeOffset option
+        /// Состав организаторов в порядке вступления (ADR-076, п. 3). Автор в нём с
+        /// рождения сходки, но остаётся автором, выйдя из состава; администратор как
+        /// держатель `manage_meetups` в состав чужих сходок не записывается, пока его не
+        /// назначили явно, — в нём он только как автор сходки, которую сам завёл.
+        Organizers: PersonId list
         Version: int64
     }

@@ -38,7 +38,9 @@ let private selectAllSql =
         id AS Id,
         author AS Author,
         title AS Title,
+        title_entities AS TitleEntities,
         description AS Description,
+        description_entities AS DescriptionEntities,
         venue AS Venue,
         kind AS Kind,
         calendar_link AS CalendarLink,
@@ -47,6 +49,7 @@ let private selectAllSql =
         visibility AS Visibility,
         first_published_at AS FirstPublishedAt,
         scheduled_publish_at AS ScheduledPublishAt,
+        organizers AS Organizers,
         version AS Version,
         schedule_form AS ScheduleForm,
         schedule_precision AS SchedulePrecision,
@@ -62,6 +65,7 @@ let private visibleToViewerSql =
     WHERE (
         visibility = 'visible'
         OR author = @viewer_id
+        OR @viewer_id = ANY (organizers)
         OR @can_manage_meetups
     )
     """

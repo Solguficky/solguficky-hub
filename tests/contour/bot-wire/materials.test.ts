@@ -63,12 +63,12 @@ describe("материалы сходки", () => {
 
     await organizer.presses("✔️ Да, прикрепить");
 
-    expect(organizer.sees()).toContain("1. Программа вечера");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);
 
-    await organizer.presses("🗑 Убрать");
+    await organizer.presses("🗑");
     await organizer.presses("✔️ Да, убрать материал");
 
     expect(organizer.sees()).toContain("Пока ничего не прикреплено.");
@@ -89,10 +89,12 @@ describe("материалы сходки", () => {
     await organizer.opensLink(meetupIdFromStartLink(organizer.sees()));
     await organizer.presses("📎 Материалы (0)");
     await organizer.presses("Прикрепить материал");
-    await organizer.sendsPhoto();
-    await organizer.says("Афиша");
+    await organizer.sendsPhoto("jpeg", "Афиша");
+    // Подпись стала названием: подтверждение пришло без вопроса о названии.
+    expect(organizer.sees()).toContain("Прикрепить материал?");
+    expect(organizer.sees()).toContain("Название: Афиша");
     await organizer.presses("✔️ Да, прикрепить");
-    expect(organizer.sees()).toContain("1. Афиша");
+    expect(organizer.sees()).toContain("1. 🖼 Афиша");
 
     await organizer.presses("‹ Сходка");
 
@@ -113,7 +115,7 @@ describe("материалы сходки", () => {
 
     await organizer.presses("✔️ Да, прикрепить");
 
-    expect(organizer.sees()).toContain("1. Программа вечера");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);

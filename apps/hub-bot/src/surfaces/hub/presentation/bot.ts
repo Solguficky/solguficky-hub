@@ -121,6 +121,7 @@ import type {
   BroadcastAudience,
   ConsoleSection,
   ConsoleSort,
+  DeepLink,
   ExecuteRequest,
   ExecuteResult,
   FinalAskError,
@@ -132,9 +133,12 @@ import type {
   LotFormView,
   LotQuestion,
   LotTierView,
+  MeetupAttendeesSummary,
   MeetupAuctionView,
-  MeetupAuthor,
+  MeetupPeople,
   MeetupStateAction,
+  MeetupViewer,
+  OrganizerChange,
   PaymentTermAskError,
   PaymentTextAskError,
   Person,
@@ -165,6 +169,9 @@ import {
   type GrantRecordResult,
   type IdentityAdminResult,
   type IdentityResolver,
+  type MeetupAttendeeSearcher,
+  type MeetupAttendeeUsernameResolver,
+  type OrganizerCandidateFinder,
   type OrganizerResolver,
   type ParticipantUsernameResolver,
   type ReconsiderResult,
@@ -177,21 +184,25 @@ import {
   toResolveIdentityInput,
 } from "../identity/port.js";
 import type {
+  MeetupAttendeesSnapshot,
   MeetupMaterialSource,
   MeetupSchedule,
   MeetupSnapshot,
   MeetupSummary,
+  PendingAttendanceClaim,
 } from "../meetups/port.js";
-import type {
-  CategoryState,
-  MeetupCategory,
-  NotificationCategory,
-} from "../notifications/port.js";
+import { type FormattedText, formatting } from "../meetups/text.js";
+import type { NotificationCategory } from "../notifications/port.js";
 import {
+  parseAnnouncementHtmlPreview,
   parseAnnouncementMedia,
   parsePreviewText,
   parseStepText,
 } from "./announcement-input.js";
+import type {
+  AnnouncementPostRecord,
+  AnnouncementPostRegistry,
+} from "./announcement-posts-kv.js";
 import {
   type AuctionParents,
   createAuctionParents,
@@ -202,6 +213,33 @@ import {
   packageIdentity,
 } from "./auction-route.js";
 import { parseBroadcastPreview } from "./broadcast-input.js";
+import type { CommunityChat } from "./community-chat.js";
+import { createCommunityWhisper } from "./community-whisper.js";
+import { eventsWhisper } from "./community-whisper-events.js";
+import {
+  attachAction,
+  attachCommand,
+  attachMaterialWhisper,
+  attachWhisper,
+} from "./community-whisper-materials.js";
+import {
+  meetupsWhisper,
+  subscriptionAction,
+  subscriptionWhisper,
+} from "./community-whisper-meetups.js";
+import { type CurrentEvents, readCurrentEvents } from "./current-events.js";
+import {
+  descriptionEditText,
+  descriptionHtml,
+  descriptionLimit,
+  legacyDescription,
+  visibleDescription,
+} from "./description-markup.js";
+import {
+  dependencyCategory,
+  grpcFailureCategory,
+  unavailableCategory,
+} from "./failure-category.js";
 import { decideHubEntry, hubAccessRequest } from "./hub-entry.js";
 import {
   createLiveConsoles,
@@ -217,30 +255,79 @@ import type {
 import { parseLotPhoto } from "./lot-photo-input.js";
 import { createLotPhotos, type LotPhotos } from "./lot-photos.js";
 import {
+  createMaterialAlbums,
+  createPendingPhotoRenames,
+} from "./material-albums.js";
+import {
   isTypedText,
   type PendingMaterialSource as MaterialInputSource,
+  materialCaptionCandidate,
   materialConfirmationHtml,
   materialRefusal,
+  materialTitleLimit,
   parseMaterialConfirmation,
   parseMaterialInput,
 } from "./material-input.js";
-import { withMeetupAuthor } from "./meetup-author.js";
+import {
+  albumConfirmationHtml,
+  materialPhoto,
+  materialPhotoId,
+  nextPhotoNumber,
+  parseAlbumTitlesInput,
+  planAlbumTitles,
+} from "./material-photo.js";
+import {
+  type AnnouncementPosts,
+  announcementBodyCheck,
+  announcementFits,
+  announcementKey,
+  announcementMaterialId,
+  announcementMaterialTitle,
+  announcementPostText,
+  announcementPreview,
+  announcementPrintOfMessage,
+  communityMessageLink,
+  communityPostRef,
+  communityRightsError,
+  createAnnouncementPosts,
+  customEmojiRejected,
+  isCommunitySupergroup,
+  parseCommunityPostLink,
+  postTooLongError,
+  withCustomEmojiFallback,
+  withoutCustomEmoji,
+} from "./meetup-announcement.js";
 import {
   meetupStartLink,
   tokenToUuid,
   uuidToToken,
 } from "./meetup-deep-link.js";
+import { meetupFieldEditQuestion } from "./meetup-field-question.js";
+import {
+  canOrganizeMeetups,
+  meetupViewer,
+  withMeetupPeople,
+} from "./meetup-people.js";
 import { newLotId, newLotIdOf, newLotKey } from "./new-lot-id.js";
 import {
   renderNotification as renderOutgoingNotification,
   telegramTextLimit,
 } from "./notification-message.js";
 import {
+  announcementDeclineEditTextData,
+  announcementEditTextData,
+  announcementLinkData,
+  announcementResendConfirmData,
+  announcementResendData,
+  announcementRetryEditTextData,
+  announcementsConfirmEditTextData,
   applyData,
   auctionFaqData,
   type CallbackAction,
   type CardCursor,
   type CommunityPlace,
+  cancelAnnouncementData,
+  confirmAnnouncementData,
   consoleAnnouncementAskData,
   consoleAnnouncementData,
   consoleAskData,
@@ -286,6 +373,8 @@ import {
   lotStepModeData,
   type NewMeetupOrigin,
   type NotifiedMeetupCategory,
+  newAnnouncementData,
+  normalizedUsernamePattern,
   type PublishOrigin,
   parseCallback,
   type QuestionStep,
@@ -296,7 +385,7 @@ import {
 } from "./parse-callback.js";
 import { parseUpdate, type SectionCommand } from "./parse-update.js";
 import { parseConfirmedPrize } from "./raffle-prize-input.js";
-import { RepliedKeyboardSchema } from "./schemas.js";
+import { CallbackKeyboardSchema, RepliedKeyboardSchema } from "./schemas.js";
 import {
   administratorOutcomeScreen,
   administratorsScreen,
@@ -417,11 +506,7 @@ import {
   demoteMemberConfirmScreen,
   firstCommunityPlace,
 } from "./screens/community.js";
-import {
-  eventsScreen,
-  type HubEvent,
-  isAuctionEvent,
-} from "./screens/events.js";
+import { eventsScreen } from "./screens/events.js";
 import {
   auctionEnabledScreen,
   extensionsScreen,
@@ -457,23 +542,32 @@ import {
   confirmKeyboard,
   escapeHtml,
   exitToMeetups,
+  finishData,
   heading,
+  type MeetupHeading,
   outcomeText,
   type Parent,
   pageSize,
+  paginate,
   plural,
+  publicationData,
   readableMoment,
   refusalText,
   retryLabel,
   screenText,
+  submenuText,
+  toAttendees,
+  toAttendeesManage,
   toCard,
   toCommunity,
   toEvents,
   toExtensions,
   toManage,
   toMaterials,
+  toMeetupManage,
   toMeetups,
   toMenu,
+  toOrganizers,
   toSourceChannels,
   withNav,
 } from "./screens/kit.js";
@@ -519,21 +613,85 @@ import {
   lotSetsScreen,
 } from "./screens/lot-sets.js";
 import {
+  type MaterialsOrigin,
+  materialsAddData,
+  materialsAlbumConfirmData,
+  materialsConfirmAttachData,
+  materialsConfirmRemoveData,
+  materialsDeclineData,
+  materialsListData,
+  materialsRenameData,
+} from "./screens/materials-data.js";
+import {
+  type AnnouncementEntry,
   archiveScreen,
   cardScreen,
+  descriptionMessage,
   draftScreen,
-  editFieldsScreen,
   hiddenScreen,
   materialsScreen,
   materialTitle,
+  meetupAnnouncementScreen,
+  meetupAnnouncementsScreen,
+  meetupEditScreen,
+  meetupManageScreen,
   meetupNotificationsLabel,
+  meetupStatusScreen,
   meetupsScreen,
   meetupTitleLabel,
   publishChoiceKeyboard,
   publishConfirmScreen,
   stateConfirmScreen,
-  statusScreen,
+  toAnnouncements,
 } from "./screens/meetup.js";
+import {
+  askAttendeeSearchData,
+  askAttendeeUsernameData,
+  attendanceClaimScreen,
+  attendanceClaimTitleLabel,
+  attendeeDeclinedBySelfText,
+  attendeeSearchFailedText,
+  attendeeSearchInvalidText,
+  attendeeSearchPrompt,
+  attendeeSearchStaleText,
+  attendeesCancelledAddText,
+  attendeesManageScreen,
+  attendeesOutcomeScreen,
+  attendeesPreconditionUnknownText,
+  attendeesScreen,
+  attendeesSearchScreen,
+  attendeeUsernameFailedText,
+  attendeeUsernameInvalidText,
+  attendeeUsernamePrompt,
+  attendeeUsernameRefusalText,
+  declineClaimedAttendanceData,
+  declineStaleText,
+  filterSearchCandidates,
+  normalizeAttendeeInput,
+  normalizeTelegramUsername,
+  returnCancelledText,
+  returnUnavailableText,
+} from "./screens/meetup-attendees.js";
+import {
+  appointCancelledText,
+  appointOrganizerConfirmScreen,
+  appointOrganizerPrompt,
+  appointOrganizerRetryScreen,
+  appointPreconditionText,
+  candidateRefusalText,
+  dismissable,
+  dismissForbiddenText,
+  dismissOrganizerConfirmScreen,
+  lastOrganizerText,
+  leaveOrganizersConfirmScreen,
+  type OrganizersView,
+  organizerSearchFailedText,
+  organizersChangedText,
+  organizersConflictText,
+  organizersForbiddenText,
+  organizersOutcomeScreen,
+  organizersScreen,
+} from "./screens/meetup-organizers.js";
 import {
   type ApplicationCounts,
   canAdmitBidders,
@@ -574,14 +732,20 @@ import {
 } from "./screens/release-notes.js";
 import {
   datePresetsScreen,
+  parseTimeOfDay,
+  publishMomentTimePrompt,
+  scheduleTimePrompt,
   scheduleTypePrompt,
+  timeFormatHint,
 } from "./screens/schedule-presets.js";
 import {
   clearCallbackKeyboard,
+  isNotModified,
   ScreenDeliveryError,
   type ScreenPhoto,
   type ShownScreen,
   screenMark,
+  screenTag,
   showScreen,
 } from "./screens/show.js";
 import {
@@ -612,6 +776,9 @@ export type BotRuntime = {
     Partial<RightRecordAdministrator> &
     Partial<AdministratorManager> &
     Partial<OrganizerResolver> &
+    Partial<OrganizerCandidateFinder> &
+    Partial<MeetupAttendeeSearcher> &
+    Partial<MeetupAttendeeUsernameResolver> &
     Partial<ParticipantUsernameResolver> &
     Partial<TelegramRecipientResolver>;
   logger: Logger;
@@ -622,7 +789,7 @@ export type BotRuntime = {
   // `s_<код>`. Нет — экран отдаёт только ссылку в бот хаба.
   auctionBotUsername?: string;
   // Имя бота поддержки без «@»: «Помощь» и кадр ожидания допуска несут
-  // ссылку «Написать в поддержку ↗» (PER-625). Нет — ни ряда, ни кнопки.
+  // ссылку «Написать в поддержку» (PER-625). Нет — ни ряда, ни кнопки.
   supportBotUsername?: string;
   // Данные сборки образа (PER-736): строку версии «Помощь» показывает
   // мейнтейнеру. Нет — версия называется локальной сборкой.
@@ -630,6 +797,13 @@ export type BotRuntime = {
   // Чат медиа ботов (PER-776): своё фото или видео объявления аукциона. Нет
   // или выключен — шаг фото своего медиа не предлагает.
   mediaChat?: MediaChat;
+  // Чат сообщества (ADR-078, п. 2): допуск групп и невидимые команды. Нет —
+  // группы, как прежде, не обрабатываются, и бот ни из одной не выходит.
+  communityChat?: CommunityChat;
+  // Постоянный реестр постов анонсов (PER-926): по (чат, сообщение) хранит
+  // исходную сходку, подпись и клавиатуру. Нет — правка недоступна.
+  announcementPostsRegistry?: AnnouncementPostRegistry;
+
   // Сегодняшний день сообщества: по нему экран решает, в каком списке стоит
   // сходка, и называет год у даты. Тот же источник, что у формы.
   today?: CommunityToday;
@@ -687,11 +861,11 @@ const staleMeetupText =
   "Сейчас это действие недоступно. Открой сходку заново и проверь её состояние и название.";
 // Публикация сразу без названия: Meetups отказывает, и подтверждать нечего.
 const untitledPublishText =
-  "У сходки нет названия, а без него сходку не опубликовать. Добавь название через «Изменить» на карточке.";
+  "У сходки нет названия, а без него сходку не опубликовать. Добавь название в «Управлении» сходкой.";
 // Отложенная публикация черновика без названия (PER-457): Meetups отказывает,
 // потому что опубликовать сходку без названия нельзя и по расписанию.
 const untitledPublicationText =
-  "У сходки нет названия, а без него публикацию не назначить. Добавь название через «Изменить» на карточке.";
+  "У сходки нет названия, а без него публикацию не назначить. Добавь название в «Управлении» сходкой.";
 
 // Отказ Meetups по самой команде человеку показывается кадром, а не текстом
 // сервиса: код gRPC и текст уходят в запись границы (PER-397). FAILED_PRECONDITION —
@@ -712,7 +886,10 @@ const formPrompts: Record<FormField, string> = {
 // об этом по общему тексту сбоя.
 const conflictText =
   "Сходка уже изменилась. Твои изменения не сохранены. Проверь актуальные данные и повтори.";
-const materialForbiddenText = "Это действие доступно организатору сходки.";
+// Отказ тому, кто не ведёт эту сходку: ни организатор из её состава, ни
+// администратор (ADR-076, п. 4). Чужая скрытая сходка до него не доходит —
+// Meetups её не отдаёт, и смотрящий видит тот же кадр, что у отсутствующей.
+const organizerOnlyText = "Это действие доступно организатору сходки.";
 // Отказ сервиса по праву человек видит без имени сервиса: ему не нужно знать,
 // кто из них решал (PER-396). Смысл кадра прежний — действие не разрешено.
 const forbiddenText = "Это действие тебе недоступно.";
@@ -774,6 +951,7 @@ type ProductUseCase =
   | "manage_community"
   | "manage_notifications"
   | "send_broadcast"
+  | "announce_meetup"
   | "view_auction"
   | "enable_auction"
   | "manage_lot"
@@ -824,6 +1002,13 @@ type PendingQuestion = {
   meetupId: string;
   // Вопрос о названии новой сходки и откуда он задан (`fn`, `fg`).
   fresh?: NewMeetupOrigin;
+  // День вопроса «Ввести время» (PER-907): ответ — только `ЧЧ:ММ`, момент
+  // собирается из этого дня и ответа.
+  day?: string;
+  // Блок исходника был показан в вопросе (PER-911, PER-935). Признак едет в
+  // кнопке вопроса и переживает рестарт процесса: по нему ответ описания
+  // читается как разметка. Сам текст исходника в памяти процесса не нужен.
+  sourceShown?: true;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -840,10 +1025,34 @@ type PendingAdministrator = {
 };
 // `version` — версия карточки, с которой начато прикрепление: она доезжает до
 // кнопки подтверждения и уходит в `expected_version` (PER-393).
+// Ник назначаемого организатора сходки (PER-749): сходка едет в кнопке вопроса,
+// и ответ после рестарта находит её там же.
+type PendingOrganizer = {
+  kind: "organizer-username";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+// Поиск участника сообщества и ввод Telegram-ника для состава пришедших
+// (ADR-088, п. 3; PER-962): сходка едет в кнопке вопроса и восстанавливается
+// после рестарта процесса.
+type PendingAttendeeSearch = {
+  kind: "attendee-search";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+type PendingAttendeeUsername = {
+  kind: "attendee-username";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
 type PendingMaterialInput = {
   kind: "material-source";
   meetupId: string;
   version: number;
+  origin: MaterialsOrigin;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -851,7 +1060,30 @@ type PendingMaterialTitle = {
   kind: "material-title";
   meetupId: string;
   version: number;
+  origin: MaterialsOrigin;
   source: MaterialInputSource;
+  telegramUserId: number;
+  expiresAt: number;
+};
+
+type PendingMaterialRenameSingle = {
+  kind: "material-rename-single";
+  meetupId: string;
+  version: number;
+  origin: MaterialsOrigin;
+  materialId: string;
+  source: MaterialInputSource;
+  telegramUserId: number;
+  expiresAt: number;
+};
+
+type PendingMaterialRenameAlbum = {
+  kind: "material-rename-album";
+  meetupId: string;
+  version: number;
+  origin: MaterialsOrigin;
+  albumToken: string;
+  photoCount: number;
   telegramUserId: number;
   expiresAt: number;
 };
@@ -860,12 +1092,102 @@ type PendingPublishMoment = {
   meetupId: string;
   // Экран, с которого вопрос задан: туда возвращает «Отмена».
   origin: PublishOrigin;
+  // День вопроса «Ввести время» (PER-907): у отложенной публикации он тоже
+  // едет в кнопке вопроса, а ответ несёт только `ЧЧ:ММ`.
+  day?: string;
   telegramUserId: number;
   expiresAt: number;
 };
 // Текст рассылки ждёт ответа на вопрос, как название материала. Дальше он
 // живёт уже не здесь, а в сообщении предпросмотра: запись снимается, как только
 // кадр подтверждения отправлен.
+// Текст анонса сходки (PER-925) ждёт ответа на вопрос, как текст рассылки.
+// Дальше он живёт в сообщении предпросмотра, на которое отвечает кадр подтверждения.
+type PendingMeetupAnnouncement = {
+  kind: "meetup-announcement-body";
+  meetupId: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+// Ссылка на уже опубликованный пост приходит после неопределённого результата
+// отправки: ключ операции едет в шаге вопроса, текст — в самом ответе.
+type PendingAnnouncementLink = {
+  kind: "meetup-announcement-link";
+  meetupId: string;
+  key: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
+// Правка текста поста чата сообщества (PER-926, PER-934): материал и сходку
+// несёт кнопка предпросмотра, а текст живёт в самом сообщении предпросмотра.
+// Ревизия записи реестра и версия сходки фиксируются при входе в редактор и
+// сверяются перед предпросмотром, подтверждением и повтором.
+type PendingMeetupTextEdit = {
+  kind: "edit-material-text-body";
+  meetupId: string;
+  materialId: string;
+  seq: number;
+  version: number;
+  telegramUserId: number;
+  expiresAt: number;
+};
+// Состояние показанного предпросмотра правки. Живёт в карте вопросов под
+// номером кадра подтверждения: после рестарта его нет, и старая кнопка не
+// меняет текст поста (ревью CodeRabbit).
+// Неопределённый исход вызова: сохраняем подтверждённые текст, кнопки и
+// идентичность операции, чтобы человек явно повторил её той же кнопкой.
+// Кадры подтверждения и повтора правки лежат отдельно от общих вопросов:
+// dropOpenQuestions снимает обычные вопросы по нажатию, а эти кадры должны
+// жить до явного действия человека.
+const announcementEditFrames = new Map<string, PendingInput>();
+const editFrameLimit = 1_000;
+
+function rememberEditFrame(key: string, frame: PendingInput): void {
+  for (const [oldKey, old] of announcementEditFrames) {
+    if (old.expiresAt <= Date.now()) announcementEditFrames.delete(oldKey);
+  }
+  announcementEditFrames.delete(key);
+  announcementEditFrames.set(key, frame);
+  while (announcementEditFrames.size > editFrameLimit) {
+    const oldest = announcementEditFrames.keys().next();
+    if (oldest.done === true) break;
+    announcementEditFrames.delete(oldest.value);
+  }
+}
+
+type PendingEditTextRetry = {
+  kind: "edit-material-text-retry";
+  meetupId: string;
+  materialId: string;
+  chatId: number;
+  messageId: number;
+  body: string;
+  source: FormattedText;
+  /** Готовый HTML поста с футером: повтор не пересобирает его заново. */
+  postHtml: string;
+  /** Момент правки: тот же во всех повторах одного действия (PER-958). */
+  editedAt: number;
+  keyboard: { text: string; url: string };
+  print: string;
+  version: number;
+  seq: number;
+  telegramUserId: number;
+  expiresAt: number;
+};
+
+type PendingEditTextConfirmation = {
+  kind: "edit-material-text-confirm";
+  meetupId: string;
+  materialId: string;
+  /** Целевой пост из серверного кадра: ключ очереди правки. */
+  chatId: number;
+  messageId: number;
+  version: number;
+  seq: number;
+  print: string;
+  telegramUserId: number;
+  expiresAt: number;
+};
 type PendingBroadcastBody = {
   kind: "broadcast-body";
   audience: BroadcastAudience;
@@ -1084,10 +1406,20 @@ type HubPendingInput =
   | PendingPublishMoment
   | PendingUsername
   | PendingAdministrator
+  | PendingOrganizer
+  | PendingAttendeeSearch
+  | PendingAttendeeUsername
   | PendingChannelCode
   | PendingChannelLabel
   | PendingMaterialInput
   | PendingMaterialTitle
+  | PendingMaterialRenameSingle
+  | PendingMaterialRenameAlbum
+  | PendingMeetupAnnouncement
+  | PendingAnnouncementLink
+  | PendingMeetupTextEdit
+  | PendingEditTextConfirmation
+  | PendingEditTextRetry
   | PendingBroadcastBody
   | PendingLot
   | PendingConsoleWeek
@@ -1195,6 +1527,11 @@ type UpdateContext = ShellContext & {
   today?: CommunityToday;
   // Пояс сообщества: в нём карточка сходки называет срок торгов аукциона.
   communityTimeZone?: string;
+  // Чат сообщества задан: карточка опубликованной сходки несёт «Анонс в чат».
+  announceEnabled?: boolean;
+  // Id чата сообщества: экран материалов показывает правку только для ссылок
+  // на посты этого чата (PER-926, ревью координатора).
+  communityChatId?: number | undefined;
   // Telegram отверг карточку с постерами, и она ушла без них: причина едет в
   // запись границы, иначе деградация оператору не видна.
   postersRejected?: string;
@@ -1214,6 +1551,9 @@ type UpdateContext = ShellContext & {
   // То же у «Ставок зала» помощника (PER-565).
   liveFloors?: LiveFloors;
   liveFloorShown?: boolean;
+  // Открытые экраны привязки по нику (PER-963): список сходок и переход
+  // страницы на время жизни сообщения в памяти процесса.
+  attendanceClaimScreens?: AttendanceClaimScreens;
 };
 
 type BoundaryOutcome =
@@ -1243,14 +1583,58 @@ type BoundaryOutcome =
 export function createBot(options: BotRuntime): Bot<UpdateContext> {
   const runtime: BotRuntime = {
     ...options,
-    dispatcher: withMeetupAuthor(options.dispatcher, options.identity),
+    dispatcher: withMeetupPeople(options.dispatcher, options.identity),
   };
   const bot = createBotShell<UpdateContext>({
     token: runtime.token,
     environment: runtime.environment ?? defaultTelegramEnvironment,
     tracing: runtime.tracing,
   });
+  // Чужая группа и миграция чата сообщества дальше допуска не идут: ни
+  // память процесса, ни юзкейсы их не видят.
+  if (runtime.communityChat !== undefined) {
+    bot.use(runtime.communityChat.gate);
+    // Невидимые команды чата сообщества — шёпотом (ADR-078, п. 3; PER-683),
+    // мимо пути лички. Команда чата — запись реестра, нажатие на шёпоте —
+    // запись реестра действий (PER-686); оба идут здесь, раньше обработчиков
+    // лички. Всё остальное из чата дальше каркаса не идёт и остаётся без
+    // ответа (`update ignored`, PER-906).
+    bot.use(
+      createCommunityWhisper({
+        chatId: runtime.communityChat.chatId,
+        commands: {
+          meetups: meetupsWhisper(runtime.dispatcher),
+          events: eventsWhisper(
+            runtime.auction,
+            runtime.communityTimeZone ?? "UTC",
+          ),
+          // Без обёртки людей карточки: шёпоту прикрепления нужны снимок и
+          // отношение, а имена организаторов — лишние вызовы Identity в окне.
+          [attachCommand]: attachWhisper(
+            options.dispatcher,
+            runtime.communityChat.chatId,
+          ),
+        },
+        actions: {
+          [subscriptionAction]: subscriptionWhisper(runtime.dispatcher),
+          [attachAction]: attachMaterialWhisper(
+            options.dispatcher,
+            runtime.communityChat.chatId,
+          ),
+        },
+        identity: runtime.identity,
+        logger: runtime.logger,
+        today: runtime.today ?? utcToday,
+      }),
+    );
+  }
   const questions = new Map<string, PendingInput>();
+  // Новый процесс начинает с пустой картой кадров: старые кнопки после
+  // рестарта честно дают отказ по устаревшему предпросмотру.
+  announcementEditFrames.clear();
+  const announcementPosts = createAnnouncementPosts();
+  const materialAlbums = createMaterialAlbums();
+  const photoRenames = createPendingPhotoRenames();
   const auctionParents = runtime.auctionParents ?? createAuctionParents();
   const lotPhotos = runtime.lotPhotos ?? createLotPhotos();
   const files =
@@ -1259,6 +1643,10 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
       token: runtime.token,
       environment: runtime.environment ?? defaultTelegramEnvironment,
     });
+  // Открытые экраны привязки по нику (PER-963): до 500 сообщений, старые
+  // вытесняются; кнопка вытесненного или пережитого рестарт экрана даёт кадр
+  // устаревшего экрана, а не падение.
+  const attendanceClaimScreens: AttendanceClaimScreens = new Map();
   const albums = createSeenAlbums();
   const posts = createPublishedPosts();
   const hintedAlbums = createHintedAlbums();
@@ -1328,9 +1716,66 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
       .catch(() => {});
   }
   bot.use(async (ctx, next) => {
+    // У экранов и вопросов emoji могут быть и в шапке. Повторяем только
+    // явный отказ Telegram. Публичный пост имеет свой повтор и журнал.
+    ctx.api.config.use(async (prev, method, payload, signal) => {
+      const result = await prev(method, payload, signal);
+      if (
+        result.ok ||
+        !(screenTag in payload) ||
+        payload[screenTag] === "meetup-announcement-post" ||
+        !customEmojiRejected(result.description)
+      )
+        return result;
+      if (
+        "text" in payload &&
+        typeof payload.text === "string" &&
+        payload.text.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          { ...payload, text: withoutCustomEmoji(payload.text) },
+          signal,
+        );
+      if (
+        "caption" in payload &&
+        typeof payload.caption === "string" &&
+        payload.caption.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          { ...payload, caption: withoutCustomEmoji(payload.caption) },
+          signal,
+        );
+      if (
+        "rich_message" in payload &&
+        typeof payload.rich_message === "object" &&
+        payload.rich_message !== null &&
+        "html" in payload.rich_message &&
+        typeof payload.rich_message.html === "string" &&
+        payload.rich_message.html.includes("<tg-emoji ")
+      )
+        return prev(
+          method,
+          {
+            ...payload,
+            rich_message: {
+              ...payload.rich_message,
+              html: withoutCustomEmoji(payload.rich_message.html),
+            },
+          },
+          signal,
+        );
+      return result;
+    });
     ctx.today = runtime.today ?? utcToday;
     ctx.communityTimeZone = runtime.communityTimeZone ?? "UTC";
+    ctx.announceEnabled =
+      runtime.communityChat !== undefined &&
+      isCommunitySupergroup(runtime.communityChat.chatId);
+    ctx.communityChatId = runtime.communityChat?.chatId;
     ctx.auctionParents = auctionParents;
+    ctx.attendanceClaimScreens = attendanceClaimScreens;
     if (liveCards !== undefined) ctx.liveCards = liveCards;
     if (liveConsoles !== undefined) ctx.liveConsoles = liveConsoles;
     if (liveFloors !== undefined) ctx.liveFloors = liveFloors;
@@ -1364,9 +1809,13 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
     // Запись идёт после ответа и его не задерживает; отказ Telegram пишется в
     // лог, а вызов уходит, только когда список расходится с тем, что процесс
     // уже записал.
+    // Список по правам человека — только у его личного чата: в чате
+    // сообщества стоят невидимые команды (ADR-078), и чужой список их бы
+    // заменил.
     const person = ctx.commandsPerson;
     const chatId = ctx.chat?.id;
     if (person === undefined || chatId === undefined) return;
+    if (ctx.chat?.type !== "private") return;
     await syncCommands(
       ctx.api,
       chatId,
@@ -1384,16 +1833,27 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
     await ctx.answerCallbackQuery().catch(() => undefined);
   });
   bot.on("callback_query:data", (ctx) =>
-    handleCallback(ctx, runtime, questions, lotPhotos),
+    handleCallback(
+      ctx,
+      runtime,
+      questions,
+      announcementPosts,
+      lotPhotos,
+      materialAlbums,
+      photoRenames,
+    ),
   );
   bot.on("message", (ctx) =>
     handleMessage(
       ctx,
       runtime,
       questions,
+      announcementPosts,
       { files, albums, posts },
       lotPhotos,
       hintedAlbums,
+      materialAlbums,
+      photoRenames,
     ),
   );
   bot.catch((botError) => {
@@ -1410,9 +1870,12 @@ async function handleMessage(
   ctx: UpdateContext,
   runtime: BotRuntime,
   questions: Map<string, PendingInput>,
+  announcementPosts: AnnouncementPosts,
   photos: { files: TelegramFiles; albums: SeenAlbums; posts: PublishedPosts },
   lotPhotos: LotPhotos,
   hintedAlbums: ReturnType<typeof createHintedAlbums>,
+  materialAlbums: ReturnType<typeof createMaterialAlbums>,
+  photoRenames: ReturnType<typeof createPendingPhotoRenames>,
 ): Promise<void> {
   let outcome: BoundaryOutcome | undefined;
   let useCase: ProductUseCase | undefined;
@@ -1501,6 +1964,84 @@ async function handleMessage(
       (recovered?.askedBy === undefined
         ? undefined
         : pendingOf(recovered.step, recovered.askedBy));
+    const incomingGroup =
+      ctx.message?.forward_origin?.type === "channel"
+        ? undefined
+        : ctx.message?.media_group_id;
+    const possibleAlbumKey =
+      incomingGroup === undefined
+        ? undefined
+        : `${ctx.chat?.id}:${ctx.from?.id}:${incomingGroup}`;
+    const albumKey =
+      possibleAlbumKey !== undefined &&
+      ((pending?.kind === "material-source" &&
+        pending.telegramUserId === ctx.from?.id) ||
+        materialAlbums.has(possibleAlbumKey))
+        ? possibleAlbumKey
+        : undefined;
+    if (albumKey !== undefined) {
+      const albumContext =
+        pending?.kind === "material-source"
+          ? { meetupId: pending.meetupId, origin: pending.origin }
+          : materialAlbums.contextOf(albumKey);
+      const replyAlbumError = async (text: string): Promise<void> => {
+        if (albumContext !== undefined) {
+          await showRefusal(
+            ctx,
+            text,
+            exitToMaterials(
+              uuidToToken(albumContext.meetupId),
+              albumContext.origin,
+            ),
+            "new",
+          );
+        } else {
+          await ctx.reply(text);
+        }
+      };
+      if (
+        pending?.kind === "material-source" &&
+        storedPending === undefined &&
+        !materialAlbums.has(albumKey)
+      ) {
+        await replyAlbumError(
+          "Этот вопрос устарел после перезапуска. Открой материалы и пришли альбом заново.",
+        );
+        outcome = {
+          level: "info",
+          message: "material album question expired",
+          result: "ok",
+          use_case: "update_meetup",
+        };
+        return;
+      }
+      const state = materialAlbums.begin(albumKey, albumContext);
+      if (state !== "accepted") {
+        if (state === "late")
+          await replyAlbumError(
+            "В альбом пришла ещё фотография. Открой материалы и пришли альбом заново целиком.",
+          );
+        if (state === "late-confirmed")
+          await replyAlbumError(
+            "После подтверждения пришла ещё фотография. Открой материалы и пришли альбом заново целиком, чтобы прикрепить пропущенное.",
+          );
+        if (
+          state === "full" &&
+          incomingGroup !== undefined &&
+          hintedAlbums.first(incomingGroup)
+        )
+          await replyAlbumError(
+            "Не получилось принять альбом. Попробуй ещё раз.",
+          );
+        outcome = {
+          level: "info",
+          message: `material album ${state}`,
+          result: "ok",
+          use_case: "update_meetup",
+        };
+        return;
+      }
+    }
     if (
       replyId !== undefined &&
       pending?.kind === "publish-moment" &&
@@ -1532,10 +2073,28 @@ async function handleMessage(
         outcome = denied;
         return;
       }
+      // «Ввести время»: ответ несёт только `ЧЧ:ММ`, день выбран раньше и лежит
+      // в вопросе (PER-907). Неразобранное время переспрашивают тем же шагом.
+      let value = ctx.message.text;
+      if (pending.day !== undefined) {
+        const time = parseTimeOfDay(ctx.message.text);
+        if (time === undefined) {
+          await refuseAnswer(ctx, questions, pending, timeFormatHint, replyId);
+          outcome = {
+            level: "info",
+            message: "publish moment time rejected",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+          };
+          return;
+        }
+        value = momentOf(pending.day, time);
+      }
       const result = await runtime.dispatcher.execute({
         identity: identity.person,
         intent: "schedule-publication",
-        value: ctx.message.text,
+        value,
         meetupId: pending.meetupId,
         ...rpcCall(ctx, useCase),
       });
@@ -1565,13 +2124,495 @@ async function handleMessage(
     if (
       replyId !== undefined &&
       (pending?.kind === "material-source" ||
-        pending?.kind === "material-title")
+        pending?.kind === "material-title" ||
+        pending?.kind === "material-rename-single" ||
+        pending?.kind === "material-rename-album")
     ) {
       useCase = "update_meetup";
       if (ctx.from?.id !== pending.telegramUserId) {
         outcome = {
           level: "info",
           message: "foreign material answer ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        if (albumKey !== undefined) {
+          materialAlbums.fail(albumKey);
+          await showRefusal(
+            ctx,
+            "Альбом не принят целиком. Пришли его заново.",
+            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            "new",
+          );
+        }
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        if (albumKey !== undefined) materialAlbums.fail(albumKey);
+        outcome = denied;
+        return;
+      }
+      // Вопрос задан с карточки, где отношение уже решалось; здесь бот
+      // проверяет только право, без которого отношения нет, а саму сходку
+      // решает Meetups на команде (ADR-076, п. 4).
+      if (!canOrganizeMeetups(identity.person)) {
+        if (albumKey !== undefined) materialAlbums.fail(albumKey);
+        await answered();
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+        );
+        outcome = materialForbiddenOutcome(identity.person, pending.meetupId);
+        return;
+      }
+      const readHeading = headingReader(ctx, runtime, identity.person, useCase);
+      if (pending.kind === "material-source") {
+        const source = parseMaterialInput(ctx.message);
+        if (source === undefined) {
+          if (albumKey !== undefined) materialAlbums.fail(albumKey);
+          const refusal = materialRefusal(ctx.message);
+          await refuseAnswer(ctx, questions, pending, refusal.text, replyId);
+          outcome = {
+            level: "info",
+            message: "material source rejected",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+            message_kind: refusal.kind,
+          };
+          return;
+        }
+        const photo =
+          source.kind === "file" && source.fileKind === "photo"
+            ? materialPhoto(ctx.message)
+            : undefined;
+        if (albumKey !== undefined && photo === undefined) {
+          materialAlbums.fail(albumKey);
+          await showRefusal(
+            ctx,
+            "Альбом не принят целиком: нужны фотографии. Пришли его заново.",
+            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            "new",
+          );
+          outcome = {
+            level: "info",
+            message: "material album item rejected",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+          };
+          return;
+        }
+        if (photo !== undefined && albumKey !== undefined) {
+          const accepted = materialAlbums.finish(
+            albumKey,
+            {
+              ...photo,
+              messageId: ctx.message?.message_id ?? 0,
+              ...(ctx.message?.caption === undefined
+                ? {}
+                : { caption: ctx.message.caption }),
+            },
+            async (items) => {
+              try {
+                if (
+                  questions.get(questionKey(ctx.chat?.id, replyId)) !== pending
+                )
+                  return;
+                const current = await runtime.dispatcher.execute({
+                  identity: identity.person,
+                  intent: "view-meetup",
+                  meetupId: pending.meetupId,
+                  ...rpcCall(ctx, useCase),
+                });
+                if (current.kind !== "meetup-card") {
+                  materialAlbums.fail(albumKey);
+                  await renderMeetupCard(
+                    ctx,
+                    current,
+                    true,
+                    runtime.presentation ?? "rich",
+                  );
+                  return;
+                }
+                const existingById = new Map(
+                  current.meetup.materials.map((material) => [
+                    material.id,
+                    material.title,
+                  ]),
+                );
+                const titles = planAlbumTitles(
+                  items.map((item) => {
+                    const existingTitle = existingById.get(
+                      materialPhotoId(pending.meetupId, item.uniqueId),
+                    );
+                    return {
+                      ...(item.caption === undefined
+                        ? {}
+                        : { caption: item.caption }),
+                      ...(existingTitle === undefined ? {} : { existingTitle }),
+                    };
+                  }),
+                  nextPhotoNumber(current.meetup.materials),
+                );
+                const token = uuidToToken(createUuidV7());
+                if (
+                  !materialAlbums.put(albumKey, token, {
+                    meetup: current.meetup,
+                    meetupId: pending.meetupId,
+                    version: pending.version,
+                    origin: pending.origin,
+                    telegramUserId: pending.telegramUserId,
+                    photos: items,
+                    titles,
+                  })
+                ) {
+                  await showRefusal(
+                    ctx,
+                    "Не получилось принять альбом. Попробуй ещё раз.",
+                    exitToMaterials(
+                      uuidToToken(pending.meetupId),
+                      pending.origin,
+                    ),
+                    "new",
+                  );
+                  return;
+                }
+                await ctx.reply(
+                  albumConfirmationHtml(titles, escapeHtml, current.meetup),
+                  {
+                    ...screenMark("material-confirm"),
+                    parse_mode: "HTML",
+                    reply_markup: materialConfirmationKeyboard(
+                      pending.origin,
+                      uuidToToken(pending.meetupId),
+                      token,
+                      pending.version,
+                      source,
+                      "Изменить названия",
+                    ),
+                  },
+                );
+                await answered();
+              } catch (cause) {
+                writeBoundary(
+                  runtime.logger,
+                  ctx,
+                  unexpectedOutcome(cause, undefined, "update_meetup"),
+                );
+              }
+            },
+          );
+          if (!accepted) {
+            await showRefusal(
+              ctx,
+              "Не получилось принять альбом. Попробуй ещё раз.",
+              exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+              "new",
+            );
+          }
+          outcome = {
+            level: "info",
+            message: "material album item received",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+          };
+          return;
+        }
+        // Фото получает подпись или автоматическое имя без вопроса. Длинная
+        // подпись фото обрезается; остальные источники сохраняют вопрос при
+        // пустой или слишком длинной подписи (PER-912, PER-923).
+        const caption = materialCaptionCandidate(ctx.message);
+        if (
+          photo !== undefined &&
+          caption.title === undefined &&
+          caption.clipped === undefined
+        ) {
+          const current = await runtime.dispatcher.execute({
+            identity: identity.person,
+            intent: "view-meetup",
+            meetupId: pending.meetupId,
+            ...rpcCall(ctx, useCase),
+          });
+          if (current.kind !== "meetup-card") {
+            await renderMeetupCard(
+              ctx,
+              current,
+              true,
+              runtime.presentation ?? "rich",
+            );
+            outcome = screenBoundary(current, {
+              ok: ["meetup-card"],
+              okMessage: "material viewed",
+              rejectedMessage: "material view rejected",
+              useCase,
+              meetupId: pending.meetupId,
+            });
+            return;
+          }
+          await answered();
+          await sendMaterialConfirmation(
+            ctx,
+            current.meetup,
+            pending.meetupId,
+            pending.version,
+            `Фото ${nextPhotoNumber(current.meetup.materials)}`,
+            source,
+            pending.origin,
+            materialPhotoId(pending.meetupId, photo.uniqueId),
+          );
+          outcome = {
+            level: "info",
+            message: "material confirmation sent",
+            result: "ok",
+            use_case: useCase,
+          };
+          return;
+        }
+        if (photo !== undefined && caption.clipped !== undefined) {
+          await answered();
+          await sendMaterialConfirmation(
+            ctx,
+            await readHeading(pending.meetupId),
+            pending.meetupId,
+            pending.version,
+            caption.clipped,
+            source,
+            pending.origin,
+            materialPhotoId(pending.meetupId, photo.uniqueId),
+          );
+          outcome = {
+            level: "info",
+            message: "material confirmation sent",
+            result: "ok",
+            use_case: useCase,
+          };
+          return;
+        }
+        if (caption.title !== undefined) {
+          await answered();
+          await sendMaterialConfirmation(
+            ctx,
+            await readHeading(pending.meetupId),
+            pending.meetupId,
+            pending.version,
+            caption.title,
+            source,
+            pending.origin,
+            photo === undefined
+              ? undefined
+              : materialPhotoId(pending.meetupId, photo.uniqueId),
+          );
+          outcome = {
+            level: "info",
+            message: "material confirmation sent",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+          };
+          return;
+        }
+        const titleQuestionBase =
+          "Как назвать материал в карточке? Напиши короткое название.";
+        const titleQuestion =
+          caption.clipped === undefined
+            ? titleQuestionBase
+            : `${titleQuestionBase} Подпись: ${caption.clipped}`;
+        await askQuestion(
+          ctx,
+          questions,
+          {
+            kind: "material-title",
+            meetupId: pending.meetupId,
+            version: pending.version,
+            origin: pending.origin,
+            source,
+            telegramUserId: pending.telegramUserId,
+          },
+          submenuText(
+            "Название материала",
+            await readHeading(pending.meetupId),
+            escapeHtml(titleQuestion),
+          ),
+          replyId,
+          undefined,
+          "HTML",
+        );
+        outcome = {
+          level: "info",
+          message: "material title requested",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      if (pending.kind === "material-rename-album") {
+        const parsed = parseAlbumTitlesInput(
+          ctx.message?.text,
+          pending.photoCount,
+        );
+        if (parsed.kind === "error") {
+          if (
+            materialAlbums.peek(
+              pending.albumToken,
+              pending.meetupId,
+              pending.telegramUserId,
+            ) === undefined
+          ) {
+            await answered();
+            await showRefusal(
+              ctx,
+              "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+              exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+              "new",
+            );
+            outcome = {
+              level: "info",
+              message: "material album expired",
+              result: "ok",
+              use_case: useCase,
+              meetup_id: pending.meetupId,
+              identity_id: identity.person.identityId,
+            };
+            return;
+          }
+          await refuseAnswer(ctx, questions, pending, parsed.reason, replyId);
+          outcome = {
+            level: "info",
+            message: "material album titles rejected",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+          };
+          return;
+        }
+        const nextAlbumToken = uuidToToken(createUuidV7());
+        const updated = materialAlbums.updateTitles(
+          pending.albumToken,
+          nextAlbumToken,
+          pending.meetupId,
+          pending.telegramUserId,
+          parsed.titles,
+        );
+        await answered();
+        if (updated === undefined) {
+          await showRefusal(
+            ctx,
+            "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+            exitToMaterials(uuidToToken(pending.meetupId), pending.origin),
+            "new",
+          );
+          outcome = {
+            level: "info",
+            message: "material album expired",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+            identity_id: identity.person.identityId,
+          };
+          return;
+        }
+        await ctx.reply(
+          albumConfirmationHtml(updated.titles, escapeHtml, updated.meetup),
+          {
+            ...screenMark("material-confirm"),
+            parse_mode: "HTML",
+            reply_markup: materialConfirmationKeyboard(
+              updated.origin,
+              uuidToToken(updated.meetupId),
+              nextAlbumToken,
+              updated.version,
+              { kind: "file", fileId: "", fileKind: "photo" },
+              "Изменить названия",
+            ),
+          },
+        );
+        outcome = {
+          level: "info",
+          message: "material album titles updated",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      const title = ctx.message?.text?.trim();
+      if (
+        title === undefined ||
+        title === "" ||
+        title.length > materialTitleLimit
+      ) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          pending,
+          "Название должно быть текстом от 1 до 200 символов.",
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: "material title rejected",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      if (pending.kind === "material-rename-single") {
+        photoRenames.delete(uuidToToken(pending.materialId));
+      }
+      await answered();
+      await sendMaterialConfirmation(
+        ctx,
+        await readHeading(pending.meetupId),
+        pending.meetupId,
+        pending.version,
+        title,
+        pending.source,
+        pending.origin,
+        pending.kind === "material-rename-single"
+          ? pending.materialId
+          : undefined,
+      );
+      outcome = {
+        level: "info",
+        message: "material confirmation sent",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: pending.meetupId,
+        identity_id: identity.person.identityId,
+      };
+      return;
+    }
+    if (replyId !== undefined && pending?.kind === "meetup-announcement-body") {
+      useCase = "announce_meetup";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign meetup announcement answer ignored",
           result: "ok",
           use_case: useCase,
         };
@@ -1593,63 +2634,31 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      if (!canManageMeetups(identity.person)) {
-        await answered();
-        await showRefusal(ctx, materialForbiddenText, exitToMeetups());
-        outcome = materialForbiddenOutcome(identity.person, pending.meetupId);
-        return;
-      }
-      if (pending.kind === "material-source") {
-        const source = parseMaterialInput(ctx.message);
-        if (source === undefined) {
-          const refusal = materialRefusal(ctx.message);
-          await refuseAnswer(ctx, questions, pending, refusal.text, replyId);
-          outcome = {
-            level: "info",
-            message: "material source rejected",
-            result: "ok",
-            use_case: useCase,
-            meetup_id: pending.meetupId,
-            identity_id: identity.person.identityId,
-            message_kind: refusal.kind,
-          };
-          return;
-        }
-        await askQuestion(
-          ctx,
-          questions,
-          {
-            kind: "material-title",
-            meetupId: pending.meetupId,
-            version: pending.version,
-            source,
-            telegramUserId: pending.telegramUserId,
-          },
-          "Как назвать материал в карточке? Напиши короткое название.",
-          replyId,
-        );
-        outcome = {
-          level: "info",
-          message: "material title requested",
-          result: "ok",
-          use_case: useCase,
-          meetup_id: pending.meetupId,
-          identity_id: identity.person.identityId,
-        };
-        return;
-      }
-      const title = ctx.message?.text?.trim();
-      if (title === undefined || title === "" || title.length > 200) {
+      const checked = announcementBodyCheck(
+        ctx.message?.text ?? "",
+        ctx.message?.entities ?? [],
+      );
+      // Предел Telegram считается по самому посту: подпись и разметка занимают
+      // место сверх тела, поэтому проверяем собранный видимый текст.
+      const fits =
+        checked.kind === "ok" &&
+        announcementFits(ctx.from?.first_name ?? "Организатор", checked.html);
+      if (checked.kind !== "ok" || !fits) {
+        const reason = checked.kind === "ok" ? "too-long" : checked.kind;
         await refuseAnswer(
           ctx,
           questions,
           pending,
-          "Название должно быть текстом от 1 до 200 символов.",
+          reason === "empty"
+            ? "Анонс не может быть пустым. Нажми «Ввести заново», чтобы прислать текст ещё раз."
+            : reason === "too-long"
+              ? "Анонс с подписью не помещается в сообщение Telegram. Сократи его и нажми «Ввести заново»."
+              : "В тексте есть запрещённый символ. Нажми «Ввести заново» и пришли анонс ещё раз.",
           replyId,
         );
         outcome = {
           level: "info",
-          message: "material title rejected",
+          message: "meetup announcement body rejected",
           result: "ok",
           use_case: useCase,
           meetup_id: pending.meetupId,
@@ -1657,17 +2666,392 @@ async function handleMessage(
         };
         return;
       }
-      await answered();
-      await sendMaterialConfirmation(
+      // Версию читаем перед кадром подтверждения: она едет в кнопке, чтобы
+      // сходку, изменившуюся за время набора текста, человек выбрал заново.
+      const current = await runtime.dispatcher.execute({
+        identity: identity.person,
+        intent: "view-meetup",
+        meetupId: pending.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        await showFrame(
+          ctx,
+          "broadcast-result",
+          "Сходку не удалось перечитать. Пришли текст анонса ещё раз ответом на вопрос.",
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
+          "new",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "meetup announcement body reread",
+          rejectedMessage: "meetup announcement body reread rejected",
+          useCase,
+          meetupId: pending.meetupId,
+        });
+        return;
+      }
+      await sendAnnouncementConfirmation(
         ctx,
+        runtime,
         pending.meetupId,
-        pending.version,
-        title,
-        pending.source,
+        current.meetup.version,
+        checked.html,
+        current.meetup,
       );
+      await answered();
       outcome = {
         level: "info",
-        message: "material confirmation sent",
+        message: "meetup announcement preview sent",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: pending.meetupId,
+        identity_id: identity.person.identityId,
+      };
+      return;
+    }
+    if (replyId !== undefined && pending?.kind === "edit-material-text-body") {
+      useCase = "announce_meetup";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign material text edit answer ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        outcome = denied;
+        return;
+      }
+      const target = await resolveEditTextTarget(
+        ctx,
+        runtime,
+        identity.person,
+        useCase,
+        {
+          token: uuidToToken(pending.meetupId),
+          materialToken: uuidToToken(pending.materialId),
+        },
+      );
+      if (target.kind === "denied") {
+        outcome = target.outcome;
+        return;
+      }
+      if (
+        target.seq !== pending.seq ||
+        target.meetup.version !== pending.version
+      ) {
+        await showRefusal(
+          ctx,
+          "Пост или сходка изменились, пока ты готовил правку. Открой свежий пост и начни правку заново.",
+          exitToFreshAnnouncementPost({
+            token: uuidToToken(pending.meetupId),
+            materialToken: uuidToToken(pending.materialId),
+            postUrl: communityMessageLink(
+              target.ref.chatId,
+              target.ref.messageId,
+            ),
+          }),
+          "new",
+        );
+        await answered();
+        outcome = {
+          level: "info",
+          message: "material text edit session conflict",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      const checked = announcementBodyCheck(
+        ctx.message?.text ?? "",
+        ctx.message?.entities ?? [],
+      );
+      // Предел считается по исходной подписи из реестра, а не по имени того,
+      // кто сейчас правит текст (PER-926, ревью координатора), и с пометкой
+      // обновления в футере (PER-958). Итоговый момент правки фиксируется на
+      // подтверждении, а здесь проверяется тот же предел.
+      const footerOptions = {
+        editedAt: (runtime.now ?? Date.now)(),
+        timeZone: runtime.communityTimeZone ?? "UTC",
+        today: communityToday(ctx),
+      };
+      const fits =
+        checked.kind === "ok" &&
+        announcementFits(target.record.signature, checked.html, footerOptions);
+      if (checked.kind !== "ok" || !fits) {
+        const reason = checked.kind === "ok" ? "too-long" : checked.kind;
+        await refuseAnswer(
+          ctx,
+          questions,
+          pending,
+          reason === "empty"
+            ? "Текст анонса не может быть пустым. Нажми «Ввести заново» и пришли новый текст."
+            : reason === "too-long"
+              ? "Текст с подписью не помещается в сообщение Telegram. Сократи его и нажми «Ввести заново»."
+              : "В тексте есть запрещённый символ. Нажми «Ввести заново» и пришли текст ещё раз.",
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: "material text edit body rejected",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      const preview = await withCustomEmojiFallback(
+        checked.html,
+        (html) => ctx.reply(html, { parse_mode: "HTML" }),
+        announceCustomEmojiFallback(runtime, "edit preview"),
+      );
+      const token = uuidToToken(pending.meetupId);
+      const materialToken = uuidToToken(pending.materialId);
+      const print = announcementPrintOfMessage(preview.value, preview.html);
+      const confirmation = await ctx.reply(
+        [
+          submenuText("Изменить текст анонса?", target.meetup),
+          "",
+          escapeHtml(
+            "Выше — новый текст поста. Бот заменит его в чате сообщества на месте, сохранив исходные подпись и кнопку, и новый пост не опубликует.",
+          ),
+        ].join("\n"),
+        {
+          reply_parameters: { message_id: preview.value.message_id },
+          parse_mode: "HTML",
+          ...screenMark("meetup-text-edit-confirm"),
+          reply_markup: confirmKeyboard({
+            yes: "Да, изменить текст",
+            yesData: announcementsConfirmEditTextData(
+              token,
+              materialToken,
+              print,
+              target.meetup.version,
+            ),
+            noData: announcementDeclineEditTextData(token, materialToken),
+            irreversible: false,
+          }),
+        },
+      );
+      rememberEditFrame(
+        questionKey(ctx.chat?.id ?? 0, confirmation.message_id),
+        {
+          kind: "edit-material-text-confirm",
+          meetupId: pending.meetupId,
+          materialId: pending.materialId,
+          chatId: target.ref.chatId,
+          messageId: target.ref.messageId,
+          version: target.meetup.version,
+          seq: target.seq,
+          print,
+          telegramUserId: ctx.from?.id ?? 0,
+          expiresAt: Date.now() + questionTtlMs,
+        },
+      );
+      await answered();
+      outcome = {
+        level: "info",
+        message: "material text edit preview sent",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: pending.meetupId,
+        identity_id: identity.person.identityId,
+      };
+      return;
+    }
+    if (replyId !== undefined && pending?.kind === "meetup-announcement-link") {
+      useCase = "announce_meetup";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign meetup announcement link ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        outcome = denied;
+        return;
+      }
+      const chat = runtime.communityChat;
+      const stored = announcementPosts.unknown(pending.key);
+      if (
+        chat === undefined ||
+        !isCommunitySupergroup(chat.chatId) ||
+        stored === undefined
+      ) {
+        await showRefusal(
+          ctx,
+          "Операция больше недоступна. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement link operation stale",
+          result: "ok",
+          use_case: useCase,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      // Источник ссылки и чат обязаны совпадать с чатом сообщества, иначе
+      // материалом стала бы ссылка на чужой пост (ADR-087, п. 4).
+      const messageId = parseCommunityPostLink(
+        ctx.message?.text ?? "",
+        chat.chatId,
+      );
+      if (messageId === undefined) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          pending,
+          "Нужна ссылка на пост этого чата вида https://t.me/c/…",
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement link rejected",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const current = await runtime.dispatcher.execute({
+        identity: identity.person,
+        intent: "view-meetup",
+        meetupId: pending.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        await showFrame(
+          ctx,
+          "broadcast-result",
+          "Сходку не удалось перечитать. Пришли ссылку ещё раз ответом на вопрос.",
+          exitToAnnouncements(uuidToToken(pending.meetupId)),
+          "new",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "meetup announcement link reread",
+          rejectedMessage: "meetup announcement link reread rejected",
+          useCase,
+          meetupId: pending.meetupId,
+        });
+        return;
+      }
+      if (
+        current.viewer?.manages !== true ||
+        current.meetup.visibility !== "visible" ||
+        current.meetup.lifecycle === "cancelled"
+      ) {
+        await showRefusal(
+          ctx,
+          "Материалы этой сходки сейчас править нельзя.",
+          current.viewer?.manages === true
+            ? exitToAnnouncements(uuidToToken(pending.meetupId))
+            : exitToCard(uuidToToken(pending.meetupId)),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement link rejected by rights",
+          result: "ok",
+          use_case: useCase,
+          identity_id: identity.person.identityId,
+        };
+        return;
+      }
+      const materialId = announcementMaterialId(pending.meetupId, pending.key);
+      const result = await runtime.dispatcher.execute({
+        identity: identity.person,
+        intent: "attach-material",
+        meetupId: pending.meetupId,
+        material: {
+          id: materialId,
+          title: announcementMaterialTitle({
+            publishedAt: stored.publishedAt ?? (runtime.now ?? Date.now)(),
+            preview: announcementPreview(stored.body),
+            timeZone: runtime.communityTimeZone ?? "UTC",
+            today: communityToday(ctx),
+          }),
+          source: {
+            kind: "message-link",
+            url: communityMessageLink(chat.chatId, messageId),
+          },
+        },
+        expectedVersion: current.meetup.version,
+        ...afterTelegram(rpcCall(ctx, useCase)),
+      });
+      const attached =
+        result.kind === "material-attached" ||
+        (result.kind === "conflict" &&
+          result.meetup.materials.some(
+            (material) => material.id === materialId,
+          ));
+      if (!attached) {
+        // Запись остаётся неопределённой: "Да, повторить" не сможет записать
+        // материал по этому ключу, поэтому предлагаем проверку чата и ссылку.
+        await showScreen(
+          ctx,
+          announcementUnknownScreen({
+            token: uuidToToken(pending.meetupId),
+            key: pending.key,
+          }),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcement link material failed",
+          result: "error",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+          identity_id: identity.person.identityId,
+          error_category: "dependency_unavailable",
+          error: result.kind,
+        };
+        return;
+      }
+      announcementPosts.remember(pending.key, messageId);
+      await answered();
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText(
+          "Пост из чата добавлен в «Материалы» сходки. Новый пост не публиковался.",
+        ),
+        keyboard: exitToAnnouncements(uuidToToken(pending.meetupId)),
+        format: "HTML",
+      });
+      outcome = {
+        level: "info",
+        message: "meetup announcement linked by user",
         result: "ok",
         use_case: useCase,
         meetup_id: pending.meetupId,
@@ -1705,7 +3089,7 @@ async function handleMessage(
         outcome = denied;
         return;
       }
-      if (!canManageMeetups(identity.person)) {
+      if (!mayBroadcast(audience, identity.person)) {
         await answered();
         await showRefusal(
           ctx,
@@ -2454,6 +3838,583 @@ async function handleMessage(
       };
       return;
     }
+    // Ник назначаемого организатора сходки (PER-749; ADR-076 п. 7, дополнение
+    // 2026-11-13): Identity находит человека только читая, профиль постороннему
+    // не заводится. Отказ по нику — свой кадр с «Ввести заново», найденный —
+    // подтверждение, в «Да» которого едет его идентификатор, а назначает нажатие.
+    if (
+      replyId !== undefined &&
+      pending?.kind === "organizer-username" &&
+      ctx.message?.text !== undefined
+    ) {
+      useCase = "update_meetup";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign form answer ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        outcome = denied;
+        return;
+      }
+      const person = identity.person;
+      const token = uuidToToken(pending.meetupId);
+      if (!canOrganizeMeetups(person)) {
+        await answered();
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      const username = appointUsername(ctx.message.text);
+      if (username === undefined) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          "Это не похоже на ник Telegram. Ник присылают с @ или без.",
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: "organizer username rejected",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const found =
+        runtime.identity.findOrganizerCandidate === undefined
+          ? {
+              kind: "unavailable" as const,
+              cause: new Error("organizer search is not configured"),
+            }
+          : await runtime.identity.findOrganizerCandidate(
+              person,
+              username,
+              rpcCall(ctx, useCase),
+            );
+      // `invalid` — Identity не разобрал ник, который бот уже проверил, или
+      // метода у неё ещё нет (бот выложен раньше): это сбой, а не отказ по
+      // нику. Ответ получает «Ввести заново», а не тупик: тот же ник можно
+      // прислать, когда Identity ответит.
+      if (found.kind === "unavailable" || found.kind === "invalid") {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          organizerSearchFailedText,
+          replyId,
+        );
+        outcome = {
+          level: "error",
+          message: "organizer search failed",
+          result: "error",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+          error_category:
+            found.kind === "invalid" ? "invariant" : "dependency_unavailable",
+          error:
+            found.kind === "invalid"
+              ? "identity_rejected_request"
+              : errorText(found.cause),
+        };
+        return;
+      }
+      await answered();
+      if (found.kind === "forbidden") {
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      if (found.kind !== "ok") {
+        // Отказ по нику — штатный ответ Identity, а не сбой.
+        await showScreen(ctx, {
+          ...appointOrganizerRetryScreen(
+            candidateRefusalText(found),
+            `@${username}`,
+            token,
+          ),
+          delivery: "new",
+        });
+        outcome = {
+          level: "info",
+          message: "organizer candidate refused",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId: pending.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        ctx.fresh = true;
+        await renderMeetupCard(
+          ctx,
+          current,
+          true,
+          runtime.presentation ?? "rich",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "organizer appointment asked",
+          rejectedMessage: "organizer appointment rejected",
+          useCase,
+          meetupId: pending.meetupId,
+        });
+        return;
+      }
+      await showScreen(ctx, {
+        ...appointOrganizerConfirmScreen(
+          current.meetup,
+          found.value,
+          found.value.identityId === person.identityId,
+        ),
+        delivery: "new",
+      });
+      outcome = {
+        level: "info",
+        message: "organizer appointment asked",
+        result: "ok",
+        use_case: useCase,
+        identity_id: person.identityId,
+        meetup_id: pending.meetupId,
+      };
+      return;
+    }
+    if (
+      replyId !== undefined &&
+      (pending?.kind === "attendee-search" ||
+        pending?.kind === "attendee-username") &&
+      ctx.message?.text !== undefined
+    ) {
+      useCase = "update_meetup";
+      const isSearch = pending.kind === "attendee-search";
+      if (ctx.from?.id !== pending.telegramUserId) {
+        outcome = {
+          level: "info",
+          message: "foreign form answer ignored",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const identity = await resolvePerson(ctx, runtime, useCase);
+      if (identity.kind === "failed") {
+        outcome = identity.outcome;
+        return;
+      }
+      const denied = await denyHubAccessIfNeeded(
+        ctx,
+        runtime,
+        identity,
+        useCase,
+        false,
+      );
+      if (denied !== undefined) {
+        outcome = denied;
+        return;
+      }
+      const person = identity.person;
+      const token = uuidToToken(pending.meetupId);
+      if (!canOrganizeMeetups(person)) {
+        await answered();
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      const input = normalizeAttendeeInput(ctx.message.text);
+      if (input === undefined) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          isSearch ? attendeeSearchInvalidText : attendeeUsernameInvalidText,
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: isSearch
+            ? "attendee search query rejected"
+            : "attendee username rejected",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup-attendees",
+        meetupId: pending.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+        if (current.kind === "meetup-not-found") {
+          await answered();
+          ctx.fresh = true;
+          await renderMeetupCard(
+            ctx,
+            current,
+            true,
+            runtime.presentation ?? "rich",
+          );
+        } else if (
+          current.kind === "dependency-rejected" &&
+          current.reason === "forbidden"
+        ) {
+          await answered();
+          await showRefusal(
+            ctx,
+            organizersForbiddenText,
+            exitToCard(token),
+            "new",
+          );
+        } else {
+          await refuseAnswer(
+            ctx,
+            questions,
+            bodyOf(pending),
+            isSearch ? attendeeSearchFailedText : attendeeUsernameFailedText,
+            replyId,
+          );
+        }
+        outcome = screenBoundary(current, {
+          ok: ["meetup-attendees"],
+          okMessage: isSearch
+            ? "attendee search loaded"
+            : "attendee username loaded",
+          rejectedMessage: isSearch
+            ? "attendee search rejected"
+            : "attendee username rejected",
+          useCase,
+          meetupId: pending.meetupId,
+        });
+        return;
+      }
+      if (!meetupViewer(person, current.meetup).manages) {
+        await answered();
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      if (current.meetup.lifecycle === "cancelled") {
+        await answered();
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(token),
+          }),
+          delivery: "new",
+        });
+        outcome = organizersRejectedOutcome(
+          person,
+          pending.meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+        return;
+      }
+      if (isSearch) {
+        const found =
+          runtime.identity.searchCommunityMembers === undefined
+            ? {
+                kind: "unavailable" as const,
+                cause: new Error("community member search is not configured"),
+              }
+            : await runtime.identity.searchCommunityMembers(
+                person,
+                input,
+                rpcCall(ctx, useCase),
+              );
+        if (found.kind === "unavailable" || found.kind === "invalid") {
+          await refuseAnswer(
+            ctx,
+            questions,
+            bodyOf(pending),
+            attendeeSearchFailedText,
+            replyId,
+          );
+          outcome = {
+            level: "error",
+            message: "attendee search failed",
+            result: "error",
+            use_case: useCase,
+            identity_id: person.identityId,
+            meetup_id: pending.meetupId,
+            error_category:
+              found.kind === "invalid" ? "invariant" : "dependency_unavailable",
+            error:
+              found.kind === "invalid"
+                ? "identity_rejected_request"
+                : errorText(found.cause),
+          };
+          return;
+        }
+        await answered();
+        if (found.kind === "forbidden") {
+          await showRefusal(
+            ctx,
+            organizersForbiddenText,
+            exitToCard(token),
+            "new",
+          );
+          outcome = organizersForbiddenOutcome(
+            person,
+            pending.meetupId,
+            useCase,
+          );
+          return;
+        }
+        const filtered = filterSearchCandidates(
+          found.matches,
+          new Set(current.attendees.identityIds),
+        );
+        if (filtered.candidates.length === 0) {
+          const emptyOutcome =
+            filtered.ambiguousCount > 0
+              ? `Ник не определяет человека. По запросу «${input}» нашлись несколько профилей с одинаковым ником — попроси человека написать боту и попробуй снова.`
+              : filtered.alreadyCount > 0
+                ? `Никого нового не нашлось. По запросу «${input}» нашлись только участники, которые уже есть в составе.`
+                : `Никого не нашлось. По запросу «${input}» среди участников сообщества совпадений нет — попробуй другой запрос или добавь человека по нику.`;
+          await showScreen(ctx, {
+            ...attendeesOutcomeScreen({
+              outcome: emptyOutcome,
+              subject: meetupTitleLabel(current.meetup.title),
+              parent: toAttendeesManage(token),
+              action: {
+                label: "Искать снова",
+                data: askAttendeeSearchData(token),
+              },
+              secondaryAction: {
+                label: "Добавить по нику",
+                data: askAttendeeUsernameData(token),
+              },
+            }),
+            delivery: "new",
+          });
+        } else {
+          await showScreen(ctx, {
+            ...attendeesSearchScreen({
+              meetup: current.meetup,
+              query: input,
+              candidates: filtered.candidates,
+              ambiguousSkipped: filtered.ambiguousCount > 0,
+            }),
+            delivery: "new",
+          });
+        }
+        outcome = {
+          level: "info",
+          message: "attendee search shown",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const found =
+        runtime.identity.resolveAttendeeByUsername === undefined
+          ? {
+              kind: "unavailable" as const,
+              cause: new Error("attendee username lookup is not configured"),
+            }
+          : await runtime.identity.resolveAttendeeByUsername(
+              person,
+              input,
+              rpcCall(ctx, useCase),
+            );
+      if (found.kind === "unavailable" || found.kind === "invalid") {
+        await refuseAnswer(
+          ctx,
+          questions,
+          bodyOf(pending),
+          attendeeUsernameFailedText,
+          replyId,
+        );
+        outcome = {
+          level: "error",
+          message: "attendee username lookup failed",
+          result: "error",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+          error_category:
+            found.kind === "invalid" ? "invariant" : "dependency_unavailable",
+          error:
+            found.kind === "invalid"
+              ? "identity_rejected_request"
+              : errorText(found.cause),
+        };
+        return;
+      }
+      await answered();
+      if (found.kind === "forbidden") {
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(token),
+          "new",
+        );
+        outcome = organizersForbiddenOutcome(person, pending.meetupId, useCase);
+        return;
+      }
+      if (found.kind !== "bound" && found.kind !== "unbound") {
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome: attendeeUsernameRefusalText(found),
+            subject: `@${input}`,
+            parent: toAttendeesManage(token),
+            action: {
+              label: "Ввести заново",
+              data: askAttendeeUsernameData(token),
+            },
+          }),
+          delivery: "new",
+        });
+        outcome = {
+          level: "info",
+          message: "attendee username refused",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
+      const added = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "add-meetup-attendee",
+        meetupId: pending.meetupId,
+        target:
+          found.kind === "bound"
+            ? {
+                kind: "bound",
+                identityId: found.identityId,
+                currentNormalizedUsername: found.normalizedUsername,
+              }
+            : {
+                kind: "unbound",
+                normalizedUsername: found.normalizedUsername,
+              },
+        ...rpcCall(ctx, useCase),
+      });
+      if (added.kind === "meetup-attendees") {
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome:
+              found.kind === "bound"
+                ? "Участник добавлен в состав. Ник совпал с профилем участника сообщества — строка сразу привязана."
+                : "Человек добавлен по нику. Когда он откроет бот сообщества, строка привяжется к его профилю.",
+            subject: `@${found.normalizedUsername}`,
+            parent: toAttendeesManage(token),
+            action: {
+              label: "Добавить ещё по нику",
+              data: askAttendeeUsernameData(token),
+            },
+          }),
+          delivery: "new",
+        });
+      } else if (
+        added.kind === "dependency-rejected" &&
+        added.reason === "invalid" &&
+        added.precondition === true
+      ) {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          pending.meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(ctx, {
+          ...attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? attendeesCancelledAddText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : attendeeDeclinedBySelfText,
+            subject: `@${found.normalizedUsername}`,
+            parent: toAttendeesManage(token),
+            ...(lifecycle === "cancelled"
+              ? {}
+              : {
+                  action: {
+                    label: "Ввести заново",
+                    data: askAttendeeUsernameData(token),
+                  },
+                }),
+          }),
+          delivery: "new",
+        });
+      } else {
+        ctx.fresh = true;
+        await renderAttendeesFailure(
+          ctx,
+          runtime,
+          added,
+          token,
+          toAttendeesManage(token),
+        );
+      }
+      outcome = screenBoundary(added, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee added by username",
+        rejectedMessage: "attendee add by username rejected",
+        useCase,
+        meetupId: pending.meetupId,
+      });
+      return;
+    }
     if (
       replyId !== undefined &&
       pending !== undefined &&
@@ -2539,12 +4500,57 @@ async function handleMessage(
         outcome = denied;
         return;
       }
+      const description = pending.field === "description";
+      // «Ввести время»: ответ — только время выбранного дня (PER-907), момент
+      // собирается здесь и уходит форме в том же виде, что и написанный текст.
+      let value = ctx.message.text;
+      // Ответ на старый вопрос с исходником ещё может прийти после выкладки.
+      const legacy =
+        description && pending.sourceShown === true
+          ? legacyDescription(descriptionEditText(value, ctx.message.entities))
+          : undefined;
+      if (legacy !== undefined) value = legacy.text;
+      else if (pending.day !== undefined) {
+        const time = parseTimeOfDay(ctx.message.text);
+        if (time === undefined) {
+          await refuseAnswer(ctx, questions, pending, timeFormatHint, replyId);
+          outcome = {
+            level: "info",
+            message: "meetup time rejected",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: pending.meetupId,
+          };
+          return;
+        }
+        value = momentOf(pending.day, time);
+      }
+      if (description && [...value].length > descriptionLimit) {
+        await refuseAnswer(
+          ctx,
+          questions,
+          pending,
+          `Описание длиннее ${descriptionLimit} знаков. Сократи его и пришли ещё раз.`,
+          replyId,
+        );
+        outcome = {
+          level: "info",
+          message: "meetup description too long",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: pending.meetupId,
+        };
+        return;
+      }
       const result = await runtime.dispatcher.execute({
         identity: identity.person,
         intent:
           pending.mode === "edit" ? "update-meetup-field" : "set-meetup-field",
         field: pending.field,
-        value: ctx.message.text,
+        value,
+        ...(description || pending.field === "title"
+          ? { entities: legacy?.entities ?? formatting(ctx.message.entities) }
+          : {}),
         meetupId: pending.meetupId,
         ...(pending.fresh === undefined ? {} : { fresh: true as const }),
         ...rpcCall(ctx, useCase),
@@ -2554,7 +4560,7 @@ async function handleMessage(
         result,
         questions,
         runtime.presentation ?? "rich",
-        "status",
+        pending.mode === "edit" ? "publication" : "draft",
         pending.fresh,
       );
       await answered(result);
@@ -2585,6 +4591,9 @@ async function handleMessage(
       (pending.kind === "meetup" ||
         pending.kind === "allowed-username" ||
         pending.kind === "administrator-username" ||
+        pending.kind === "organizer-username" ||
+        pending.kind === "attendee-search" ||
+        pending.kind === "attendee-username" ||
         pending.kind === "channel-code" ||
         pending.kind === "channel-label" ||
         pending.kind === "publish-moment" ||
@@ -2657,22 +4666,36 @@ async function handleMessage(
       useCase =
         askedStep?.kind === "channel-label"
           ? "manage_community"
-          : "create_meetup";
+          : askedStep?.kind === "material-text"
+            ? "announce_meetup"
+            : "create_meetup";
       // Название материала по кнопке вопроса не восстановить — источник файла
       // жил в памяти процесса. Выход ведёт к материалам той же сходки.
       // Подпись канала — тоже: код, к которому она относится, жил в памяти.
+      // Сеанс правки анонса — тоже: ревизия поста жила в памяти (PER-934).
       await showRefusal(
         ctx,
         askedStep?.kind === "material-title"
           ? "Этот вопрос уже устарел. Прикрепи материал заново."
           : askedStep?.kind === "channel-label"
             ? "Этот вопрос уже устарел. Заведи канал заново."
-            : "Этот вопрос уже устарел. Открой раздел заново и повтори действие.",
-        askedStep?.kind === "material-title"
-          ? withNav(new InlineKeyboard(), toMaterials(askedStep.token))
-          : askedStep?.kind === "channel-label"
-            ? withNav(new InlineKeyboard(), toSourceChannels)
-            : exitToMeetups(),
+            : askedStep?.kind === "material-text"
+              ? "Этот сеанс правки устарел. Открой пост и начни правку заново."
+              : "Этот вопрос уже устарел. Открой раздел заново и повтори действие.",
+        askedStep?.kind === "material-source" ||
+          askedStep?.kind === "material-title"
+          ? withNav(
+              new InlineKeyboard(),
+              toMaterials(askedStep.token, askedStep.origin),
+            )
+          : askedStep?.kind === "material-text"
+            ? exitToFreshAnnouncementPost({
+                token: askedStep.token,
+                materialToken: askedStep.materialToken,
+              })
+            : askedStep?.kind === "channel-label"
+              ? withNav(new InlineKeyboard(), toSourceChannels)
+              : exitToMeetups(),
       );
       outcome = {
         level: "info",
@@ -2761,6 +4784,18 @@ async function handleMessage(
       return;
     }
     const person = identity.person;
+    const claimed = await claimAttendanceOnEntry(
+      ctx,
+      runtime,
+      person,
+      parsed.telegramUsername,
+      startContinueTarget(deepLink),
+      useCase,
+    );
+    if (claimed !== undefined) {
+      outcome = claimed;
+      return;
+    }
     if (deepLink?.kind === "meetup") {
       const result = await runtime.dispatcher.execute({
         identity: person,
@@ -2773,7 +4808,6 @@ async function handleMessage(
         result,
         false,
         runtime.presentation ?? "rich",
-        canManageMeetups(person),
       );
       outcome = screenBoundary(result, {
         ok: ["meetup-card"],
@@ -2781,6 +4815,14 @@ async function handleMessage(
         rejectedMessage: "meetup card rejected",
         useCase,
       });
+    } else if (deepLink?.kind === "meetups") {
+      // Вход в «Сходки» из шёпота чата сообщества (PER-683): тот же раздел,
+      // что у команды `/meetups`, новым сообщением.
+      outcome = await openNavScreen(ctx, runtime, person, "hub", useCase);
+    } else if (deepLink?.kind === "events") {
+      // Вход в «События» из шёпота `/events` (PER-884): тот же раздел, что у
+      // команды `/events`, новым сообщением.
+      outcome = await openEvents(ctx, runtime, person, useCase);
     } else {
       // Вход без ссылки на сходку открывает корневое меню: из него видно
       // всё, что доступно человеку (PER-592).
@@ -2805,11 +4847,31 @@ async function handleMessage(
   }
 }
 
+function headingReader(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  identity: Person,
+  useCase: ProductUseCase,
+) {
+  return async (meetupId: string): Promise<MeetupHeading> => {
+    const result = await runtime.dispatcher.execute({
+      identity,
+      intent: "view-meetup",
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    return result.kind === "meetup-card" ? result.meetup : { title: "Сходка" };
+  };
+}
+
 async function handleCallback(
   ctx: UpdateContext,
   runtime: BotRuntime,
   questions: Map<string, PendingInput>,
+  announcementPosts: AnnouncementPosts,
   lotPhotos: LotPhotos,
+  materialAlbums: ReturnType<typeof createMaterialAlbums>,
+  photoRenames: ReturnType<typeof createPendingPhotoRenames>,
 ): Promise<void> {
   let outcome: BoundaryOutcome | undefined;
   let useCase: ProductUseCase | undefined;
@@ -2967,6 +5029,7 @@ async function handleCallback(
       return;
     }
     const person = identity.person;
+    const readHeading = headingReader(ctx, runtime, person, useCase);
     // Вход в управление и его пункты бот показывает по правам (ADR-064,
     // пункт 6), но старая кнопка остаётся в чате, а нажатие можно подделать.
     // Меню сервиса за собой не имеет, а вопрос отказал бы лишь после набора
@@ -3289,8 +5352,8 @@ async function handleCallback(
       if (material === undefined || material.source.kind !== "file") {
         await showRefusal(
           ctx,
-          "Материал больше не найден. Открой актуальную карточку сходки.",
-          exitToCard(action.token),
+          "Материал больше не найден. Открой актуальные материалы сходки.",
+          exitToMaterials(action.token, action.origin),
         );
         outcome = {
           level: "warn",
@@ -3309,12 +5372,13 @@ async function handleCallback(
         material.source,
         material.title,
         action.token,
+        action.origin,
       );
       if (delivery.kind === "failed") {
         await showRefusal(
           ctx,
           "Не получилось показать материал. Возможно, файл больше недоступен или Telegram временно не отвечает.",
-          exitToCard(action.token),
+          exitToMaterials(action.token, action.origin),
         );
         outcome = unexpectedOutcome(
           delivery.cause,
@@ -3335,16 +5399,377 @@ async function handleCallback(
       };
       return;
     }
+    if (action.kind === "rename-pending-material") {
+      const meetupId = tokenToUuid(action.token);
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
+      const userId = ctx.from?.id ?? 0;
+      const album = materialAlbums.peek(action.materialToken, meetupId, userId);
+      if (album !== undefined) {
+        const currentList = album.titles.join("\n");
+        await askQuestion(
+          ctx,
+          questions,
+          {
+            kind: "material-rename-album",
+            meetupId,
+            version: album.version,
+            origin: album.origin,
+            albumToken: action.materialToken,
+            photoCount: album.photos.length,
+            telegramUserId: userId,
+          },
+          submenuText(
+            "Названия фото",
+            album.meetup,
+            `Сейчас названия такие:\n<pre>${escapeHtml(currentList)}</pre>\n\nНапиши 1 строку — она станет основой («Название (1)», «Название (2)», …) — или ровно ${album.photos.length} строк через перенос, по одной на каждое фото.`,
+          ),
+          undefined,
+          undefined,
+          "HTML",
+        );
+        outcome = {
+          level: "info",
+          message: "material album titles requested",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+        };
+        return;
+      }
+      const parsedSingle = parseMaterialConfirmation(
+        ctx.callbackQuery?.message,
+      );
+      const cachedSingle = photoRenames.peek(
+        action.materialToken,
+        meetupId,
+        userId,
+      );
+      const single =
+        parsedSingle !== undefined
+          ? {
+              meetupId,
+              version: action.version,
+              origin: action.origin,
+              materialId: tokenToUuid(action.materialToken),
+              source: parsedSingle.source,
+              title: parsedSingle.title,
+              telegramUserId: userId,
+            }
+          : cachedSingle;
+      if (single === undefined) {
+        await showRefusal(
+          ctx,
+          "Этот экран прикрепления устарел. Начни действие заново из материалов сходки.",
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = {
+          level: "info",
+          message: "material rename expired",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+        };
+        return;
+      }
+      photoRenames.put(action.materialToken, single);
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind: "material-rename-single",
+          meetupId: single.meetupId,
+          version: single.version,
+          origin: single.origin,
+          materialId: single.materialId,
+          source: single.source,
+          telegramUserId: userId,
+        },
+        submenuText(
+          "Название фото",
+          await readHeading(meetupId),
+          `Как назвать фото в карточке? Сейчас: <code>${escapeHtml(single.title)}</code>. Напиши новое название (до 200 символов).`,
+        ),
+        undefined,
+        undefined,
+        "HTML",
+      );
+      outcome = {
+        level: "info",
+        message: "material photo title requested",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "material-album-confirm") {
+      const meetupId = tokenToUuid(action.token);
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
+      const album = materialAlbums.peek(
+        action.materialToken,
+        meetupId,
+        ctx.from?.id ?? 0,
+      );
+      if (album === undefined) {
+        await showRefusal(
+          ctx,
+          "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = {
+          level: "info",
+          message: "material album expired",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      await showScreen(ctx, {
+        id: "material-confirm",
+        text: albumConfirmationHtml(album.titles, escapeHtml, album.meetup),
+        keyboard: materialConfirmationKeyboard(
+          album.origin,
+          uuidToToken(meetupId),
+          action.materialToken,
+          album.version,
+          { kind: "file", fileId: "", fileKind: "photo" },
+          "Изменить названия",
+        ),
+        format: "HTML",
+      });
+      outcome = {
+        level: "info",
+        message: "material album confirmation shown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
     if (action.kind === "confirm-attach-material") {
       const meetupId = tokenToUuid(action.token);
+      const callbackMessage = ctx.callbackQuery?.message;
+      if (
+        callbackMessage !== undefined &&
+        "text" in callbackMessage &&
+        callbackMessage.text?.startsWith("Прикрепить альбом?")
+      ) {
+        const album = materialAlbums.take(
+          action.materialToken,
+          meetupId,
+          ctx.from?.id ?? 0,
+        );
+        if (album === undefined) {
+          await showRefusal(
+            ctx,
+            "Этот альбом устарел. Пришли альбом заново из материалов сходки.",
+            exitToMaterials(action.token, action.origin),
+          );
+          outcome = {
+            level: "info",
+            message: "material album expired",
+            result: "ok",
+            use_case: useCase,
+          };
+          return;
+        }
+        const current = await runtime.dispatcher.execute({
+          identity: person,
+          intent: "view-meetup",
+          meetupId,
+          ...rpcCall(ctx, useCase),
+        });
+        if (current.kind !== "meetup-card") {
+          await renderMeetupCard(
+            ctx,
+            current,
+            true,
+            runtime.presentation ?? "rich",
+          );
+          if (current.kind !== "meetup-not-found") {
+            await showRefusal(
+              ctx,
+              "Альбом не прикреплён. Открой материалы и пришли его заново.",
+              exitToMaterials(action.token, action.origin),
+              "new",
+            );
+          }
+          outcome = screenBoundary(current, {
+            ok: ["meetup-card"],
+            okMessage: "material viewed",
+            rejectedMessage: "material view rejected",
+            useCase,
+            meetupId,
+          });
+          return;
+        }
+        if (!(current.viewer?.manages ?? false)) {
+          await showRefusal(
+            ctx,
+            organizerOnlyText,
+            exitToMaterials(action.token, action.origin),
+          );
+          outcome = materialForbiddenOutcome(person, meetupId);
+          return;
+        }
+        if (current.meetup.lifecycle === "cancelled") {
+          await showRefusal(
+            ctx,
+            "Сходка уже отменена. Изменять её материалы больше нельзя.",
+            exitToMaterials(action.token, action.origin),
+          );
+          outcome = {
+            level: "info",
+            message: "material album rejected for cancelled meetup",
+            result: "ok",
+            use_case: useCase,
+            meetup_id: meetupId,
+          };
+          return;
+        }
+        if (current.meetup.version !== album.version) {
+          await showRefusal(
+            ctx,
+            `${conflictText}\n\nПришли альбом заново из материалов сходки.`,
+            exitToMaterials(action.token, action.origin),
+          );
+          outcome = {
+            level: "info",
+            message: "material album conflict",
+            result: "ok",
+            use_case: useCase,
+          };
+          return;
+        }
+        let snapshot = current.meetup;
+        const showPartialAlbum = async (): Promise<void> => {
+          let count: number | undefined;
+          try {
+            const latest = await runtime.dispatcher.execute({
+              identity: person,
+              intent: "view-meetup",
+              meetupId,
+              ...rpcCall(ctx, useCase),
+            });
+            if (latest.kind === "meetup-card") {
+              count = album.photos.filter((item) =>
+                latest.meetup.materials.some(
+                  (material) =>
+                    material.id === materialPhotoId(meetupId, item.uniqueId),
+                ),
+              ).length;
+              if (count === album.photos.length) {
+                await renderMaterialManagement(
+                  ctx,
+                  latest.meetup,
+                  true,
+                  0,
+                  album.origin,
+                );
+                return;
+              }
+            }
+          } catch {
+            // The write may have succeeded even though its reply was lost.
+          }
+          const status =
+            count === undefined
+              ? "Не удалось уточнить, сколько фотографий прикреплено."
+              : `Прикреплено ${count} из ${album.photos.length}.`;
+          await showRefusal(
+            ctx,
+            `${status} Открой материалы и пришли альбом ещё раз, чтобы прикрепить остальные фотографии.`,
+            exitToMaterials(action.token, action.origin),
+          );
+        };
+        for (const [index, photo] of album.photos.entries()) {
+          const id = materialPhotoId(meetupId, photo.uniqueId);
+          if (snapshot.materials.some((material) => material.id === id)) {
+            continue;
+          }
+          const plannedTitle =
+            album.titles[index] ??
+            `Фото ${nextPhotoNumber(snapshot.materials)}`;
+          let result: ExecuteResult;
+          try {
+            result = await runtime.dispatcher.execute({
+              identity: person,
+              intent: "attach-material",
+              meetupId,
+              material: {
+                id,
+                title: plannedTitle,
+                source: {
+                  kind: "file",
+                  fileId: photo.fileId,
+                  fileKind: "photo",
+                },
+              },
+              expectedVersion: snapshot.version,
+              ...rpcCall(ctx, useCase),
+            });
+          } catch (cause) {
+            await showPartialAlbum();
+            outcome = unexpectedOutcome(
+              cause,
+              undefined,
+              useCase,
+              meetupId,
+              person.identityId,
+            );
+            return;
+          }
+          if (result.kind !== "material-attached") {
+            await showPartialAlbum();
+            outcome = screenBoundary(result, {
+              ok: ["material-attached"],
+              okMessage: "material album attached",
+              rejectedMessage: "material album partially attached",
+              useCase,
+              meetupId,
+            });
+            return;
+          }
+          snapshot = result.meetup;
+        }
+        await renderMaterialManagement(ctx, snapshot, true, 0, album.origin);
+        outcome = {
+          level: "info",
+          message: "material album attached",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: meetupId,
+        };
+        return;
+      }
       const confirmation = parseMaterialConfirmation(
         ctx.callbackQuery?.message,
       );
       if (confirmation === undefined) {
         await showRefusal(
           ctx,
-          "Этот экран прикрепления устарел. Начни действие заново из карточки сходки.",
-          exitToCard(action.token),
+          "Этот экран прикрепления устарел. Начни действие заново из материалов сходки.",
+          exitToMaterials(action.token, action.origin),
         );
         outcome = {
           level: "warn",
@@ -3393,22 +5818,36 @@ async function handleCallback(
         const renewed = await renewConfirmationKeyboard(
           ctx,
           materialConfirmationKeyboard(
+            action.origin,
             action.token,
             action.materialToken,
             result.meetup.version,
             confirmation.source,
+            confirmation.source.kind === "file" &&
+              confirmation.source.fileKind === "photo"
+              ? "Изменить название"
+              : undefined,
           ),
         );
-        await ctx.reply(
-          renewed
-            ? `${conflictText}\n\nПроверь материал и подтверди прикрепление ещё раз.`
-            : `${conflictText}\n\nНачни прикрепление заново из карточки сходки.`,
-        );
+        if (renewed) {
+          await ctx.reply(
+            `${conflictText}\n\nПроверь материал и подтверди прикрепление ещё раз.`,
+          );
+        } else {
+          await showRefusal(
+            ctx,
+            `${conflictText}\n\nНачни прикрепление заново из материалов сходки.`,
+            exitToMaterials(action.token, action.origin),
+            "new",
+          );
+        }
       } else {
+        photoRenames.delete(action.materialToken);
         await renderMaterialResult(
           ctx,
           result,
           action.token,
+          action.origin,
           `Прикреплено: ${confirmation.title}`,
         );
       }
@@ -3421,10 +5860,27 @@ async function handleCallback(
       });
       return;
     }
+    if (action.kind === "material-edge") {
+      await waiting.answer("Уже край.");
+      outcome = {
+        level: "info",
+        message: "material already at edge",
+        result: "ok",
+        use_case: useCase,
+        identity_id: person.identityId,
+      };
+      return;
+    }
     if (action.kind === "move-material") {
       const meetupId = tokenToUuid(action.token);
-      if (!canManageMeetups(person)) {
-        await showRefusal(ctx, materialForbiddenText, exitToCard(action.token));
+      // Кнопка стоит только на экране того, кто ведёт сходку; подделку без
+      // права бот отсекает сам, а чужую сходку — Meetups на команде.
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
         outcome = materialForbiddenOutcome(person, meetupId);
         return;
       }
@@ -3441,7 +5897,10 @@ async function handleCallback(
         await showScreen(ctx, {
           id: "outcome",
           text: outcomeText(conflictText, result.meetup.title),
-          keyboard: withNav(new InlineKeyboard(), toMaterials(action.token)),
+          keyboard: withNav(
+            new InlineKeyboard(),
+            toMaterials(action.token, action.origin),
+          ),
           format: "HTML",
         });
       } else if (result.kind === "materials-reordered") {
@@ -3453,9 +5912,10 @@ async function handleCallback(
           result.meetup,
           true,
           Math.floor(Math.max(0, index) / pageSize),
+          action.origin,
         );
       } else {
-        await renderMaterialResult(ctx, result, action.token);
+        await renderMaterialResult(ctx, result, action.token, action.origin);
       }
       outcome = screenBoundary(result, {
         ok: ["materials-reordered"],
@@ -3506,11 +5966,14 @@ async function handleCallback(
             conflictText,
             material === undefined ? undefined : materialTitle(material, 1),
           ),
-          keyboard: withNav(new InlineKeyboard(), toMaterials(action.token)),
+          keyboard: withNav(
+            new InlineKeyboard(),
+            toMaterials(action.token, action.origin),
+          ),
           format: "HTML",
         });
       } else {
-        await renderMaterialResult(ctx, result, action.token);
+        await renderMaterialResult(ctx, result, action.token, action.origin);
       }
       outcome = screenBoundary(result, {
         ok: ["material-removed"],
@@ -3528,16 +5991,6 @@ async function handleCallback(
       action.kind === "remove-material"
     ) {
       const meetupId = tokenToUuid(action.token);
-      const canManageMaterials = canManageMeetups(person);
-      if (
-        action.kind !== "manage-materials" &&
-        action.kind !== "decline-attach-material" &&
-        !canManageMaterials
-      ) {
-        await showRefusal(ctx, materialForbiddenText, exitToCard(action.token));
-        outcome = materialForbiddenOutcome(person, meetupId);
-        return;
-      }
       const current = await runtime.dispatcher.execute({
         identity: person,
         intent: "view-meetup",
@@ -3550,7 +6003,6 @@ async function handleCallback(
           current,
           true,
           runtime.presentation ?? "rich",
-          true,
         );
         outcome = screenBoundary(current, {
           ok: ["meetup-card"],
@@ -3561,6 +6013,23 @@ async function handleCallback(
         });
         return;
       }
+      // Отношение решается по снимку, который Meetups отдал смотрящему
+      // (ADR-076, п. 4): чужую скрытую сходку он не отдаёт вовсе, и отказ
+      // выше одинаков с отсутствующей.
+      const canManageMaterials = current.viewer?.manages ?? false;
+      if (
+        action.kind !== "manage-materials" &&
+        action.kind !== "decline-attach-material" &&
+        !canManageMaterials
+      ) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
       if (
         current.meetup.lifecycle === "cancelled" &&
         action.kind !== "manage-materials" &&
@@ -3569,20 +6038,46 @@ async function handleCallback(
         await showRefusal(
           ctx,
           "Сходка уже отменена. Изменять её материалы больше нельзя.",
-          exitToCard(action.token),
+          exitToMaterials(action.token, action.origin),
         );
       } else if (action.kind === "manage-materials") {
+        // «‹ Черновик» — только тому, кто ведёт сходку: подделанная кнопка
+        // домена `md` участнику открывает список с обычным возвратом на карточку.
         await renderMaterialManagement(
           ctx,
           current.meetup,
           canManageMaterials,
           action.page ?? 0,
+          action.origin === "draft" && canManageMaterials ? "draft" : "card",
         );
       } else if (action.kind === "decline-attach-material") {
+        const buttons =
+          ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ??
+          [];
+        for (const button of buttons) {
+          const candidate = parseCallback(
+            "callback_data" in button ? button.callback_data : undefined,
+          );
+          if (
+            candidate.kind === "confirm-attach-material" &&
+            candidate.token === action.token
+          ) {
+            materialAlbums.discard(
+              candidate.materialToken,
+              meetupId,
+              ctx.from?.id ?? 0,
+            );
+            photoRenames.delete(candidate.materialToken);
+          }
+        }
         // «Нет» под только что присланным материалом — экран исхода с «Ввести
         // заново» (решение владельца 10 октября 2026 года). Файл в
         // подтверждении остаётся следом с подписью «Не прикреплено.».
-        const step = { kind: "material-title", token: action.token } as const;
+        const step = {
+          kind: "material-title",
+          token: action.token,
+          origin: action.origin,
+        } as const;
         await showScreen(ctx, {
           id: "outcome",
           text: outcomeText(
@@ -3604,9 +6099,17 @@ async function handleCallback(
             kind: "material-source",
             meetupId,
             version: current.meetup.version,
+            origin: action.origin,
             telegramUserId: ctx.from?.id ?? 0,
           },
-          `Перешли сообщение из канала, пришли ссылку на сообщение чата или отправь фотографию либо документ для сходки «${current.meetup.title}». Я не читаю чат целиком: связь появится только после твоего подтверждения.`,
+          submenuText(
+            "Добавить материал",
+            current.meetup,
+            "Пришли фото или документ, ссылку на сообщение чата или пересылку из канала — название можно написать подписью.",
+          ),
+          undefined,
+          undefined,
+          "HTML",
         );
       } else {
         const materialId = tokenToUuid(action.materialToken);
@@ -3617,13 +6120,18 @@ async function handleCallback(
           await showRefusal(
             ctx,
             "Материал уже отсутствует. Оригинал в Telegram не изменён.",
-            withNav(new InlineKeyboard(), toMaterials(action.token)),
+            withNav(
+              new InlineKeyboard(),
+              toMaterials(action.token, action.origin),
+            ),
           );
         } else {
           await showScreen(
             ctx,
             removeConfirmScreen({
+              meetup: current.meetup,
               token: action.token,
+              origin: action.origin,
               materialToken: action.materialToken,
               version: current.meetup.version,
               title: materialTitle(material, 1),
@@ -4305,13 +6813,7 @@ async function handleCallback(
         meetupId,
         ...rpcCall(ctx, useCase),
       });
-      await renderMeetupCard(
-        ctx,
-        result,
-        true,
-        runtime.presentation ?? "rich",
-        canManageMeetups(person),
-      );
+      await renderMeetupCard(ctx, result, true, runtime.presentation ?? "rich");
       outcome = screenBoundary(result, {
         ok: ["meetup-card"],
         okMessage: "meetup card sent",
@@ -4322,10 +6824,12 @@ async function handleCallback(
       return;
     }
     if (
+      action.kind === "manage-open" ||
       action.kind === "manage-edit" ||
       action.kind === "manage-field" ||
       action.kind === "manage-draft" ||
-      action.kind === "manage-status" ||
+      action.kind === "manage-publication" ||
+      action.kind === "manage-finish" ||
       action.kind === "manage-unpublish" ||
       action.kind === "manage-cancel" ||
       action.kind === "manage-hold" ||
@@ -4350,7 +6854,6 @@ async function handleCallback(
           current,
           true,
           runtime.presentation ?? "rich",
-          true,
         );
         outcome = screenBoundary(current, {
           ok: ["meetup-card"],
@@ -4363,7 +6866,15 @@ async function handleCallback(
       }
       const meetup = current.meetup;
       const token = uuidToToken(meetup.id);
-      if (meetup.lifecycle === "cancelled") {
+      // Кнопок управления на чужой сходке нет, но `callback_data` можно
+      // прислать и без них: отказ приходит до экрана «Управление», а не после
+      // ввода, на команде Meetups (ADR-076, п. 4; PER-748).
+      if (current.viewer?.manages !== true) {
+        await showRefusal(ctx, organizerOnlyText, exitToCard(token));
+        outcome = meetupForbiddenOutcome(person, meetupId, useCase);
+        return;
+      }
+      if (meetup.lifecycle === "cancelled" && action.kind !== "manage-open") {
         await showRefusal(
           ctx,
           `Сходка «${meetup.title}» уже отменена. Изменять её больше нельзя.`,
@@ -4378,8 +6889,34 @@ async function handleCallback(
         };
         return;
       }
-      if (action.kind === "manage-edit") {
-        await showScreen(ctx, editFieldsScreen(meetup));
+      if (action.kind === "manage-open") {
+        // «Управление» открывается и у отменённой сходки (PER-910): там
+        // остаются анонсы и рассылка с составом. Текст экрана — полная
+        // карточка без постеров, поэтому люди и строка аукциона идут те же,
+        // что у карточки (PER-937).
+        await showScreen(
+          ctx,
+          meetupManageScreen({
+            meetup,
+            ...(current.people === undefined ? {} : { people: current.people }),
+            ...(current.attendees === undefined
+              ? {}
+              : { attendees: current.attendees }),
+            ...(current.auction?.kind === "open" &&
+            current.auction.auction !== undefined
+              ? { auction: current.auction.auction }
+              : {}),
+            today: communityToday(ctx),
+            ...(ctx.communityTimeZone === undefined
+              ? {}
+              : { timeZone: ctx.communityTimeZone }),
+            announce: ctx.announceEnabled === true,
+          }),
+        );
+      } else if (action.kind === "manage-edit") {
+        // «Редактировать» — подэкран четырёх полей (PER-937); вопросы полей
+        // прежние и возвращают в «Управление».
+        await showScreen(ctx, meetupEditScreen(meetup));
       } else if (action.kind === "manage-field") {
         await renderFormResult(
           ctx,
@@ -4413,7 +6950,6 @@ async function handleCallback(
             current,
             true,
             runtime.presentation ?? "rich",
-            true,
           );
         } else {
           await showScreen(
@@ -4422,6 +6958,7 @@ async function handleCallback(
               meetup,
               presentation: runtime.presentation ?? "rich",
               today: communityToday(ctx),
+              administrator: current.viewer?.administrator ?? false,
             }),
           );
         }
@@ -4438,11 +6975,28 @@ async function handleCallback(
           questions,
           runtime.presentation ?? "rich",
         );
-      } else if (action.kind === "manage-status") {
-        await showScreen(
+      } else if (action.kind === "manage-publication") {
+        // «Статус и публикация» (PER-937): публикация сверху, завершение и
+        // отмена снизу. Старые данные «Публикации» ведут сюда же.
+        await showScreen(ctx, meetupStatusScreen(meetup, communityToday(ctx)));
+      } else if (
+        action.kind === "manage-finish" &&
+        meetup.lifecycle !== "planned"
+      ) {
+        // «Завершить или отменить» есть только у запланированной сходки:
+        // устаревшая кнопка не задаёт подтверждение действия, которое уже
+        // не изменит состояние.
+        await showRefusal(
           ctx,
-          statusScreen(meetup, current.author, communityToday(ctx)),
+          meetup.lifecycle === "held"
+            ? "Сходка уже отмечена состоявшейся."
+            : `Сходка «${meetup.title}» уже отменена. Изменять её больше нельзя.`,
+          exitToCard(token),
         );
+      } else if (action.kind === "manage-finish") {
+        // Старые данные «Завершить или отменить» открывают объединённый экран
+        // «Статус и публикация» (PER-937).
+        await showScreen(ctx, meetupStatusScreen(meetup, communityToday(ctx)));
       } else if (
         action.kind === "manage-cancel" &&
         meetup.lifecycle === "held"
@@ -4478,7 +7032,7 @@ async function handleCallback(
       ) {
         // Черновик без названия Meetups опубликовать не даст ни сразу, ни по
         // расписанию (PER-457): вопрос о моменте закончился бы отказом домена.
-        // Название добавляется на карточке через «Изменить».
+        // Название добавляется в «Управлении» сходкой.
         await showRefusal(ctx, untitledPublicationText, exitToCard(token));
       } else if (action.kind === "manage-publish-later") {
         await renderFormResult(
@@ -4502,15 +7056,24 @@ async function handleCallback(
         meetup.visibility === "visible"
       ) {
         // Устаревшая кнопка: сходку уже опубликовали — вручную или по
-        // расписанию. Подтверждать нечего.
-        await renderMeetupCard(
-          ctx,
-          current,
-          true,
-          runtime.presentation ?? "rich",
-          true,
-          `Сходка уже опубликована. Ссылка для чата: ${meetupStartLink(ctx.me.username, meetup.id)}`,
-        );
+        // расписанию. Подтверждать нечего; исход ведёт туда, откуда нажали.
+        const published = `Сходка уже опубликована. Ссылка для чата: ${meetupStartLink(ctx.me.username, meetup.id)}`;
+        if (action.origin === "publication") {
+          await showScreen(ctx, {
+            id: "outcome",
+            text: outcomeText(published, meetupTitleLabel(meetup.title)),
+            keyboard: exitToMeetupManage(token),
+            format: "HTML",
+          });
+        } else {
+          await renderMeetupCard(
+            ctx,
+            current,
+            true,
+            runtime.presentation ?? "rich",
+            published,
+          );
+        }
       } else if (
         action.kind === "manage-publish" &&
         meetup.title.trim() === ""
@@ -4526,14 +7089,21 @@ async function handleCallback(
           publishConfirmScreen({ meetup, origin: action.origin }),
         );
       } else {
-        // Все действия смены состояния живут в «Статусе», и отказ от
-        // подтверждения возвращает туда.
+        // Все действия смены состояния живут в «Статусе и публикации», и отказ
+        // от подтверждения возвращает в тот же экран.
         await showScreen(
           ctx,
           stateConfirmScreen({
             action: stateActionByCallback[action.kind],
             meetup,
-            back: `v1:manage:status:${token}`,
+            // «Нет» подтверждения возвращает на экран, откуда оно открыто:
+            // скрытие и отложенная публикация и отметка с отменой живут на
+            // одном экране «Статус и публикация» (PER-937).
+            back:
+              action.kind === "manage-unpublish" ||
+              action.kind === "manage-unschedule"
+                ? publicationData(token)
+                : finishData(token),
             ...(current.cancelConsequence === undefined
               ? {}
               : { consequence: current.cancelConsequence }),
@@ -4577,14 +7147,43 @@ async function handleCallback(
       return;
     }
     if (action.kind === "manage-pick-day") {
-      // Экран выбора даты правится на месте: день сменяется временем. Сервис
-      // здесь не нужен.
+      // Экран выбора даты правится на месте: день сменяется временем. Текущее
+      // значение читается заново: callback_data его не несёт, а память процесса
+      // после рестарта пуста (PER-935). Черновик с уже заданной датой открывает
+      // выбор в режиме `c`, поэтому расписание читается и для него.
+      let current: MeetupSchedule | undefined;
+      let lead: string | undefined;
+      const read = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId: tokenToUuid(action.token),
+        ...rpcCall(ctx, useCase),
+      });
+      if (read.kind === "meetup-card") {
+        if (action.mode === "e" || action.mode === "c") {
+          current = read.meetup.schedule;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас: ${formatLocalMoment(current)}`;
+        } else {
+          current = read.meetup.publishAt;
+          lead =
+            current === undefined
+              ? undefined
+              : `Сейчас назначено: ${formatLocalMoment(current)}`;
+        }
+      }
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup:
+            read.kind === "meetup-card" ? read.meetup : { title: "Сходка" },
           picker: { token: action.token, mode: action.mode },
           today: communityToday(ctx),
           picked: action.picked,
+          ...(lead === undefined ? {} : { lead }),
+          current,
         }),
       );
       outcome = {
@@ -4597,31 +7196,53 @@ async function handleCallback(
       return;
     }
     if (action.kind === "manage-type-schedule") {
-      // «Ввести дату»: экран выбора уступает место вопросу. Он удаляется, а не
-      // остаётся без кнопок — иначе над вопросом висел бы тот же вопрос.
-      // Удаление идёт после отправки вопроса: упавшая отправка не должна
-      // оставить человека без обоих.
+      // «Ввести дату» и «Ввести время» (PER-907): экран выбора уступает место
+      // вопросу. Он удаляется, а не остаётся без кнопок — иначе над вопросом
+      // висел бы тот же вопрос. Удаление идёт после отправки вопроса: упавшая
+      // отправка не должна оставить человека без обоих.
       const meetupId = tokenToUuid(action.token);
       ctx.pressedGone = true;
       const origin = publishOriginOf(action.mode);
-      await askQuestion(
-        ctx,
-        questions,
+      // Выбранный день ответ на вопрос не повторяет: он едет в кнопке, и
+      // вопрос спрашивает только время (PER-907).
+      const time = action.day !== undefined;
+      const pending: PendingBody =
         origin === undefined
           ? {
               kind: "meetup",
               mode: action.mode === "e" ? "edit" : "create",
               field: "schedule",
               meetupId,
+              ...(action.day === undefined ? {} : { day: action.day }),
               telegramUserId: ctx.from?.id ?? 0,
             }
           : {
               kind: "publish-moment",
               meetupId,
               origin,
+              ...(action.day === undefined ? {} : { day: action.day }),
               telegramUserId: ctx.from?.id ?? 0,
-            },
-        origin === undefined ? formPrompts.schedule : publishMomentPrompt,
+            };
+      await askQuestion(
+        ctx,
+        questions,
+        pending,
+        submenuText(
+          origin === undefined ? "Дата и время" : "Публикация",
+          await readHeading(meetupId),
+          escapeHtml(
+            origin === undefined
+              ? time
+                ? scheduleTimePrompt
+                : formPrompts.schedule
+              : time
+                ? publishMomentTimePrompt
+                : publishMomentPrompt,
+          ),
+        ),
+        undefined,
+        undefined,
+        "HTML",
       );
       if (!(await deletePressed(ctx))) await clearCallbackKeyboard(ctx);
       outcome = {
@@ -4725,6 +7346,1139 @@ async function handleCallback(
       });
       return;
     }
+    if (action.kind === "edit-material-text") {
+      // Кнопка «✏️ Изменить текст» из «Материалов» до PER-940: экран больше
+      // не правит текст, а подсказывает, где правка живёт теперь.
+      await showRefusal(
+        ctx,
+        "Правка текста анонса переехала: открой «Управление» сходкой → «Анонсы» и выбери пост там. Старая кнопка пост не меняет.",
+        withNav(new InlineKeyboard(), toMaterials(action.token, action.origin)),
+      );
+      outcome = {
+        level: "info",
+        message: "material text edit moved to announcements",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: tokenToUuid(action.token),
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "edit-announcement-text") {
+      const target = await resolveEditTextTarget(
+        ctx,
+        runtime,
+        person,
+        useCase,
+        action,
+      );
+      if (target.kind === "denied") {
+        outcome = target.outcome;
+        return;
+      }
+      const source = target.record.source;
+      if (source !== undefined)
+        await sendCurrent(
+          ctx,
+          descriptionHtml(source.text, source.entities, { customEmoji: true }),
+        );
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind: "edit-material-text-body",
+          meetupId: target.meetupId,
+          materialId: target.materialId,
+          seq: target.seq,
+          version: target.meetup.version,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        submenuText(
+          "Изменить текст",
+          target.meetup,
+          source === undefined
+            ? "Исходный текст старого анонса не сохранён. Скопируй его из поста в чате и пришли с правками."
+            : "Пришли новый текст поста анонса.",
+          "Бот заменит текст в чате сообщества на месте, сохранив исходные подпись и кнопку. Новый пост не публикуется, материал остаётся прежним.",
+          "Я покажу предпросмотр и спрошу подтверждение.",
+        ),
+        undefined,
+        undefined,
+        "HTML",
+      );
+      outcome = {
+        level: "info",
+        message: "material text edit requested",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: target.meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "cancel-edit-material-text") {
+      const step: QuestionStep = {
+        kind: "material-text",
+        token: action.token,
+        materialToken: action.materialToken,
+      };
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText("Текст поста не изменён."),
+        keyboard: withNav(
+          new InlineKeyboard().text(retryAnswerLabel, reopenData(step)),
+          toAnnouncements(action.token),
+        ),
+        format: "HTML",
+      });
+      outcome = {
+        level: "info",
+        message: "material text edit declined",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: tokenToUuid(action.token),
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "retry-edit-material-text") {
+      const uc: ProductUseCase = "announce_meetup";
+      const retryKey = questionKey(
+        ctx.chat?.id ?? 0,
+        ctx.callbackQuery?.message?.message_id ?? 0,
+      );
+      const preflight = announcementEditFrames.get(retryKey);
+      const queueKey =
+        preflight?.kind === "edit-material-text-retry"
+          ? `${preflight.chatId}.${preflight.messageId}`
+          : "unknown-post";
+      await inAnnouncementEditQueue(queueKey, async () => {
+        const storedRetry = announcementEditFrames.get(retryKey);
+        const pending =
+          storedRetry !== undefined && storedRetry.expiresAt > Date.now()
+            ? storedRetry
+            : undefined;
+        if (storedRetry !== undefined && pending === undefined) {
+          announcementEditFrames.delete(retryKey);
+        }
+        if (
+          pending === undefined ||
+          pending.kind !== "edit-material-text-retry" ||
+          pending.telegramUserId !== (ctx.from?.id ?? 0)
+        ) {
+          await showRefusal(
+            ctx,
+            "Этот повтор больше недоступен. Открой «Анонсы» и начни правку заново.",
+            exitToMeetups(),
+          );
+          outcome = {
+            level: "info",
+            message: "material text edit retry stale frame",
+            result: "ok",
+            use_case: uc,
+          };
+          return;
+        }
+        const target = await resolveEditTextTarget(ctx, runtime, person, uc, {
+          token: uuidToToken(pending.meetupId),
+          materialToken: uuidToToken(pending.materialId),
+        });
+        if (target.kind === "denied") {
+          outcome = target.outcome;
+          return;
+        }
+        // Если после таймаута подтвердили более новую редакцию, старый повтор
+        // не должен вернуть пост к прежнему тексту.
+        if (
+          target.seq !== pending.seq ||
+          target.meetup.version !== pending.version
+        ) {
+          announcementEditFrames.delete(retryKey);
+          await showRefusal(
+            ctx,
+            "Пост или сходка изменились позже этого повтора. Открой свежий пост и начни правку заново.",
+            exitToFreshAnnouncementPost({
+              token: uuidToToken(pending.meetupId),
+              materialToken: uuidToToken(pending.materialId),
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
+          );
+          outcome = {
+            level: "info",
+            message: "material text edit retry superseded",
+            result: "ok",
+            use_case: uc,
+            meetup_id: pending.meetupId,
+          };
+          return;
+        }
+        let editError: unknown;
+        try {
+          await withCustomEmojiFallback(
+            pending.postHtml,
+            (html) =>
+              ctx.api.editMessageText(pending.chatId, pending.messageId, html, {
+                ...screenMark("meetup-announcement-post"),
+                parse_mode: "HTML",
+                reply_markup: new InlineKeyboard().url(
+                  pending.keyboard.text,
+                  pending.keyboard.url,
+                ),
+              }),
+            announceCustomEmojiFallback(runtime, "edit retry"),
+          );
+        } catch (cause) {
+          editError = cause;
+        }
+        if (editError === undefined || isNotModified(editError)) {
+          // Превью в реестре обновляется тем же текстом, что применён к посту
+          // (PER-940): список «Анонсы» показывает свежее начало.
+          const committed =
+            (await runtime.announcementPostsRegistry?.commitEdit(
+              withUpdatedPost(
+                target.record,
+                pending.body,
+                pending.source,
+                pending.editedAt,
+              ),
+              target.seq,
+            )) ?? false;
+          announcementEditFrames.delete(
+            questionKey(
+              ctx.chat?.id ?? 0,
+              ctx.callbackQuery?.message?.message_id ?? 0,
+            ),
+          );
+          if (!committed) {
+            await showRefusal(
+              ctx,
+              "Не удалось подтвердить результат в реестре. Пост мог измениться позже этого повтора — открой свежий пост и проверь текст.",
+              exitToFreshAnnouncementPost({
+                token: uuidToToken(pending.meetupId),
+                materialToken: uuidToToken(pending.materialId),
+                postUrl: communityMessageLink(
+                  target.ref.chatId,
+                  target.ref.messageId,
+                ),
+              }),
+            );
+            outcome = {
+              level: "info",
+              message: "material text edit retry superseded",
+              result: "ok",
+              use_case: uc,
+              meetup_id: pending.meetupId,
+            };
+            return;
+          }
+          await showScreen(ctx, {
+            id: "outcome",
+            text: outcomeText("Анонс обновлён."),
+            keyboard: exitToAnnouncements(uuidToToken(pending.meetupId)),
+            format: "HTML",
+          });
+          outcome = {
+            level: "info",
+            message: "material text edit confirmed",
+            result: "ok",
+            use_case: uc,
+            meetup_id: pending.meetupId,
+            identity_id: person.identityId,
+          };
+          return;
+        }
+        if (
+          editError instanceof GrammyError &&
+          editError.description.includes("message to edit not found")
+        ) {
+          announcementEditFrames.delete(
+            questionKey(
+              ctx.chat?.id ?? 0,
+              ctx.callbackQuery?.message?.message_id ?? 0,
+            ),
+          );
+          await showRefusal(
+            ctx,
+            "Не удалось найти сообщение в чате: возможно, оно удалено. Материал остался без изменений.",
+            exitToAnnouncements(uuidToToken(pending.meetupId)),
+          );
+          outcome = {
+            level: "warn",
+            message: "material text edit post not found",
+            result: "error",
+            use_case: uc,
+            meetup_id: pending.meetupId,
+            error_category: "dependency_unavailable",
+            error: "telegram_message_not_found",
+          };
+          return;
+        }
+        if (editError instanceof GrammyError && editError.error_code === 400) {
+          announcementEditFrames.delete(
+            questionKey(
+              ctx.chat?.id ?? 0,
+              ctx.callbackQuery?.message?.message_id ?? 0,
+            ),
+          );
+          await showRefusal(
+            ctx,
+            "Telegram отклонил повтор правки. Материал остался без изменений.",
+            exitToAnnouncements(uuidToToken(pending.meetupId)),
+          );
+          outcome = {
+            level: "warn",
+            message: "material text edit retry refused",
+            result: "error",
+            use_case: uc,
+            meetup_id: pending.meetupId,
+            error_category: "invariant",
+            error: editError.description,
+          };
+          return;
+        }
+        // Второй таймаут: исход по-прежнему неизвестен, повтор остаётся доступным.
+        await showEditRetry(ctx, pending);
+        outcome = {
+          level: "warn",
+          message: "material text edit retry outcome unknown",
+          result: "error",
+          use_case: uc,
+          meetup_id: pending.meetupId,
+          identity_id: person.identityId,
+          error_category: "dependency_unavailable",
+          error:
+            editError instanceof Error ? editError.message : String(editError),
+        };
+        return;
+      });
+      return;
+    }
+    if (action.kind === "confirm-edit-material-text") {
+      const uc: ProductUseCase = "announce_meetup";
+      const preflightKey = questionKey(
+        ctx.chat?.id ?? 0,
+        ctx.callbackQuery?.message?.message_id ?? 0,
+      );
+      const preflight = announcementEditFrames.get(preflightKey);
+      const queueKey =
+        preflight?.kind === "edit-material-text-confirm"
+          ? `${preflight.chatId}.${preflight.messageId}`
+          : "unknown-post";
+      await inAnnouncementEditQueue(queueKey, async () => {
+        const preview = parseAnnouncementHtmlPreview(
+          ctx.callbackQuery?.message,
+          ctx.me.id,
+          action.print,
+        );
+        if (preview === undefined) {
+          await showRefusal(
+            ctx,
+            "Этот предпросмотр устарел. Открой «Анонсы» и нажми «Изменить текст» заново.",
+            exitToAnnouncements(action.token),
+          );
+          outcome = {
+            level: "info",
+            message: "material text edit preview stale",
+            result: "ok",
+            use_case: uc,
+            meetup_id: tokenToUuid(action.token),
+          };
+          return;
+        }
+        const target = await resolveEditTextTarget(
+          ctx,
+          runtime,
+          person,
+          uc,
+          action,
+        );
+        if (target.kind === "denied") {
+          outcome = target.outcome;
+          return;
+        }
+        // Предпросмотр привязан к версии сходки и ревизии записи реестра: старое
+        // подтверждение после чужой правки, повтор update и кадр после рестарта
+        // текст поста не меняют (ревью CodeRabbit, PER-926).
+        const confirmKey = questionKey(
+          ctx.chat?.id ?? 0,
+          ctx.callbackQuery?.message?.message_id ?? 0,
+        );
+        const stored = announcementEditFrames.get(confirmKey);
+        const confirmed =
+          stored !== undefined && stored.expiresAt > Date.now()
+            ? stored
+            : undefined;
+        if (stored !== undefined && confirmed === undefined) {
+          announcementEditFrames.delete(confirmKey);
+        }
+        if (
+          confirmed === undefined ||
+          confirmed.kind !== "edit-material-text-confirm" ||
+          confirmed.telegramUserId !== (ctx.from?.id ?? 0) ||
+          confirmed.print !== action.print ||
+          confirmed.meetupId !== target.meetupId ||
+          confirmed.materialId !== target.materialId ||
+          confirmed.seq !== target.seq ||
+          confirmed.version !== target.meetup.version ||
+          (action.version !== undefined && action.version !== confirmed.version)
+        ) {
+          if (
+            confirmed?.kind === "edit-material-text-confirm" &&
+            confirmed.telegramUserId === (ctx.from?.id ?? 0)
+          ) {
+            announcementEditFrames.delete(confirmKey);
+          }
+          await showRefusal(
+            ctx,
+            "Пост или сходка изменились с того момента, как ты смотрел предпросмотр. Открой свежий пост и начни правку заново.",
+            exitToFreshAnnouncementPost({
+              token: action.token,
+              materialToken: action.materialToken,
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
+          );
+          outcome = {
+            level: "info",
+            message: "material text edit preview conflict",
+            result: "ok",
+            use_case: uc,
+            meetup_id: target.meetupId,
+            identity_id: person.identityId,
+          };
+          return;
+        }
+        // Подпись и клавиатура — из постоянного реестра: Bot API не возвращает
+        // текст поста, а менять их при правке нельзя (PER-926). Чтение ревизии,
+        // вызов и CAS уже идут в общей критической секции. Момент правки —
+        // момент подтверждения (PER-958): им же живёт повтор при сбое.
+        const signature = target.record.signature;
+        const editedAt = (runtime.now ?? Date.now)();
+        const footerOptions = {
+          editedAt,
+          timeZone: runtime.communityTimeZone ?? "UTC",
+          today: communityToday(ctx),
+        };
+        if (!announcementFits(signature, preview.html, footerOptions)) {
+          await showRefusal(
+            ctx,
+            "Текст с подписью не помещается в сообщение Telegram. Сократи его и нажми «Изменить текст» заново.",
+            exitToAnnouncements(action.token),
+          );
+          outcome = {
+            level: "warn",
+            message: "material text edit post too long",
+            result: "error",
+            use_case: uc,
+            meetup_id: target.meetupId,
+            identity_id: person.identityId,
+            error_category: "invariant",
+            error: "telegram_post_too_long",
+          };
+          return;
+        }
+        // Готовый текст собирается один раз: повтор после неопределённого
+        // исхода шлёт тот же HTML с тем же футером, даже если граница суток
+        // или года уже перешла (PER-958).
+        const postText = announcementPostText(
+          signature,
+          preview.html,
+          footerOptions,
+        );
+        try {
+          await withCustomEmojiFallback(
+            postText,
+            (html) =>
+              ctx.api.editMessageText(
+                target.ref.chatId,
+                target.ref.messageId,
+                html,
+                {
+                  ...screenMark("meetup-announcement-post"),
+                  parse_mode: "HTML",
+                  reply_markup: new InlineKeyboard().url(
+                    target.record.keyboard.text,
+                    target.record.keyboard.url,
+                  ),
+                },
+              ),
+            announceCustomEmojiFallback(runtime, "edit"),
+          );
+        } catch (cause) {
+          // Сеть, 429 и 5xx — неопределённость: Telegram мог применить правку.
+          if (!(cause instanceof GrammyError && cause.error_code === 400)) {
+            // Исходное подтверждение гасится: иначе повторное нажатие старой
+            // кнопки пересчитало бы момент правки поверх уже применённой.
+            announcementEditFrames.delete(confirmKey);
+            await showEditRetry(ctx, {
+              kind: "edit-material-text-retry",
+              meetupId: target.meetupId,
+              materialId: target.materialId,
+              chatId: target.ref.chatId,
+              messageId: target.ref.messageId,
+              body: preview.html,
+              source: preview.source,
+              postHtml: postText,
+              editedAt,
+              keyboard: target.record.keyboard,
+              print: action.print,
+              version: target.meetup.version,
+              seq: target.seq,
+              telegramUserId: ctx.from?.id ?? 0,
+              expiresAt: Date.now() + questionTtlMs,
+            });
+            outcome = {
+              level: "warn",
+              message: "material text edit outcome unknown",
+              result: "error",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              identity_id: person.identityId,
+              error_category: "dependency_unavailable",
+              error: cause instanceof Error ? cause.message : String(cause),
+            };
+            return;
+          }
+          // Повтор того же текста (двойное нажатие, повторная доставка update,
+          // оборванная отправка кадра исхода) — уже желаемое состояние, а не сбой.
+          if (isNotModified(cause)) {
+            // Telegram уже держит этот текст — это подтверждённый успех повтора.
+            const committed =
+              (await runtime.announcementPostsRegistry?.commitEdit(
+                withUpdatedPost(
+                  target.record,
+                  preview.html,
+                  preview.source,
+                  editedAt,
+                ),
+                target.seq,
+              )) ?? false;
+            announcementEditFrames.delete(confirmKey);
+            if (!committed) {
+              await showRefusal(
+                ctx,
+                "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой свежий пост и проверь текст.",
+                exitToFreshAnnouncementPost({
+                  token: action.token,
+                  materialToken: action.materialToken,
+                  postUrl: communityMessageLink(
+                    target.ref.chatId,
+                    target.ref.messageId,
+                  ),
+                }),
+              );
+              outcome = {
+                level: "info",
+                message: "material text edit preview conflict",
+                result: "ok",
+                use_case: uc,
+                meetup_id: target.meetupId,
+                identity_id: person.identityId,
+              };
+              return;
+            }
+            await showScreen(ctx, {
+              id: "outcome",
+              text: outcomeText("Анонс обновлён."),
+              keyboard: exitToAnnouncements(action.token),
+              format: "HTML",
+            });
+            outcome = {
+              level: "info",
+              message: "material text edit confirmed",
+              result: "ok",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              identity_id: person.identityId,
+            };
+            return;
+          }
+          if (
+            cause instanceof GrammyError &&
+            cause.description.includes(
+              "there is no text in the message to edit",
+            )
+          ) {
+            await showRefusal(
+              ctx,
+              "Сообщение в чате не текстовое, поэтому заменить в нём текст нельзя. Материал остался без изменений.",
+              exitToAnnouncements(action.token),
+            );
+            outcome = {
+              level: "warn",
+              message: "material text edit non-text post",
+              result: "error",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              error_category: "invariant",
+              error: "telegram_no_text_to_edit",
+            };
+            return;
+          }
+          if (
+            cause instanceof GrammyError &&
+            cause.description.includes("message to edit not found")
+          ) {
+            // «Не найдено» не доказывает чужое авторство: пост мог быть удалён.
+            await showRefusal(
+              ctx,
+              "Не удалось найти сообщение в чате: возможно, оно удалено или стало недоступно. Материал остался без изменений.",
+              exitToAnnouncements(action.token),
+            );
+            outcome = {
+              level: "warn",
+              message: "material text edit post not found",
+              result: "error",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              identity_id: person.identityId,
+              error_category: "dependency_unavailable",
+              error: "telegram_message_not_found",
+            };
+            return;
+          }
+          if (
+            cause instanceof GrammyError &&
+            cause.description.includes("message can't be edited")
+          ) {
+            await showRefusal(
+              ctx,
+              "Это сообщение в чате не принадлежит боту, поэтому Telegram не дал изменить его текст. Материал остался без изменений.",
+              exitToAnnouncements(action.token),
+            );
+            outcome = {
+              level: "warn",
+              message: "material text edit denied by telegram",
+              result: "error",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              identity_id: person.identityId,
+              error_category: "authorization",
+              error: "telegram_cannot_edit",
+            };
+            return;
+          }
+          if (postTooLongError(cause)) {
+            await showRefusal(
+              ctx,
+              "Текст с подписью не помещается в сообщение Telegram. Сократи его и нажми «Изменить текст» заново.",
+              exitToAnnouncements(action.token),
+            );
+            outcome = {
+              level: "warn",
+              message: "material text edit post too long",
+              result: "error",
+              use_case: uc,
+              meetup_id: target.meetupId,
+              error_category: "invariant",
+              error: "telegram_post_too_long",
+            };
+            return;
+          }
+          await showScreen(ctx, {
+            id: "outcome",
+            text: outcomeText(
+              "Не получилось изменить текст поста. Попробуй ещё раз.",
+            ),
+            keyboard: withNav(
+              new InlineKeyboard().text(
+                retryAnswerLabel,
+                announcementEditTextData(action.token, action.materialToken),
+              ),
+              toAnnouncements(action.token),
+            ),
+            format: "HTML",
+          });
+          outcome = {
+            level: "warn",
+            message: "material text edit failed",
+            result: "error",
+            use_case: uc,
+            meetup_id: target.meetupId,
+            identity_id: person.identityId,
+            error_category: "dependency_unavailable",
+            error: cause instanceof Error ? cause.message : String(cause),
+          };
+          return;
+        }
+        const committed =
+          (await runtime.announcementPostsRegistry?.commitEdit(
+            withUpdatedPost(
+              target.record,
+              preview.html,
+              preview.source,
+              editedAt,
+            ),
+            target.seq,
+          )) ?? false;
+        announcementEditFrames.delete(confirmKey);
+        if (!committed) {
+          await showRefusal(
+            ctx,
+            "Не удалось подтвердить результат в реестре. Пост мог измениться позже предпросмотра — открой свежий пост и проверь текст.",
+            exitToFreshAnnouncementPost({
+              token: action.token,
+              materialToken: action.materialToken,
+              postUrl: communityMessageLink(
+                target.ref.chatId,
+                target.ref.messageId,
+              ),
+            }),
+          );
+          outcome = {
+            level: "info",
+            message: "material text edit preview conflict",
+            result: "ok",
+            use_case: uc,
+            meetup_id: target.meetupId,
+            identity_id: person.identityId,
+          };
+          return;
+        }
+        await showScreen(ctx, {
+          id: "outcome",
+          text: outcomeText("Анонс обновлён."),
+          keyboard: exitToAnnouncements(action.token),
+          format: "HTML",
+        });
+        outcome = {
+          level: "info",
+          message: "material text edit confirmed",
+          result: "ok",
+          use_case: uc,
+          meetup_id: target.meetupId,
+          identity_id: person.identityId,
+        };
+        return;
+      });
+      return;
+    }
+    if (action.kind === "announcements") {
+      const meetupId = tokenToUuid(action.token);
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        await renderMeetupCard(
+          ctx,
+          current,
+          true,
+          runtime.presentation ?? "rich",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "meetup announcements reread",
+          rejectedMessage: "meetup announcements rejected",
+          useCase,
+          meetupId,
+        });
+        return;
+      }
+      if (current.viewer?.manages !== true) {
+        await showRefusal(ctx, organizerOnlyText, exitToCard(action.token));
+        outcome = meetupForbiddenOutcome(person, meetupId, useCase);
+        return;
+      }
+      const chat = runtime.communityChat;
+      if (chat === undefined || !isCommunitySupergroup(chat.chatId)) {
+        await showRefusal(
+          ctx,
+          "Чат сообщества не задан супергруппой, поэтому анонсов здесь нет.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcements entry lacks community chat",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          error_category: "invariant",
+          error: "community_chat_missing",
+        };
+        return;
+      }
+      if (
+        current.meetup.visibility !== "visible" &&
+        current.meetup.lifecycle !== "cancelled"
+      ) {
+        await showRefusal(
+          ctx,
+          "Анонсы есть у опубликованной или отменённой сходки. Опубликуй сходку в «Управлении».",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcements rejected",
+          result: "ok",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+        };
+        return;
+      }
+      const entries = await readAnnouncementEntries(
+        runtime,
+        chat.chatId,
+        current.meetup,
+      );
+      if (entries === undefined) {
+        await showRefusal(
+          ctx,
+          "Не получилось прочитать список анонсов: данные о постах сейчас недоступны. Попробуй позже.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcements registry unavailable",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          error_category: "dependency_unavailable",
+          error: "announcement_registry_unavailable",
+        };
+        return;
+      }
+      await showScreen(
+        ctx,
+        meetupAnnouncementsScreen({
+          meetup: current.meetup,
+          entries,
+          canCreate:
+            current.meetup.visibility === "visible" &&
+            current.meetup.lifecycle !== "cancelled",
+          requestedPage: action.page ?? 0,
+          today: communityToday(ctx),
+          timeZone: runtime.communityTimeZone ?? "UTC",
+        }),
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcements shown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "announcement-item") {
+      const target = await resolveEditTextTarget(
+        ctx,
+        runtime,
+        person,
+        useCase,
+        action,
+      );
+      if (target.kind === "denied") {
+        outcome = target.outcome;
+        return;
+      }
+      const entries = await readAnnouncementEntries(
+        runtime,
+        target.chat.chatId,
+        target.meetup,
+      );
+      const index =
+        entries?.findIndex(
+          (entry) => entry.materialToken === action.materialToken,
+        ) ?? -1;
+      await showScreen(
+        ctx,
+        meetupAnnouncementScreen({
+          meetup: target.meetup,
+          entry: {
+            materialToken: action.materialToken,
+            url: communityMessageLink(target.ref.chatId, target.ref.messageId),
+            publishedAt: target.record.publishedAt,
+            preview: target.record.preview,
+          },
+          number: index < 0 ? 1 : index + 1,
+          today: communityToday(ctx),
+          timeZone: runtime.communityTimeZone ?? "UTC",
+        }),
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcement shown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: target.meetupId,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "new-announcement") {
+      const chat = runtime.communityChat;
+      if (chat === undefined) {
+        await showRefusal(
+          ctx,
+          "Чат сообщества не задан, поэтому анонс опубликовать нельзя.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcement entry lacks community chat",
+          result: "error",
+          use_case: useCase,
+          error_category: "invariant",
+          error: "community_chat_missing",
+        };
+        return;
+      }
+      if (!isCommunitySupergroup(chat.chatId)) {
+        await showRefusal(
+          ctx,
+          "Чат сообщества должен быть супергруппой: только там ссылка на пост становится материалом.",
+          exitToMeetupManage(action.token),
+        );
+        outcome = {
+          level: "warn",
+          message: "meetup announcement entry chat is not a supergroup",
+          result: "error",
+          use_case: useCase,
+          error_category: "invariant",
+          error: "community_chat_not_supergroup",
+        };
+        return;
+      }
+      const current = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup",
+        meetupId: tokenToUuid(action.token),
+        ...rpcCall(ctx, useCase),
+      });
+      if (current.kind !== "meetup-card") {
+        await renderMeetupCard(
+          ctx,
+          current,
+          true,
+          runtime.presentation ?? "rich",
+        );
+        outcome = screenBoundary(current, {
+          ok: ["meetup-card"],
+          okMessage: "meetup announcement entry reread",
+          rejectedMessage: "meetup announcement entry rejected",
+          useCase,
+          meetupId: tokenToUuid(action.token),
+        });
+        return;
+      }
+      if (
+        current.viewer?.manages !== true ||
+        current.meetup.visibility !== "visible" ||
+        current.meetup.lifecycle === "cancelled"
+      ) {
+        // Кнопки «Новый анонс» у такой сходки нет; подделанное нажатие честно
+        // возвращает в «Анонсы», где видно, почему.
+        await showRefusal(
+          ctx,
+          current.meetup.lifecycle === "cancelled"
+            ? "Новый анонс отменённой сходки опубликовать нельзя. Существующие посты открываются в «Анонсах»."
+            : "Новый анонс доступен только у опубликованной неотменённой сходки.",
+          exitToAnnouncements(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement entry rejected",
+          result: "ok",
+          use_case: useCase,
+          identity_id: person.identityId,
+        };
+        return;
+      }
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind: "meetup-announcement-body",
+          meetupId: current.meetup.id,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        submenuText(
+          "Новый анонс",
+          current.meetup,
+          "Напиши текст анонса сходки.",
+          "Бот опубликует его в чате сообщества от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это отдельный пост: прошлые анонсы он не заменит, а удалить его через бота нельзя — только в чате.",
+          "Я покажу предпросмотр и спрошу подтверждение.",
+        ),
+        undefined,
+        undefined,
+        "HTML",
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcement body requested",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: current.meetup.id,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "cancel-meetup-announcement") {
+      // Ключ в кнопке означает отказ от повтора после сбоя записи материала:
+      // пост к тому моменту уже может быть в чате, и говорить обратное нельзя.
+      const posted =
+        action.key === undefined
+          ? undefined
+          : announcementPosts.posted(action.key);
+      const unknown =
+        action.key === undefined
+          ? undefined
+          : announcementPosts.unknown(action.key);
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText(
+          posted !== undefined
+            ? "Пост уже опубликован в чате сообщества, но добавление в «Материалы» могло не завершиться. Проверь «Материалы» сходки."
+            : unknown !== undefined
+              ? "Проверь чат: пост мог быть опубликован, исход отправки неизвестен. Материал не добавлен."
+              : "Анонс не опубликован. Текст никуда не ушёл.",
+        ),
+        keyboard: exitToAnnouncements(action.token),
+        format: "HTML",
+      });
+      outcome = {
+        level: "info",
+        message:
+          posted === undefined
+            ? "meetup announcement cancelled"
+            : "meetup announcement cancelled after post",
+        result: "ok",
+        use_case: useCase,
+        identity_id: person.identityId,
+      };
+      return;
+    }
+    if (action.kind === "confirm-meetup-announcement") {
+      outcome = await publishMeetupAnnouncement(
+        ctx,
+        runtime,
+        announcementPosts,
+        person,
+        action,
+        useCase,
+      );
+      return;
+    }
+    if (action.kind === "ask-meetup-announcement-link") {
+      if (announcementPosts.unknown(action.key) === undefined) {
+        await showRefusal(
+          ctx,
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement link request stale",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind: "meetup-announcement-link",
+          meetupId: tokenToUuid(action.token),
+          key: action.key,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        submenuText(
+          "Ссылка на пост",
+          await readHeading(tokenToUuid(action.token)),
+          "Пришли ссылку на пост из чата сообщества вида https://t.me/c/…",
+          "Я добавлю её материалом сходки и не буду публиковать пост заново.",
+        ),
+        undefined,
+        undefined,
+        "HTML",
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcement link requested",
+        result: "ok",
+        use_case: useCase,
+      };
+      return;
+    }
+    if (action.kind === "resend-meetup-announcement") {
+      const storedForResend = announcementPosts.unknown(action.key);
+      if (storedForResend === undefined) {
+        await showRefusal(
+          ctx,
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement resend stale",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      const nonce = announcementKey();
+      announcementPosts.setResendNonce(action.key, nonce);
+      await showScreen(
+        ctx,
+        announcementResendScreen({
+          ...action,
+          nonce,
+          meetup: await readHeading(tokenToUuid(action.token)),
+        }),
+      );
+      outcome = {
+        level: "info",
+        message: "meetup announcement resend confirmation shown",
+        result: "ok",
+        use_case: useCase,
+      };
+      return;
+    }
+    if (action.kind === "resend-confirmed-meetup-announcement") {
+      const stored = announcementPosts.unknown(action.key);
+      if (stored === undefined || stored.nonce !== action.nonce) {
+        await showRefusal(
+          ctx,
+          "Эта операция уже завершена. Проверь чат и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
+        );
+        outcome = {
+          level: "info",
+          message: "meetup announcement resend confirmed stale",
+          result: "ok",
+          use_case: useCase,
+        };
+        return;
+      }
+      // Повторное нажатие не найдёт запись: второй пост не уйдёт.
+      announcementPosts.forget(action.key);
+      outcome = await publishMeetupAnnouncement(
+        ctx,
+        runtime,
+        announcementPosts,
+        person,
+        {
+          token: action.token,
+          version: stored.version,
+          key: action.key,
+          print: "00000",
+        },
+        useCase,
+        { body: stored.body, source: stored.source, version: stored.version },
+      );
+      return;
+    }
     if (
       action.kind === "begin-meetup-broadcast" ||
       action.kind === "begin-community-broadcast"
@@ -4735,16 +8489,21 @@ async function handleCallback(
           : { kind: "community" };
       const meetupId =
         audience.kind === "meetup" ? audience.meetupId : undefined;
-      // Кнопка входа есть только у администратора, но `callback_data` можно
-      // прислать и без неё. Отказ приходит до набора текста, а окончательное
-      // решение о праве всё равно принимает Notifications на отправке.
-      if (!canManageMeetups(person)) {
+      // Объявление сообществу — только администратору, рассылка подписчикам
+      // — и организатору из состава (ADR-076, п. 5). Кнопки входа есть только
+      // у них, но `callback_data` можно прислать и без неё. Отказ приходит до
+      // набора текста, а окончательное решение о праве всё равно принимает
+      // Notifications на отправке.
+      const refuse = async () => {
         await showRefusal(
           ctx,
           broadcastForbiddenText[audience.kind],
           broadcastExit(audience),
         );
         outcome = broadcastForbiddenOutcome(person, meetupId);
+      };
+      if (!mayBroadcast(audience, person)) {
+        await refuse();
         return;
       }
       let question = communityBroadcastPrompt;
@@ -4762,7 +8521,6 @@ async function handleCallback(
             current,
             true,
             runtime.presentation ?? "rich",
-            true,
           );
           outcome = screenBoundary(current, {
             ok: ["meetup-card"],
@@ -4771,6 +8529,12 @@ async function handleCallback(
             useCase,
             meetupId,
           });
+          return;
+        }
+        // Отношение — по снимку, который Meetups отдал смотрящему: чужая
+        // скрытая сходка сюда не доходит, отказ по ней — «не найдена» выше.
+        if (current.viewer?.manages !== true) {
+          await refuse();
           return;
         }
         meetupTitle = current.meetup.title;
@@ -4947,6 +8711,10 @@ async function handleCallback(
         ...(action.silent === true ? { silent: true } : {}),
         ...rpcCall(ctx, useCase),
       });
+      // Публикацию можно начать с черновика и из «Публикации»; от источника
+      // зависит, куда ведёт исход (PER-910).
+      const origin =
+        action.kind === "manage-confirm-publish" ? "publication" : "draft";
       if (result.kind === "conflict" && action.version !== undefined) {
         // Подтверждение устарело, пока человек решал: заново оно не задаётся,
         // приходит исход, и публикацию человек повторяет по свежим данным.
@@ -4956,7 +8724,10 @@ async function handleCallback(
             conflictText,
             meetupTitleLabel(result.meetup.title),
           ),
-          keyboard: exitToCard(uuidToToken(result.meetup.id)),
+          keyboard:
+            origin === "publication"
+              ? exitToMeetupManage(uuidToToken(result.meetup.id))
+              : exitToCard(uuidToToken(result.meetup.id)),
           format: "HTML",
         });
       } else if (result.kind === "published" && result.repeated === true) {
@@ -4964,20 +8735,30 @@ async function handleCallback(
         // состоянию вместо второго «Сходка создана». При повторе правка стирает
         // сообщение первой публикации, поэтому ссылка для чата стоит на
         // карточке; при устаревшем предпросмотре она просто повторяется.
-        await renderMeetupCard(
-          ctx,
-          cardFrom(result),
-          true,
-          runtime.presentation ?? "rich",
-          true,
-          `Сходка уже опубликована. Ссылка для чата: ${meetupStartLink(ctx.me.username, result.meetup.id)}`,
-        );
+        const repeated = `Сходка уже опубликована. Ссылка для чата: ${meetupStartLink(ctx.me.username, result.meetup.id)}`;
+        if (origin === "publication") {
+          await showScreen(ctx, {
+            id: "outcome",
+            text: outcomeText(repeated, meetupTitleLabel(result.meetup.title)),
+            keyboard: exitToMeetupManage(uuidToToken(result.meetup.id)),
+            format: "HTML",
+          });
+        } else {
+          await renderMeetupCard(
+            ctx,
+            cardFrom(result),
+            true,
+            runtime.presentation ?? "rich",
+            repeated,
+          );
+        }
       } else {
         await renderFormResult(
           ctx,
           result,
           questions,
           runtime.presentation ?? "rich",
+          origin,
         );
       }
       outcome = screenBoundary(result, {
@@ -5185,9 +8966,11 @@ async function handleCallback(
       });
       return;
     }
-    // Подписка и отписка отвечают экраном исхода (PER-472, решение владельца
-    // 10 октября 2026 года): исход не стоит над карточкой, а карточку человек
-    // открывает возвратом «‹ Сходка» и видит на ней обновлённую кнопку.
+    // Подписка и отписка правят карточку и клавиатуру на месте (PER-938,
+    // пересматривает решение владельца 10 октября 2026 года): отдельный экран
+    // исхода требовал лишнего перехода «‹ Сходка» ради той же кнопки, которую
+    // человек только что нажал. Состояние видно на самой карточке, а настройки
+    // сходки остаются её кнопкой.
     if (action.kind === "notify-subscription") {
       const meetupId = tokenToUuid(action.token);
       const result = await runtime.dispatcher.execute({
@@ -5195,22 +8978,15 @@ async function handleCallback(
         intent: "set-meetup-subscription",
         meetupId,
         subscribed: action.subscribed,
+        withCard: true,
         ...rpcCall(ctx, useCase),
       });
       if (result.kind === "meetup-card") {
-        // Пояснение разовое: оно отвечает на нажатие и при следующем открытии
-        // карточки не повторяется, чтобы подписанному не читать его каждый
-        // раз. Поэтому его собирает этот обработчик, а не рендер карточки.
-        await showScreen(
+        await renderMeetupCard(
           ctx,
-          subscriptionOutcomeScreen(
-            action.token,
-            result.meetup.title,
-            action.subscribed,
-            action.subscribed && result.categories !== undefined
-              ? subscriptionExplanation(result.categories)
-              : undefined,
-          ),
+          result,
+          true,
+          runtime.presentation ?? "rich",
         );
       } else if (result.kind === "meetup-not-found") {
         await renderMeetupCard(
@@ -5218,7 +8994,6 @@ async function handleCallback(
           result,
           true,
           runtime.presentation ?? "rich",
-          canManageMeetups(person),
         );
       } else {
         await renderNotificationFailure(ctx, result, `v1:view:${action.token}`);
@@ -5287,6 +9062,28 @@ async function handleCallback(
       });
       return;
     }
+    if (isOrganizersAction(action)) {
+      outcome = await handleOrganizersAction(
+        ctx,
+        runtime,
+        questions,
+        person,
+        action,
+        useCase,
+      );
+      return;
+    }
+    if (isAttendeesAction(action)) {
+      outcome = await handleAttendeesAction(
+        ctx,
+        runtime,
+        questions,
+        person,
+        action,
+        useCase,
+      );
+      return;
+    }
     // «Включить аукцион» видит только держатель права вести аукцион, но старая
     // кнопка остаётся в чате: отказ приходит до Auction (PER-654).
     if (action.kind === "enable-auction") {
@@ -5339,7 +9136,7 @@ async function unversionedConfirmation(
     kind: "material-attached" | "material-removed";
   },
 ): Promise<ExecuteResult> {
-  if (!canManageMeetups(person)) {
+  if (!canOrganizeMeetups(person)) {
     return { kind: "dependency-rejected", reason: "forbidden" };
   }
   const current = await runtime.dispatcher.execute({
@@ -5349,6 +9146,9 @@ async function unversionedConfirmation(
     ...call,
   });
   if (current.kind !== "meetup-card") return current;
+  if (current.viewer?.manages !== true) {
+    return { kind: "dependency-rejected", reason: "forbidden" };
+  }
   if (target.reached(current.meetup)) {
     return { kind: target.kind, meetup: current.meetup };
   }
@@ -5382,59 +9182,67 @@ async function renewConfirmationKeyboard(
   }
 }
 
-function confirmAttachCallback(
-  meetupToken: string,
-  materialToken: string,
-  version: number,
-): string {
-  return `v1:mm:ca:${meetupToken}:${materialToken}:${version}`;
-}
-
-function confirmRemoveCallback(
-  meetupToken: string,
-  materialToken: string,
-  version: number,
-): string {
-  return `v1:mm:cr:${meetupToken}:${materialToken}:${version}`;
-}
-
 // Клавиатура подтверждения прикрепления. Ключ материала и источник в ней
 // постоянны, меняется только версия: после конфликта та же кнопка несёт версию
-// перечитанной карточки.
+// перечитанной карточки. Вход материалов (`origin`) задаёт домен `callback_data`
+// — с черновика подтверждение возвращает туда же (PER-913).
 function materialConfirmationKeyboard(
+  origin: MaterialsOrigin,
   meetupToken: string,
   materialToken: string,
   version: number,
   source: MeetupMaterialSource,
+  secondaryLabel?: "Изменить название" | "Изменить названия",
 ): InlineKeyboard {
-  return confirmKeyboard({
+  const keyboard = confirmKeyboard({
     yes: "Да, прикрепить",
-    yesData: confirmAttachCallback(meetupToken, materialToken, version),
-    noData: `v1:mm:no:${meetupToken}`,
+    yesData: materialsConfirmAttachData(
+      origin,
+      meetupToken,
+      materialToken,
+      version,
+    ),
+    noData: materialsDeclineData(origin, meetupToken),
     ...(source.kind === "message-link"
-      ? { lead: { text: "Открыть источник ↗", url: source.url } }
+      ? { lead: { text: "Открыть источник", url: source.url } }
       : {}),
   });
+  if (secondaryLabel !== undefined) {
+    keyboard
+      .row()
+      .text(
+        secondaryLabel,
+        materialsRenameData(origin, meetupToken, materialToken, version),
+      );
+  }
+  return keyboard;
 }
 
 async function sendMaterialConfirmation(
   ctx: UpdateContext,
+  meetup: MeetupHeading,
   meetupId: string,
   version: number,
   title: string,
   source: MaterialInputSource,
+  origin: MaterialsOrigin,
+  materialId?: string,
 ): Promise<void> {
   const other = {
     ...screenMark("material-confirm"),
     parse_mode: "HTML" as const,
     reply_markup: materialConfirmationKeyboard(
+      origin,
       uuidToToken(meetupId),
-      uuidToToken(createUuidV7()),
+      uuidToToken(materialId ?? createUuidV7()),
       version,
       source,
+      source.kind === "file" && source.fileKind === "photo"
+        ? "Изменить название"
+        : undefined,
     ),
   };
-  const text = materialConfirmationHtml(title, escapeHtml);
+  const text = materialConfirmationHtml(title, escapeHtml, meetup);
   if (source.kind === "message-link") {
     await ctx.reply(text, other);
   } else if (source.fileKind === "document") {
@@ -5446,7 +9254,9 @@ async function sendMaterialConfirmation(
 
 // Подтверждение удаления: исчезнет только привязка, оригинал остаётся.
 function removeConfirmScreen(confirm: {
+  meetup: MeetupHeading;
   token: string;
+  origin: MaterialsOrigin;
   materialToken: string;
   version: number;
   title: string;
@@ -5454,18 +9264,19 @@ function removeConfirmScreen(confirm: {
   return {
     id: "material-remove-confirm",
     text: [
-      heading("Убрать материал?"),
+      submenuText("Убрать материал?", confirm.meetup),
       "",
       `${confirm.title === "" ? "Привязка" : `«${escapeHtml(confirm.title)}»`} исчезнет из сходки. Оригинал в Telegram останется на месте.`,
     ].join("\n"),
     keyboard: confirmKeyboard({
       yes: "Да, убрать материал",
-      yesData: confirmRemoveCallback(
+      yesData: materialsConfirmRemoveData(
+        confirm.origin,
         confirm.token,
         confirm.materialToken,
         confirm.version,
       ),
-      noData: `v1:mm:list:${confirm.token}`,
+      noData: materialsListData(confirm.origin, confirm.token),
       irreversible: true,
     }),
     format: "HTML",
@@ -5483,10 +9294,11 @@ async function sendStoredMaterialFile(
   source: Extract<MeetupMaterialSource, { kind: "file" }>,
   title: string,
   token: string,
+  origin: MaterialsOrigin,
 ): Promise<{ kind: "sent" } | { kind: "failed"; cause: unknown }> {
   const other = {
     caption: title,
-    reply_markup: withNav(new InlineKeyboard(), toMaterials(token)),
+    reply_markup: withNav(new InlineKeyboard(), toMaterials(token, origin)),
     ...screenMark("material-file"),
   };
   const asDocument = () => ctx.replyWithDocument(source.fileId, other);
@@ -5512,15 +9324,36 @@ async function sendStoredMaterialFile(
   }
 }
 
+/**
+ * Вход материалов, который честно называет возврат: у опубликованной и у
+ * отменённой сходки черновика нет, и старая кнопка домена `md` возвращает на
+ * карточку (PER-913).
+ */
+function materialsEntryOrigin(
+  meetup: MeetupSnapshot,
+  origin: MaterialsOrigin,
+): MaterialsOrigin {
+  return origin === "draft" &&
+    (meetup.visibility === "visible" || meetup.lifecycle === "cancelled")
+    ? "card"
+    : origin;
+}
+
 async function renderMaterialManagement(
   ctx: UpdateContext,
   meetup: MeetupSnapshot,
   canManage = true,
   requestedPage = 0,
+  origin: MaterialsOrigin,
   fileTrace?: string,
 ): Promise<void> {
   await showScreen(ctx, {
-    ...materialsScreen(meetup, canManage, requestedPage),
+    ...materialsScreen(
+      meetup,
+      canManage,
+      requestedPage,
+      materialsEntryOrigin(meetup, origin),
+    ),
     ...(fileTrace === undefined ? {} : { fileTrace }),
   });
 }
@@ -5529,23 +9362,1529 @@ async function renderMaterialResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
   meetupToken: string,
+  origin: MaterialsOrigin,
   fileTrace?: string,
 ): Promise<void> {
   if (result.kind === "material-attached") {
-    await renderMaterialManagement(ctx, result.meetup, true, 0, fileTrace);
+    await renderMaterialManagement(
+      ctx,
+      result.meetup,
+      true,
+      0,
+      origin,
+      fileTrace,
+    );
     return;
   }
   if (result.kind === "material-removed") {
-    await renderMaterialManagement(ctx, result.meetup);
+    await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
     return;
   }
   const text =
     result.kind === "dependency-rejected" && result.reason === "forbidden"
-      ? materialForbiddenText
+      ? organizerOnlyText
       : result.kind === "dependency-rejected" && result.reason === "invalid"
         ? invalidMeetupText(result)
         : unavailableText;
-  await showRefusal(ctx, text, exitToCard(meetupToken));
+  await showRefusal(ctx, text, exitToMaterials(meetupToken, origin));
+}
+
+type OrganizersAction = Extract<
+  CallbackAction,
+  {
+    kind:
+      | "meetup-organizers"
+      | "ask-appoint-organizer"
+      | "confirm-appoint-organizer"
+      | "ask-dismiss-organizer"
+      | "dismiss-organizer"
+      | "ask-leave-organizers"
+      | "leave-organizers";
+  }
+>;
+
+const organizersActionKinds: readonly OrganizersAction["kind"][] = [
+  "meetup-organizers",
+  "ask-appoint-organizer",
+  "confirm-appoint-organizer",
+  "ask-dismiss-organizer",
+  "dismiss-organizer",
+  "ask-leave-organizers",
+  "leave-organizers",
+];
+
+function isOrganizersAction(action: {
+  kind: string;
+}): action is OrganizersAction {
+  return (organizersActionKinds as readonly string[]).includes(action.kind);
+}
+
+// «Организаторы» сходки (ADR-076, п. 6–8; PER-749). Каждое нажатие читает
+// сходку заново тем же `view-meetup`, что карточка: снимок даёт отношение
+// смотрящего и людей состава с их никами. Кнопки, которые заведомо ведут в
+// отказ, экран прячет, а поддельное нажатие получает отказ здесь же, до
+// Meetups; окончательно право решает Meetups на команде.
+async function handleOrganizersAction(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  questions: Map<string, PendingInput>,
+  person: Person,
+  action: OrganizersAction,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const meetupId = tokenToUuid(action.token);
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (current.kind !== "meetup-card") {
+    await renderMeetupCard(ctx, current, true, runtime.presentation ?? "rich");
+    return screenBoundary(current, {
+      ok: ["meetup-card"],
+      okMessage: "meetup organizers opened",
+      rejectedMessage: "meetup organizers rejected",
+      useCase,
+      meetupId,
+    });
+  }
+  const meetup = current.meetup;
+  const view: OrganizersView = {
+    meetup,
+    roster:
+      current.people?.roster ??
+      meetup.organizers.map((identityId) => ({ identityId })),
+    viewerId: person.identityId,
+    administrator: current.viewer?.administrator ?? false,
+  };
+  const inRoster = meetup.organizers.includes(person.identityId);
+  // Выйти может и тот, кто остался в составе без права (integration.md):
+  // опора выхода — запись в составе, а не отношение. Повтор выхода тем, кто
+  // уже вышел, — «уже не в составе»: сходку он читает, и Meetups ответил бы
+  // успехом без события.
+  const leaving =
+    action.kind === "ask-leave-organizers" ||
+    action.kind === "leave-organizers";
+  if (!(current.viewer?.manages ?? false) && !leaving) {
+    await showRefusal(ctx, organizersForbiddenText, exitToCard(action.token));
+    return organizersForbiddenOutcome(person, meetupId, useCase);
+  }
+  const ok = (message: string): BoundaryOutcome => ({
+    level: "info",
+    message,
+    result: "ok",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+  });
+  switch (action.kind) {
+    case "meetup-organizers":
+      await showScreen(ctx, organizersScreen(view));
+      return ok("meetup organizers sent");
+    case "ask-appoint-organizer":
+      if (meetup.lifecycle === "cancelled") {
+        await showRefusal(ctx, appointCancelledText, exitToCard(action.token));
+        return organizersRejectedOutcome(
+          person,
+          meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+      }
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind: "organizer-username",
+          meetupId,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        appointOrganizerPrompt,
+      );
+      return ok("organizer username requested");
+    case "ask-dismiss-organizer": {
+      const target = tokenToUuid(action.person);
+      if (!dismissable(view, target)) {
+        return refuseDismiss(ctx, view, person, action.token, useCase);
+      }
+      const place = view.roster.findIndex(
+        (entry) => entry.identityId === target,
+      );
+      const entry = view.roster[place];
+      if (entry === undefined) {
+        await showScreen(
+          ctx,
+          organizersOutcomeScreen(
+            organizersChangedText("dismiss", false),
+            meetupTitleLabel(meetup.title),
+            toOrganizers(action.token),
+          ),
+        );
+        return ok("organizer already dismissed");
+      }
+      await showScreen(
+        ctx,
+        dismissOrganizerConfirmScreen(
+          meetup,
+          entry,
+          place + 1,
+          person.identityId,
+        ),
+      );
+      return ok("organizer dismissal asked");
+    }
+    case "ask-leave-organizers":
+    case "leave-organizers":
+      if (!inRoster) {
+        await showScreen(
+          ctx,
+          organizersOutcomeScreen(
+            organizersChangedText("leave", false),
+            meetupTitleLabel(meetup.title),
+            toCard(action.token),
+          ),
+        );
+        return ok("organizer already left");
+      }
+      if (action.kind === "ask-leave-organizers") {
+        await showScreen(ctx, leaveOrganizersConfirmScreen(meetup));
+        return ok("organizer leave asked");
+      }
+      return changeOrganizers(ctx, runtime, person, meetupId, useCase, {
+        kind: "leave",
+      });
+    case "confirm-appoint-organizer":
+    case "dismiss-organizer": {
+      // Право на снятие не зависит от состава: поддельное «Да, снять» без
+      // права администратора получает отказ раньше, чем «уже не в составе».
+      if (
+        action.kind === "dismiss-organizer" &&
+        !dismissable(view, tokenToUuid(action.person))
+      ) {
+        return refuseDismiss(ctx, view, person, action.token, useCase);
+      }
+      return changeOrganizers(
+        ctx,
+        runtime,
+        person,
+        meetupId,
+        useCase,
+        action.kind === "confirm-appoint-organizer"
+          ? { kind: "appoint", identityId: tokenToUuid(action.person) }
+          : { kind: "dismiss", identityId: tokenToUuid(action.person) },
+      );
+    }
+    default: {
+      const _exhaustive: never = action;
+      return _exhaustive;
+    }
+  }
+}
+
+async function changeOrganizers(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  useCase: ProductUseCase,
+  change: OrganizerChange,
+): Promise<BoundaryOutcome> {
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "change-meetup-organizers",
+    meetupId,
+    change,
+    ...rpcCall(ctx, useCase),
+  });
+  // FAILED_PRECONDITION назначения не говорит, что мешает: сходку отменили
+  // или у человека больше нет права. Сходка перечитывается, чтобы кадр назвал
+  // причину верно.
+  const cancelled =
+    change.kind === "appoint" &&
+    result.kind === "dependency-rejected" &&
+    result.reason === "invalid" &&
+    result.precondition === true &&
+    (await meetupCancelled(runtime, person, meetupId, ctx, useCase));
+  await renderOrganizersResult(
+    ctx,
+    runtime,
+    result,
+    change,
+    uuidToToken(meetupId),
+    cancelled,
+  );
+  return screenBoundary(result, {
+    ok: ["organizers-changed"],
+    okMessage: organizersOkMessage[change.kind],
+    rejectedMessage: "meetup organizers change rejected",
+    useCase,
+    meetupId,
+  });
+}
+
+async function meetupCancelled(
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  ctx: UpdateContext,
+  useCase: ProductUseCase,
+): Promise<boolean> {
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  return (
+    current.kind === "meetup-card" && current.meetup.lifecycle === "cancelled"
+  );
+}
+
+const organizersOkMessage: Record<OrganizerChange["kind"], string> = {
+  appoint: "organizer appointed",
+  dismiss: "organizer dismissed",
+  leave: "organizers left",
+};
+
+// «Снять» без права администратора или «Снять» себя — поддельное или старое
+// нажатие: отказ до Meetups. Снимает только администратор (ADR-076,
+// дополнение 2026-11-13 к п. 6), а себе на экране стоит «Выйти».
+async function refuseDismiss(
+  ctx: UpdateContext,
+  view: OrganizersView,
+  person: Person,
+  token: string,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  await showRefusal(
+    ctx,
+    view.administrator ? organizersForbiddenText : dismissForbiddenText,
+    withNav(new InlineKeyboard(), toOrganizers(token)),
+  );
+  return organizersForbiddenOutcome(person, view.meetup.id, useCase);
+}
+
+async function renderOrganizersResult(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  result: ExecuteResult,
+  change: OrganizerChange,
+  token: string,
+  cancelled: boolean,
+): Promise<void> {
+  if (result.kind === "organizers-changed") {
+    await showScreen(
+      ctx,
+      organizersOutcomeScreen(
+        organizersChangedText(
+          result.change,
+          result.changed,
+          result.meetup.organizers.length === 0,
+        ),
+        meetupTitleLabel(result.meetup.title),
+        result.change === "leave" ? toCard(token) : toOrganizers(token),
+      ),
+    );
+    return;
+  }
+  if (result.kind === "conflict") {
+    await showScreen(
+      ctx,
+      organizersOutcomeScreen(
+        organizersConflictText,
+        meetupTitleLabel(result.meetup.title),
+        toOrganizers(token),
+      ),
+    );
+    return;
+  }
+  if (result.kind === "meetup-not-found") {
+    await renderMeetupCard(ctx, result, true, runtime.presentation ?? "rich");
+    return;
+  }
+  const exit =
+    change.kind === "leave"
+      ? exitToCard(token)
+      : withNav(new InlineKeyboard(), toOrganizers(token));
+  if (result.kind === "dependency-rejected" && result.reason === "forbidden") {
+    await showRefusal(ctx, organizersForbiddenText, exit);
+    return;
+  }
+  // FAILED_PRECONDITION у команд состава (integration.md): у назначения —
+  // отменённая сходка или право назначаемого, у выхода — «последний в
+  // составе». У снятия его нет: снимает администратор, ему можно и последнего.
+  if (
+    change.kind !== "dismiss" &&
+    result.kind === "dependency-rejected" &&
+    result.reason === "invalid" &&
+    result.precondition === true
+  ) {
+    await showRefusal(
+      ctx,
+      change.kind === "appoint"
+        ? cancelled
+          ? appointCancelledText
+          : appointPreconditionText
+        : lastOrganizerText,
+      exit,
+    );
+    return;
+  }
+  await showRefusal(
+    ctx,
+    result.kind === "dependency-rejected" && result.reason === "invalid"
+      ? invalidMeetupText(result)
+      : unavailableText,
+    exit,
+  );
+}
+
+function organizersForbiddenOutcome(
+  person: Person,
+  meetupId: string,
+  useCase: ProductUseCase,
+): BoundaryOutcome {
+  return organizersRejectedOutcome(
+    person,
+    meetupId,
+    useCase,
+    "authorization",
+    "organizers_action_forbidden",
+  );
+}
+
+function organizersRejectedOutcome(
+  person: Person,
+  meetupId: string,
+  useCase: ProductUseCase,
+  category: "authorization" | "invariant",
+  error: string,
+): BoundaryOutcome {
+  return {
+    level: "warn",
+    message: "meetup organizers rejected",
+    result: "error",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+    error_category: category,
+    error,
+  };
+}
+
+type AttendeesAction = Extract<
+  CallbackAction,
+  {
+    kind:
+      | "meetup-attendees"
+      | "decline-own-attendance"
+      | "decline-claimed-attendance"
+      | "attendance-claim-page"
+      | "return-own-attendance"
+      | "meetup-attendees-manage"
+      | "ask-attendee-search"
+      | "ask-attendee-username"
+      | "add-attendee-bound"
+      | "remove-attendee-bound"
+      | "remove-attendee-unbound";
+  }
+>;
+
+const attendeesActionKinds: readonly AttendeesAction["kind"][] = [
+  "meetup-attendees",
+  "decline-own-attendance",
+  "decline-claimed-attendance",
+  "attendance-claim-page",
+  "return-own-attendance",
+  "meetup-attendees-manage",
+  "ask-attendee-search",
+  "ask-attendee-username",
+  "add-attendee-bound",
+  "remove-attendee-bound",
+  "remove-attendee-unbound",
+];
+
+function isAttendeesAction(action: {
+  kind: string;
+}): action is AttendeesAction {
+  return (attendeesActionKinds as readonly string[]).includes(action.kind);
+}
+
+// Возврат с экрана привязки: его кнопка перехода несёт «‹ <имя>» и данные
+// цели (меню или исходная deep link). Без разметки в нажатии — меню.
+function claimContinueParent(ctx: UpdateContext): Parent {
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (parsed.success) {
+    const last = parsed.data.reply_markup.inline_keyboard.at(-1);
+    if (last !== undefined && last.length === 1) {
+      const button = last[0];
+      if (
+        button !== undefined &&
+        button.callback_data !== undefined &&
+        button.text.startsWith("‹ ") &&
+        button.text.length > 2
+      ) {
+        return { name: button.text.slice(2), data: button.callback_data };
+      }
+    }
+  }
+  return toMenu;
+}
+
+// Листание экрана привязки (PER-963): список сходок и переход страницы лежат
+// в памяти процесса на сообщение; пропавший после рестарта экран честно
+// отвечает кадром устаревшего экрана.
+async function openAttendanceClaimPage(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  page: number,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const record = currentAttendanceClaimRecord(ctx);
+  if (record === undefined) {
+    await showRefusal(ctx, attendanceClaimOutdatedText, exitToMeetups());
+    return {
+      level: "warn",
+      message: "attendance claim screen outdated",
+      result: "error",
+      use_case: useCase,
+      identity_id: person.identityId,
+      error_category: "invariant",
+      error: "attendance_claim_screen_outdated",
+    };
+  }
+  const shown = await showAttendanceClaimRecordPage(
+    ctx,
+    runtime,
+    person,
+    record,
+    page,
+    useCase,
+  );
+  if (shown === "empty") {
+    await showScreen(
+      ctx,
+      attendeesOutcomeScreen({
+        outcome: attendanceClaimEmptyText,
+        parent: record.continueTo,
+      }),
+    );
+  }
+  return {
+    level: "info",
+    message: "attendance claims page shown",
+    result: "ok",
+    use_case: useCase,
+    identity_id: person.identityId,
+  };
+}
+
+// Экран привязки, открытый до рестарта или вытеснения из памяти, теряет
+// список страниц, но его сообщение ещё несёт кнопки текущей страницы: по ним
+// список восстанавливается, чтобы отказ от одной сходки не терял остальные.
+// Нечитаемая сходка — не то же самое, что исчезнувшая: её сбой отличает
+// последующее решение о «Я не был» от устаревшей кнопки.
+type RestoredAttendanceClaimEntry =
+  | { kind: "item"; meetupId: string; title: string }
+  | { kind: "unreadable"; meetupId: string };
+
+async function restoreAttendanceClaimRecord(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  useCase: ProductUseCase,
+): Promise<RestoredAttendanceClaimEntry[]> {
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (!parsed.success) return [];
+  const tokens: string[] = [];
+  for (const row of parsed.data.reply_markup.inline_keyboard) {
+    for (const button of row) {
+      if (button.callback_data === undefined) continue;
+      const action = parseCallback(button.callback_data);
+      if (
+        action.kind === "decline-claimed-attendance" &&
+        !tokens.includes(action.token)
+      ) {
+        tokens.push(action.token);
+      }
+    }
+  }
+  if (tokens.length === 0) return [];
+  const failures: { reason: string; error: string }[] = [];
+  const loaded = await Promise.all(
+    tokens.map(
+      async (token): Promise<RestoredAttendanceClaimEntry | undefined> => {
+        const meetupId = tokenToUuid(token);
+        const result = await runtime.dispatcher.execute({
+          identity: person,
+          intent: "read-meetup",
+          meetupId,
+          ...rpcCall(ctx, useCase),
+        });
+        if (result.kind === "meetup-card") {
+          if (
+            result.meetup.visibility !== "visible" ||
+            result.meetup.lifecycle === "cancelled"
+          ) {
+            return undefined;
+          }
+          return { kind: "item", meetupId, title: result.meetup.title };
+        }
+        if (
+          result.kind === "meetup-not-found" ||
+          (result.kind === "rejected" &&
+            result.reason === "meetups-not-configured")
+        ) {
+          return undefined;
+        }
+        if (result.kind === "dependency-rejected") {
+          failures.push({
+            reason: result.reason,
+            error:
+              result.reason === "invalid"
+                ? errorText(result.cause)
+                : result.reason,
+          });
+        } else {
+          failures.push({
+            reason: "unavailable",
+            error: result.kind === "rejected" ? result.reason : result.kind,
+          });
+        }
+        return { kind: "unreadable", meetupId };
+      },
+    ),
+  );
+  const entries = loaded.filter(
+    (entry): entry is RestoredAttendanceClaimEntry => entry !== undefined,
+  );
+  const firstFailure = failures[0];
+  if (firstFailure !== undefined) {
+    logAttendanceClaimWarning(
+      runtime,
+      "attendance claim revalidation skipped",
+      {
+        useCase,
+        person,
+        outcome: entries.some((entry) => entry.kind === "item")
+          ? "partial"
+          : "unreadable",
+        category: dependencyCategory(firstFailure.reason),
+        error: firstFailure.error,
+      },
+    );
+  }
+  return entries;
+}
+
+// «Я не был» на экране «Тебя отметили на N сходках» (ADR-088, пп. 5–6;
+// решение D-2; PER-963). Повтор при уже стоящей отметке у Meetups —
+// идемпотентный OK, поэтому до команды читаем состояние смотрящего: не
+// `attending` (или сходки уже нет в списке экрана) значит, что кнопка
+// устарела или нажата повторно, и человек видит честный кадр «Тебя уже нет
+// в составе» вместо ложного успеха. Список остальных сходок этой страницы
+// при этом не теряется: он в памяти экрана или восстанавливается по кнопкам
+// сообщения и перерисовывается без устаревшей строки.
+async function declineClaimedAttendance(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  action: Extract<AttendeesAction, { kind: "decline-claimed-attendance" }>,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  const meetupId = tokenToUuid(action.token);
+  let record = currentAttendanceClaimRecord(ctx);
+  const restoredEntries =
+    record === undefined
+      ? await restoreAttendanceClaimRecord(ctx, runtime, person, useCase)
+      : undefined;
+  const continueTo = record?.continueTo ?? claimContinueParent(ctx);
+  const pressedRestoreFailed =
+    restoredEntries?.some(
+      (entry) => entry.kind === "unreadable" && entry.meetupId === meetupId,
+    ) ?? false;
+  const before = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup-attendees",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  const wasAttending =
+    before.kind === "meetup-attendees"
+      ? before.attendees.viewerState === "attending"
+      : undefined;
+  if (record === undefined && restoredEntries !== undefined) {
+    const items: AttendanceClaimEntry[] = [];
+    for (const entry of restoredEntries) {
+      if (entry.kind === "item") {
+        items.push({ meetupId: entry.meetupId, title: entry.title });
+        continue;
+      }
+      // Сбой чтения при восстановлении — не отсутствие строки: сходку,
+      // которую сейчас видно в составе, оставляем кнопкой для повтора.
+      if (
+        entry.meetupId === meetupId &&
+        wasAttending === true &&
+        before.kind === "meetup-attendees" &&
+        before.meetup !== undefined &&
+        before.meetup.visibility === "visible" &&
+        before.meetup.lifecycle !== "cancelled"
+      ) {
+        items.push({ meetupId, title: before.meetup.title });
+      }
+    }
+    if (items.length > 0) {
+      record = {
+        items,
+        continueTo,
+        page: 0,
+        ackedTokens: new Set(),
+      };
+      rememberAttendanceClaimScreen(ctx, attendanceClaimScreenKey(ctx), record);
+    }
+  }
+  const recordItem = record?.items.find((item) => item.meetupId === meetupId);
+  const pressedInRecord =
+    record === undefined
+      ? undefined
+      : recordItem !== undefined
+        ? true
+        : pressedRestoreFailed
+          ? undefined
+          : false;
+  const pressedTitle =
+    recordItem?.title ??
+    (before.kind === "meetup-attendees" ? before.meetup?.title : undefined);
+  const shortTitle =
+    pressedTitle === undefined
+      ? undefined
+      : attendanceClaimTitleLabel(pressedTitle);
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "decline-own-attendance",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  const ok = (message: string): BoundaryOutcome => ({
+    level: "info",
+    message,
+    result: "ok",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+  });
+  const rejected = (
+    message: string,
+    category: "visibility" | "invariant",
+    error: string,
+  ): BoundaryOutcome => {
+    countFailure(category);
+    return {
+      level: "warn",
+      message,
+      result: "error",
+      use_case: useCase,
+      meetup_id: meetupId,
+      identity_id: person.identityId,
+      error_category: category,
+      error,
+    };
+  };
+  const leaveRecord = () => {
+    if (record === undefined) return;
+    record.items = record.items.filter((item) => item.meetupId !== meetupId);
+  };
+  const showRecordOrOutcome = async (
+    note: string,
+    outcome: string,
+    subject?: string,
+  ): Promise<void> => {
+    if (record !== undefined) {
+      leaveRecord();
+      const shown = await showAttendanceClaimRecordPage(
+        ctx,
+        runtime,
+        person,
+        record,
+        record.page,
+        useCase,
+        note,
+      );
+      if (shown === "shown") return;
+    }
+    await showScreen(
+      ctx,
+      attendeesOutcomeScreen({
+        outcome,
+        ...(subject === undefined ? {} : { subject }),
+        parent: continueTo,
+      }),
+    );
+  };
+  if (result.kind === "meetup-attendees") {
+    if (wasAttending === false || pressedInRecord === false) {
+      await showRecordOrOutcome(declineStaleText, declineStaleText, shortTitle);
+      return ok("claimed attendance already declined");
+    }
+    await showRecordOrOutcome(
+      shortTitle === undefined
+        ? "Ты отметил «Я не был» на этой сходке."
+        : `Ты отметил «Я не был» на сходке «${shortTitle}».`,
+      "Ты отметил «Я не был» на этой сходке.",
+      shortTitle,
+    );
+    return ok("claimed attendance declined");
+  }
+  if (result.kind === "meetup-not-found") {
+    await showRecordOrOutcome(
+      attendanceClaimMeetupGoneText,
+      attendanceClaimMeetupGoneText,
+      shortTitle,
+    );
+    return rejected(
+      "claimed attendance meetup gone",
+      "visibility",
+      "meetup_not_visible",
+    );
+  }
+  if (
+    result.kind === "dependency-rejected" &&
+    result.reason === "invalid" &&
+    result.precondition === true
+  ) {
+    await showRecordOrOutcome(declineStaleText, declineStaleText, shortTitle);
+    return rejected(
+      "claimed attendance already gone",
+      "invariant",
+      "attendance_claim_precondition",
+    );
+  }
+  if (record !== undefined) {
+    // Сбой команды не прячет подтверждённый список: человек видит его с
+    // заметкой и может повторить нажатие той же кнопкой. Строки страницы
+    // перепроверяются, чтобы скрытая сходка не вернулась на экран.
+    const shown = await showAttendanceClaimRecordPage(
+      ctx,
+      runtime,
+      person,
+      record,
+      record.page,
+      useCase,
+      attendanceClaimDeclineFailedText,
+      true,
+      false,
+    );
+    if (shown === "shown") {
+      return screenBoundary(result, {
+        ok: ["meetup-attendees"],
+        okMessage: "claimed attendance declined",
+        rejectedMessage: "claimed attendance rejected",
+        useCase,
+        meetupId,
+      });
+    }
+  }
+  await showRefusal(
+    ctx,
+    unavailableText,
+    withNav(
+      new InlineKeyboard().text(
+        retryLabel,
+        declineClaimedAttendanceData(action.token),
+      ),
+      toMeetups,
+    ),
+  );
+  return screenBoundary(result, {
+    ok: ["meetup-attendees"],
+    okMessage: "claimed attendance declined",
+    rejectedMessage: "claimed attendance rejected",
+    useCase,
+    meetupId,
+  });
+}
+
+// Состав пришедших на сходку (ADR-088, пп. 2–5; решения D-2 и D-4 эпика
+// PER-898; PER-962). Батч текущих ников у Identity вызывается только при
+// отрисовке экрана «Пришедшие» и деградирует без падения. Правки проверяют
+// отношение к сходке до мутации в Meetups; окончательно право решает Meetups.
+async function handleAttendeesAction(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  questions: Map<string, PendingInput>,
+  person: Person,
+  action: AttendeesAction,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  if (action.kind === "attendance-claim-page") {
+    return openAttendanceClaimPage(ctx, runtime, person, action.page, useCase);
+  }
+  const meetupId = tokenToUuid(action.token);
+  const ok = (message: string): BoundaryOutcome => ({
+    level: "info",
+    message,
+    result: "ok",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+  });
+
+  if (action.kind === "decline-claimed-attendance") {
+    return declineClaimedAttendance(ctx, runtime, person, action, useCase);
+  }
+
+  if (action.kind === "meetup-attendees") {
+    const current = await runtime.dispatcher.execute({
+      identity: person,
+      intent: "view-meetup-attendees",
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        current,
+        action.token,
+        toCard(action.token),
+      );
+      return screenBoundary(current, {
+        ok: ["meetup-attendees"],
+        okMessage: "meetup attendees sent",
+        rejectedMessage: "meetup attendees rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    const resolved = await resolveAttendeeUsernames(
+      ctx,
+      runtime,
+      person,
+      meetupId,
+      current.attendees,
+      useCase,
+    );
+    await showScreen(
+      ctx,
+      attendeesScreen({
+        meetup: current.meetup,
+        attendees: current.attendees,
+        viewerId: person.identityId,
+        usernames: resolved.usernames,
+        identityDegraded: resolved.identityDegraded,
+        requestedPage: action.page,
+      }),
+    );
+    return ok("meetup attendees sent");
+  }
+
+  if (
+    action.kind === "decline-own-attendance" ||
+    action.kind === "return-own-attendance"
+  ) {
+    const result = await runtime.dispatcher.execute({
+      identity: person,
+      intent: action.kind,
+      meetupId,
+      ...rpcCall(ctx, useCase),
+    });
+    if (result.kind === "meetup-attendees") {
+      if (result.meetup === undefined) {
+        // Сама запись в Meetups прошла, не ответило только дочитывание сходки:
+        // показываем честный исход вместо ошибки.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              action.kind === "decline-own-attendance"
+                ? "Ты убран из состава. Открой список, чтобы увидеть актуальный состав."
+                : "Ты снова в составе. Открой список, чтобы увидеть актуальный состав.",
+            parent: toAttendees(action.token),
+          }),
+        );
+      } else {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          result.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesScreen({
+            meetup: result.meetup,
+            attendees: result.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+      }
+      return ok(
+        action.kind === "decline-own-attendance"
+          ? "own attendance declined"
+          : "own attendance returned",
+      );
+    }
+    if (
+      result.kind === "dependency-rejected" &&
+      result.reason === "invalid" &&
+      result.precondition === true
+    ) {
+      if (action.kind === "decline-own-attendance") {
+        // Решение D-2 (Вариант А): если человека уже нет ни в составе, ни в
+        // отметках отказа, Meetups отвечает FAILED_PRECONDITION без создания
+        // отметки, а бот обновляет экран явным кадром устаревшей кнопки.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: declineStaleText,
+            parent: toAttendees(action.token),
+          }),
+        );
+      } else {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? returnCancelledText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : returnUnavailableText,
+            parent: toAttendees(action.token),
+          }),
+        );
+      }
+      return screenBoundary(result, {
+        ok: ["meetup-attendees"],
+        okMessage: "own attendance updated",
+        rejectedMessage: "own attendance rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    await renderAttendeesFailure(
+      ctx,
+      runtime,
+      result,
+      action.token,
+      toAttendees(action.token),
+    );
+    return screenBoundary(result, {
+      ok: ["meetup-attendees"],
+      okMessage: "own attendance updated",
+      rejectedMessage: "own attendance rejected",
+      useCase,
+      meetupId,
+    });
+  }
+
+  // Все остальные действия домена `at` — правка состава из «Управления»:
+  // перед показом, вопросом или мутацией проверяем отношение смотрящего к
+  // этой сходке, чтобы поддельное нажатие по чужой сходке получило отказ.
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup-attendees",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (current.kind !== "meetup-attendees" || current.meetup === undefined) {
+    await renderAttendeesFailure(
+      ctx,
+      runtime,
+      current,
+      action.token,
+      toMeetupManage(action.token),
+    );
+    return screenBoundary(current, {
+      ok: ["meetup-attendees"],
+      okMessage: "meetup attendees manage opened",
+      rejectedMessage: "meetup attendees manage rejected",
+      useCase,
+      meetupId,
+    });
+  }
+  if (!meetupViewer(person, current.meetup).manages) {
+    await showRefusal(ctx, organizersForbiddenText, exitToCard(action.token));
+    return organizersForbiddenOutcome(person, meetupId, useCase);
+  }
+
+  switch (action.kind) {
+    case "meetup-attendees-manage": {
+      const resolved = await resolveAttendeeUsernames(
+        ctx,
+        runtime,
+        person,
+        meetupId,
+        current.attendees,
+        useCase,
+      );
+      await showScreen(
+        ctx,
+        attendeesManageScreen({
+          meetup: current.meetup,
+          attendees: current.attendees,
+          viewerId: person.identityId,
+          usernames: resolved.usernames,
+          identityDegraded: resolved.identityDegraded,
+          requestedPage: action.page,
+        }),
+      );
+      return ok("meetup attendees manage sent");
+    }
+    case "ask-attendee-search":
+    case "ask-attendee-username": {
+      if (current.meetup.lifecycle === "cancelled") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return organizersRejectedOutcome(
+          person,
+          meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+      }
+      await askQuestion(
+        ctx,
+        questions,
+        {
+          kind:
+            action.kind === "ask-attendee-search"
+              ? "attendee-search"
+              : "attendee-username",
+          meetupId,
+          telegramUserId: ctx.from?.id ?? 0,
+        },
+        action.kind === "ask-attendee-search"
+          ? attendeeSearchPrompt
+          : attendeeUsernamePrompt,
+      );
+      return ok(
+        action.kind === "ask-attendee-search"
+          ? "attendee search requested"
+          : "attendee username requested",
+      );
+    }
+    case "add-attendee-bound": {
+      if (current.meetup.lifecycle === "cancelled") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeesCancelledAddText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return organizersRejectedOutcome(
+          person,
+          meetupId,
+          useCase,
+          "invariant",
+          "meetup_cancelled",
+        );
+      }
+      const targetId = tokenToUuid(action.person);
+      const clickedUsername = clickedAttendeeUsername(
+        ctx,
+        ctx.callbackQuery?.data ?? "",
+      );
+      if (clickedUsername === undefined) {
+        // Без ника на нажатой кнопке (например, устаревший «Повторить» или
+        // поддельная кнопка) нельзя проверить актуальность профиля и ник для
+        // очистки дубля: просим повторить поиск.
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeSearchStaleText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection stale");
+      }
+      // Перепроверяем выбранного кандидата в Identity прямо перед записью в
+      // Meetups: с момента поиска участник мог сменить ник, выйти из
+      // сообщества или быть заблокирован.
+      const verified =
+        runtime.identity.resolveAttendeeByUsername === undefined
+          ? {
+              kind: "unavailable" as const,
+              cause: new Error("attendee username lookup is not configured"),
+            }
+          : await runtime.identity.resolveAttendeeByUsername(
+              person,
+              clickedUsername,
+              rpcCall(ctx, useCase),
+            );
+      if (verified.kind === "unavailable" || verified.kind === "invalid") {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeUsernameFailedText,
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return {
+          level: "error",
+          message: "attendee search revalidation failed",
+          result: "error",
+          use_case: useCase,
+          identity_id: person.identityId,
+          meetup_id: meetupId,
+          error_category:
+            verified.kind === "invalid"
+              ? "invariant"
+              : "dependency_unavailable",
+          error:
+            verified.kind === "invalid"
+              ? "identity_rejected_request"
+              : errorText(verified.cause),
+        };
+      }
+      if (verified.kind === "forbidden") {
+        await showRefusal(
+          ctx,
+          organizersForbiddenText,
+          exitToCard(action.token),
+        );
+        return organizersForbiddenOutcome(person, meetupId, useCase);
+      }
+      if (
+        verified.kind === "username-unresolved" ||
+        verified.kind === "not-member" ||
+        verified.kind === "blocked"
+      ) {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeUsernameRefusalText(verified),
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection refused");
+      }
+      if (verified.kind !== "bound" || verified.identityId !== targetId) {
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome: attendeeSearchStaleText,
+            subject: `@${clickedUsername}`,
+            parent: toAttendeesManage(action.token),
+            action: {
+              label: "Искать снова",
+              data: askAttendeeSearchData(action.token),
+            },
+          }),
+        );
+        return ok("attendee search selection stale");
+      }
+      const added = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "add-meetup-attendee",
+        meetupId,
+        target: {
+          kind: "bound",
+          identityId: verified.identityId,
+          currentNormalizedUsername: verified.normalizedUsername,
+        },
+        ...rpcCall(ctx, useCase),
+      });
+      if (added.kind === "meetup-attendees") {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          added.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesManageScreen({
+            meetup: added.meetup ?? current.meetup,
+            attendees: added.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+        return ok("attendee added from search");
+      }
+      if (
+        added.kind === "dependency-rejected" &&
+        added.reason === "invalid" &&
+        added.precondition === true
+      ) {
+        const lifecycle = await readMeetupLifecycle(
+          runtime,
+          person,
+          meetupId,
+          ctx,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesOutcomeScreen({
+            outcome:
+              lifecycle === "cancelled"
+                ? attendeesCancelledAddText
+                : lifecycle === undefined
+                  ? attendeesPreconditionUnknownText
+                  : attendeeDeclinedBySelfText,
+            subject: meetupTitleLabel(current.meetup.title),
+            parent: toAttendeesManage(action.token),
+          }),
+        );
+        return screenBoundary(added, {
+          ok: ["meetup-attendees"],
+          okMessage: "attendee added from search",
+          rejectedMessage: "attendee add rejected",
+          useCase,
+          meetupId,
+        });
+      }
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        added,
+        action.token,
+        toAttendeesManage(action.token),
+      );
+      return screenBoundary(added, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee added from search",
+        rejectedMessage: "attendee add rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    case "remove-attendee-bound":
+    case "remove-attendee-unbound": {
+      const removed = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "remove-meetup-attendee",
+        meetupId,
+        target:
+          action.kind === "remove-attendee-bound"
+            ? { kind: "bound", identityId: tokenToUuid(action.person) }
+            : { kind: "unbound", normalizedUsername: action.username },
+        ...rpcCall(ctx, useCase),
+      });
+      if (removed.kind === "meetup-attendees") {
+        const resolved = await resolveAttendeeUsernames(
+          ctx,
+          runtime,
+          person,
+          meetupId,
+          removed.attendees,
+          useCase,
+        );
+        await showScreen(
+          ctx,
+          attendeesManageScreen({
+            meetup: removed.meetup ?? current.meetup,
+            attendees: removed.attendees,
+            viewerId: person.identityId,
+            usernames: resolved.usernames,
+            identityDegraded: resolved.identityDegraded,
+            requestedPage: 0,
+          }),
+        );
+        return ok("attendee removed");
+      }
+      await renderAttendeesFailure(
+        ctx,
+        runtime,
+        removed,
+        action.token,
+        toAttendeesManage(action.token),
+      );
+      return screenBoundary(removed, {
+        ok: ["meetup-attendees"],
+        okMessage: "attendee removed",
+        rejectedMessage: "attendee remove rejected",
+        useCase,
+        meetupId,
+      });
+    }
+    default: {
+      const _exhaustive: never = action;
+      return unexpectedOutcome(
+        `unhandled attendees action ${_exhaustive}`,
+        undefined,
+        useCase,
+      );
+    }
+  }
+}
+
+async function readMeetupLifecycle(
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  ctx: UpdateContext,
+  useCase: ProductUseCase,
+): Promise<MeetupSnapshot["lifecycle"] | undefined> {
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "read-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  return current.kind === "meetup-card" ? current.meetup.lifecycle : undefined;
+}
+
+async function resolveAttendeeUsernames(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  meetupId: string,
+  attendees: MeetupAttendeesSnapshot,
+  useCase: ProductUseCase,
+): Promise<{
+  usernames: ReadonlyMap<string, string | undefined>;
+  identityDegraded: boolean;
+}> {
+  const otherIds = attendees.identityIds.filter(
+    (id) => id !== person.identityId,
+  );
+  if (otherIds.length === 0) {
+    return { usernames: new Map(), identityDegraded: false };
+  }
+  if (runtime.identity.resolveMeetupAttendeeUsernames === undefined) {
+    return { usernames: new Map(), identityDegraded: true };
+  }
+  const result = await runtime.identity.resolveMeetupAttendeeUsernames(
+    person,
+    { meetupId, identityIds: otherIds },
+    rpcCall(ctx, useCase),
+  );
+  if (result.kind === "ok") {
+    const usernames = new Map<string, string | undefined>();
+    for (const entry of result.attendees) {
+      usernames.set(entry.identityId, entry.telegramUsername);
+    }
+    const incomplete = otherIds.some((id) => !usernames.has(id));
+    if (incomplete) {
+      runtime.logger.warn("meetup attendee usernames incomplete", {
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        outcome: "incomplete",
+      });
+    }
+    return { usernames, identityDegraded: incomplete };
+  }
+  runtime.logger.warn("meetup attendee usernames degraded", {
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+    outcome: result.kind,
+    ...(result.kind === "unavailable" || result.kind === "rejected"
+      ? { error: errorText(result.cause) }
+      : {}),
+  });
+  return { usernames: new Map(), identityDegraded: true };
+}
+
+// Ник выбранного из поиска участника берётся из текста нажатой кнопки `@nick`,
+// чтобы без состояния в памяти передать `current_normalized_username` в Meetups
+// и атомарно закрыть дублирующую непривязанную строку (ADR-088, п. 3).
+function clickedAttendeeUsername(
+  ctx: UpdateContext,
+  callbackData: string,
+): string | undefined {
+  if (callbackData === "") return undefined;
+  const parsed = CallbackKeyboardSchema.safeParse(ctx.callbackQuery?.message);
+  if (!parsed.success) return undefined;
+  for (const row of parsed.data.reply_markup.inline_keyboard) {
+    for (const button of row) {
+      if (button.callback_data !== callbackData) continue;
+      if (!button.text.startsWith("@")) return undefined;
+      const normalized = button.text.slice(1).toLowerCase();
+      return normalizedUsernamePattern.test(normalized)
+        ? normalized
+        : undefined;
+    }
+  }
+  return undefined;
+}
+
+async function renderAttendeesFailure(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  result: ExecuteResult,
+  token: string,
+  parent: Parent,
+): Promise<void> {
+  if (result.kind === "meetup-not-found") {
+    await renderMeetupCard(ctx, result, true, runtime.presentation ?? "rich");
+    return;
+  }
+  if (result.kind === "dependency-rejected" && result.reason === "forbidden") {
+    await showRefusal(ctx, organizersForbiddenText, exitToCard(token));
+    return;
+  }
+  await showRefusal(
+    ctx,
+    result.kind === "dependency-rejected" && result.reason === "invalid"
+      ? invalidMeetupText(result)
+      : unavailableText,
+    withNav(new InlineKeyboard(), parent),
+  );
+}
+
+function meetupForbiddenOutcome(
+  person: Person,
+  meetupId: string,
+  useCase: ProductUseCase,
+): BoundaryOutcome {
+  return {
+    level: "warn",
+    message: "meetup management rejected",
+    result: "error",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+    error_category: "authorization",
+    error: "meetup_action_forbidden",
+  };
 }
 
 function materialForbiddenOutcome(
@@ -5562,6 +10901,15 @@ function materialForbiddenOutcome(
     error_category: "authorization",
     error: "material_action_forbidden",
   };
+}
+
+// Право, без которого вопрос о тексте рассылки не задаётся: сообществу пишет
+// только администратор, подписчикам сходки — и организатор (ADR-076, п. 5).
+// Сходку решает отношение по снимку, а окончательно — Notifications у Meetups.
+function mayBroadcast(audience: BroadcastAudience, person: Person): boolean {
+  return audience.kind === "community"
+    ? canManageMeetups(person)
+    : canOrganizeMeetups(person);
 }
 
 // Кадры рассылки. Число — сколько человек получит сообщение сейчас. Пока
@@ -5595,7 +10943,7 @@ function broadcastExit(
   return withNav(
     keyboard,
     audience.kind === "meetup"
-      ? toCard(uuidToToken(audience.meetupId))
+      ? toMeetupManage(uuidToToken(audience.meetupId))
       : toManage,
   );
 }
@@ -5683,6 +11031,896 @@ async function sendBroadcastConfirmation(
       }),
     },
   );
+}
+
+// Анонс сходки (PER-925): текст живёт в сообщении предпросмотра, кнопка несёт
+// ключ действия и отпечаток текста. Повтор той же кнопки после таймаута и
+// повторная доставка update несут тот же ключ, поэтому материал выводится из
+// него, а пост, уже отправленный до сбоя записи материала, — из памяти процесса.
+
+/** След явного фолбэка custom emoji: пост ушёл базовыми символами. */
+function announceCustomEmojiFallback(
+  runtime: BotRuntime,
+  operation: string,
+): (cause: unknown) => void {
+  return (cause) => {
+    runtime.logger.warn("announcement custom emoji fallback", {
+      operation,
+      error: cause instanceof Error ? cause.message : String(cause),
+    });
+  };
+}
+
+/** Текст анонса отдельным сообщением и кадр подтверждения под ним. */
+async function sendAnnouncementConfirmation(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  meetupId: string,
+  version: number,
+  html: string,
+  meetupTitle: MeetupHeading,
+): Promise<void> {
+  const preview = await withCustomEmojiFallback(
+    html,
+    (text) => ctx.reply(text, { parse_mode: "HTML" }),
+    announceCustomEmojiFallback(runtime, "publish preview"),
+  );
+  const token = uuidToToken(meetupId);
+  await ctx.reply(
+    `${submenuText("Опубликовать анонс?", meetupTitle)}\n\n${escapeHtml("Выше — текст, который увидят в чате сообщества. Бот опубликует его от себя с твоей подписью и кнопкой к сходке, затем добавит пост в «Материалы». Это новый отдельный пост: он не заменит прошлые анонсы, а удалить его через бота нельзя — только в чате.")}`,
+    {
+      reply_parameters: { message_id: preview.value.message_id },
+      parse_mode: "HTML",
+      ...screenMark("meetup-announcement-confirm"),
+      reply_markup: confirmKeyboard({
+        yes: "Да, опубликовать",
+        yesData: confirmAnnouncementData(
+          token,
+          version,
+          announcementKey(),
+          announcementPrintOfMessage(preview.value, preview.html),
+        ),
+        noData: cancelAnnouncementData(token),
+        irreversible: true,
+      }),
+    },
+  );
+}
+
+function announcementRetry(
+  action: { token: string; version: number; key: string; print: string },
+  options: { version?: number; postFailed?: boolean } = {},
+): ShownScreen {
+  return {
+    // «Повторить» не публикует второй пост и материал уже умеет досоздавать,
+    // поэтому цвет обычный (PER-940).
+    id: "meetup-announcement-retry",
+    text: outcomeText(
+      options.postFailed === true
+        ? "Не получилось опубликовать анонс в чате. Повтори нажатие: если пост всё же ушёл, второй раз он не отправится."
+        : "Пост опубликован в чате, но не добавлен в «Материалы». Повтори нажатие — материал запишется, второй пост не уйдёт.",
+    ),
+    format: "HTML",
+    keyboard: confirmKeyboard({
+      yes: "Да, повторить",
+      yesData: confirmAnnouncementData(
+        action.token,
+        options.version ?? action.version,
+        action.key,
+        action.print,
+      ),
+      noData: cancelAnnouncementData(action.token, action.key),
+      irreversible: false,
+    }),
+  };
+}
+
+/** Кадр неопределённого исхода: человек проверяет чат и выбирает путь. */
+function announcementUnknownScreen(action: {
+  token: string;
+  key: string;
+}): ShownScreen {
+  return {
+    id: "meetup-announcement-unknown",
+    text: `${heading("Проверь чат сообщества")}\n\n${escapeHtml("Пост мог быть опубликован, но бот не получил ответ Telegram. Повторная отправка без проверки создала бы второй пост.")}\n\n${escapeHtml("Если пост там есть, пришли его ссылку — я добавлю материал, не публикуя заново. Если поста нет, выбери «Отправить заново».")}`,
+    format: "HTML",
+    keyboard: new InlineKeyboard()
+      .text(
+        "Указать ссылку на пост",
+        announcementLinkData(action.token, action.key),
+      )
+      .row()
+      .text(
+        "Отправить заново",
+        announcementResendData(action.token, action.key),
+      )
+      .row()
+      .text(cancelLabel, cancelAnnouncementData(action.token, action.key)),
+  };
+}
+
+/** Явное подтверждение новой отправки после проверки чата. */
+function announcementResendScreen(action: {
+  meetup: MeetupHeading;
+  token: string;
+  key: string;
+  nonce: string;
+}): ShownScreen {
+  return {
+    id: "meetup-announcement-confirm",
+    text: submenuText(
+      "Отправить заново?",
+      action.meetup,
+      "Проверь чат ещё раз и подтверди отправку. Если пост там уже есть, второй появится рядом, а удалить его через бота нельзя — только в чате.",
+    ),
+    format: "HTML",
+    keyboard: confirmKeyboard({
+      yes: "Да, отправить заново",
+      yesData: announcementResendConfirmData(
+        action.token,
+        action.key,
+        action.nonce,
+      ),
+      noData: cancelAnnouncementData(action.token, action.key),
+      irreversible: true,
+    }),
+  };
+}
+
+/** Кадр неопределённого исхода: повтор того же текста по действию человека. */
+async function showEditRetry(
+  ctx: UpdateContext,
+  pending: PendingEditTextRetry,
+): Promise<void> {
+  const frame = await ctx.reply(
+    outcomeText(
+      "Результат правки не подтверждён. Нажми «Повторить», чтобы применить тот же текст ещё раз.",
+    ),
+    {
+      parse_mode: "HTML",
+      ...screenMark("outcome"),
+      // Возврат в «Анонсы» есть и здесь: кадр не должен оставлять человека без
+      // выхода в источник правки (PER-940).
+      reply_markup: withNav(
+        new InlineKeyboard().text("Повторить", announcementRetryEditTextData),
+        toAnnouncements(uuidToToken(pending.meetupId)),
+      ),
+    },
+  );
+  rememberEditFrame(questionKey(ctx.chat?.id ?? 0, frame.message_id), pending);
+}
+
+// Критическая секция правки конкретного поста в пределах процесса: чтение
+// ревизии, вызов Telegram и CAS-фиксация идут в одной очереди на (чат, сообщение).
+// Иначе два обработчика читают одну ревизию, а второй пишет устаревший текст
+// уже после первого (ревью координатора PER-926). Разные посты не ждут друг
+// друга; постоянной блокировки нет — очередь живёт только пока идёт запрос.
+const announcementEditQueues = new Map<string, Promise<unknown>>();
+
+function inAnnouncementEditQueue<T>(
+  key: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const previous = announcementEditQueues.get(key) ?? Promise.resolve();
+  const current = previous.catch(() => undefined).then(run);
+  announcementEditQueues.set(key, current);
+  void current
+    .finally(() => {
+      if (announcementEditQueues.get(key) === current) {
+        announcementEditQueues.delete(key);
+      }
+    })
+    .catch(() => undefined);
+  return current;
+}
+
+/**
+ * Анонсы сходки для экрана «Анонсы» (PER-940): материалы-ссылки настроенного
+ * чата сообщества, у которых в реестре есть запись этой же сходки. Порядок —
+ * по номеру сообщения, то есть по времени публикации. `undefined` — реестр не
+ * настроен или недоступен: пустой список соврал бы, что анонсов нет.
+ */
+function withUpdatedPost(
+  record: AnnouncementPostRecord,
+  html: string,
+  source: FormattedText,
+  editedAt: number,
+): AnnouncementPostRecord {
+  const { preview: _previous, ...rest } = record;
+  const preview = announcementPreview(html);
+  return {
+    ...rest,
+    source,
+    editedAt,
+    ...(preview === undefined ? {} : { preview }),
+  };
+}
+
+async function readAnnouncementEntries(
+  runtime: BotRuntime,
+  chatId: number,
+  meetup: MeetupSnapshot,
+): Promise<AnnouncementEntry[] | undefined> {
+  const registry = runtime.announcementPostsRegistry;
+  if (registry === undefined) return undefined;
+  const seen = new Set<number>();
+  const pending = meetup.materials.flatMap((material) => {
+    if (material.source.kind !== "message-link") return [];
+    const ref = communityPostRef(material.source.url, chatId);
+    if (ref === undefined || seen.has(ref.messageId)) return [];
+    seen.add(ref.messageId);
+    return [
+      {
+        materialToken: uuidToToken(material.id),
+        url: material.source.url,
+        messageId: ref.messageId,
+        read: registry.read(ref.chatId, ref.messageId),
+      },
+    ];
+  });
+  const found: { messageId: number; entry: AnnouncementEntry }[] = [];
+  for (const each of pending) {
+    const result = await each.read;
+    if (result.kind === "unavailable") return undefined;
+    if (result.kind !== "found" || result.record.meetupId !== meetup.id) {
+      continue;
+    }
+    found.push({
+      messageId: each.messageId,
+      entry: {
+        materialToken: each.materialToken,
+        url: each.url,
+        publishedAt: result.record.publishedAt,
+        preview: result.record.preview,
+      },
+    });
+  }
+  found.sort((left, right) => left.messageId - right.messageId);
+  return found.map((each) => each.entry);
+}
+
+/** Запись происхождения поста сразу после отправки, до привязки материала. */
+async function rememberAnnouncementPost(
+  runtime: BotRuntime,
+  record: AnnouncementPostRecord,
+): Promise<"stored" | "exists" | "unavailable"> {
+  const written =
+    runtime.announcementPostsRegistry === undefined
+      ? ({ kind: "unavailable", cause: "no_registry" } as const)
+      : await runtime.announcementPostsRegistry.remember(record);
+  if (written.kind === "unavailable") {
+    runtime.logger.warn("announcement post provenance not saved", {
+      error_category: "dependency_unavailable",
+      error:
+        written.cause instanceof Error
+          ? written.cause.message
+          : String(written.cause),
+    });
+  }
+  return written.kind;
+}
+
+/**
+ * Публикация анонса: пост в чат сообщества, затем материал `message-link`.
+ * Шаги не транзакционны, поэтому номер поста запоминается до записи материала,
+ * а id материала выводится из ключа подтверждения (ADR-087, п. 4).
+ */
+async function publishMeetupAnnouncement(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  posts: AnnouncementPosts,
+  person: Person,
+  action: { token: string; version: number; key: string; print: string },
+  useCase: ProductUseCase,
+  options: {
+    body?: string;
+    source?: FormattedText | undefined;
+    version?: number;
+  } = {},
+): Promise<BoundaryOutcome> {
+  const chat = runtime.communityChat;
+  if (chat === undefined) {
+    await showRefusal(
+      ctx,
+      "Чат сообщества не задан, поэтому анонс опубликовать нельзя.",
+      exitToMeetupManage(action.token),
+    );
+    return {
+      level: "warn",
+      message: "meetup announcement lacks community chat",
+      result: "error",
+      use_case: useCase,
+      error_category: "invariant",
+      error: "community_chat_missing",
+    };
+  }
+  if (!isCommunitySupergroup(chat.chatId)) {
+    await showRefusal(
+      ctx,
+      "Чат сообщества должен быть супергруппой: только там ссылка на пост становится материалом.",
+      exitToMeetupManage(action.token),
+    );
+    return {
+      level: "warn",
+      message: "meetup announcement community chat is not a supergroup",
+      result: "error",
+      use_case: useCase,
+      error_category: "invariant",
+      error: "community_chat_not_supergroup",
+    };
+  }
+  const meetupId = tokenToUuid(action.token);
+  const knownPost = posts.posted(action.key);
+  const postedEntry = posts.postedEntry(action.key);
+  const unknown = posts.unknown(action.key);
+  // Сохранённый номер поста или явная новая отправка не нуждаются в исходном
+  // предпросмотре: кнопка повтора может прийти из нового сообщения.
+  let body = options.body;
+  let source = options.source;
+  if (knownPost === undefined && body === undefined) {
+    if (unknown !== undefined) {
+      await showScreen(ctx, announcementUnknownScreen(action));
+      return {
+        level: "info",
+        message: "meetup announcement send outcome unknown",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+    }
+    const preview = parseAnnouncementHtmlPreview(
+      ctx.callbackQuery?.message,
+      ctx.me.id,
+      action.print,
+    );
+    if (preview === undefined) {
+      await showRefusal(
+        ctx,
+        "Этот предпросмотр устарел. Открой «Анонсы» и напиши анонс заново.",
+        exitToAnnouncements(action.token),
+      );
+      return {
+        level: "info",
+        message: "meetup announcement preview stale",
+        result: "ok",
+        use_case: useCase,
+      };
+    }
+    body = preview.html;
+    source = preview.source;
+  }
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (current.kind !== "meetup-card") {
+    // Пост уже опубликован: временный отказ чтения не должен выбрасывать кадр
+    // повтора с ключом анонса и оставлять пост без материала.
+    if (knownPost !== undefined) {
+      await showScreen(
+        ctx,
+        announcementRetry(action, { version: action.version }),
+      );
+    } else if (options.body !== undefined) {
+      // Явная повторная отправка ещё не состоялась: считать пост опубликованным
+      // нельзя. Возвращаем исход неопределённости после проверки чата.
+      posts.markUnknown(
+        action.key,
+        options.body,
+        options.version ?? action.version,
+        unknown?.publishedAt ?? (runtime.now ?? Date.now)(),
+        source,
+      );
+      await showScreen(ctx, announcementUnknownScreen(action));
+    } else {
+      await renderMeetupCard(
+        ctx,
+        current,
+        true,
+        runtime.presentation ?? "rich",
+      );
+    }
+    return screenBoundary(current, {
+      ok: ["meetup-card"],
+      okMessage: "meetup announcement reread",
+      rejectedMessage: "meetup announcement reread rejected",
+      useCase,
+      meetupId,
+    });
+  }
+  if (
+    current.viewer?.manages !== true ||
+    current.meetup.visibility !== "visible" ||
+    current.meetup.lifecycle === "cancelled"
+  ) {
+    await showRefusal(
+      ctx,
+      "Анонсировать можно только опубликованную, не отменённую сходку, материалами которой ты управляешь.",
+      current.viewer?.manages === true
+        ? exitToAnnouncements(action.token)
+        : exitToCard(action.token),
+    );
+    return {
+      level: "info",
+      message: "meetup announcement rejected",
+      result: "ok",
+      use_case: useCase,
+      meetup_id: meetupId,
+      identity_id: person.identityId,
+    };
+  }
+  const materialId = announcementMaterialId(meetupId, action.key);
+  const attached = (): boolean =>
+    current.meetup.materials.some((material) => material.id === materialId);
+  if (attached()) {
+    await showScreen(ctx, {
+      id: "outcome",
+      text: outcomeText("Этот анонс уже опубликован и добавлен в «Материалы»."),
+      keyboard: exitToAnnouncements(action.token),
+      format: "HTML",
+    });
+    return {
+      level: "info",
+      message: "meetup announcement repeated",
+      result: "ok",
+      use_case: useCase,
+      meetup_id: meetupId,
+      identity_id: person.identityId,
+    };
+  }
+  let messageId = knownPost;
+  // Статус происхождения — из фактов реестра, а не из факта отправки: повтор
+  // после сбоя привязки не шлёт пост повторно и не переподписывает его.
+  let provenance: "saved" | "missing" | "unavailable" | "unconfirmed" =
+    "missing";
+  let expectedVersion = options.version ?? action.version;
+  if (current.meetup.version !== expectedVersion) {
+    if (messageId === undefined) {
+      await showRefusal(
+        ctx,
+        "Сходка изменилась с того момента, как ты написал анонс. Открой «Анонсы» заново и повтори.",
+        exitToAnnouncements(action.token),
+      );
+      return {
+        level: "info",
+        message: "meetup announcement conflict",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+      };
+    }
+    // Пост уже ушёл в чат, поэтому отказ «начни заново» привёл бы ко второму
+    // посту. Повторяем запись материала с текущей версией: по id материала
+    // Meetups дедуплицирует повтор, а пост публиковаться больше не будет.
+    expectedVersion = current.meetup.version;
+  }
+  const organizer = ctx.from?.first_name ?? "Организатор";
+  // Момент публикации и превью нужны и при повторной привязке после сбоя:
+  // название материала выводится из них, а не из названия сходки (PER-958).
+  let materialPublishedAt: number | undefined;
+  let materialPreview =
+    body === undefined ? undefined : announcementPreview(body);
+  if (messageId === undefined) {
+    // Момент попытки отправки переживает потерю ответа Telegram: по нему
+    // материал, привязанный позже по ссылке, получает дату публикации (PER-958).
+    const attemptedAt = (runtime.now ?? Date.now)();
+    try {
+      const posted = await withCustomEmojiFallback(
+        announcementPostText(organizer, body ?? ""),
+        (html) =>
+          ctx.api.sendMessage(chat.chatId, html, {
+            ...screenMark("meetup-announcement-post"),
+            parse_mode: "HTML",
+            reply_markup: new InlineKeyboard().url(
+              "Открыть сходку",
+              meetupStartLink(ctx.me.username, meetupId),
+            ),
+          }),
+        announceCustomEmojiFallback(runtime, "publish"),
+      );
+      messageId = posted.value.message_id;
+    } catch (cause) {
+      if (communityRightsError(cause)) {
+        await showRefusal(
+          ctx,
+          "Бот не может писать в чат сообщества: у участников закрыто право отправлять сообщения. Анонс не опубликован, материал не добавлен.",
+          exitToAnnouncements(action.token),
+        );
+        return {
+          level: "warn",
+          message: "meetup announcement denied by telegram",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+          error_category: "authorization",
+          error: "telegram_no_rights",
+        };
+      }
+      if (postTooLongError(cause)) {
+        await showRefusal(
+          ctx,
+          "Анонс с подписью не помещается в сообщение Telegram. Сократи текст и открой «Анонсы» заново.",
+          exitToAnnouncements(action.token),
+        );
+        return {
+          level: "warn",
+          message: "meetup announcement post too long",
+          result: "error",
+          use_case: useCase,
+          meetup_id: meetupId,
+          identity_id: person.identityId,
+          error_category: "invariant",
+          error: "telegram_post_too_long",
+        };
+      }
+      // Исход отправки неизвестен: ответ Telegram мог потеряться после того,
+      // как сервер принял пост. Автоматическая повторная отправка создала бы
+      // второй пост, поэтому предлагаем проверить чат и привязать найденный.
+      posts.markUnknown(
+        action.key,
+        body ?? "",
+        expectedVersion,
+        attemptedAt,
+        source,
+      );
+      await showScreen(ctx, announcementUnknownScreen(action));
+      return {
+        level: "warn",
+        message: "meetup announcement send outcome unknown",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        error_category: "dependency_unavailable",
+        error: cause instanceof Error ? cause.message : String(cause),
+      };
+    }
+    // Происхождение пишется сразу после отправки поста, а не после записи
+    // материала: повтор подтверждения другим организатором не должен
+    // переподписать уже вышедший анонс (PER-926, ревью координатора).
+    materialPublishedAt = (runtime.now ?? Date.now)();
+    materialPreview = announcementPreview(body ?? "");
+    posts.remember(action.key, messageId, {
+      publishedAt: materialPublishedAt,
+      ...(materialPreview === undefined ? {} : { preview: materialPreview }),
+    });
+    const written = await rememberAnnouncementPost(runtime, {
+      chatId: chat.chatId,
+      messageId,
+      meetupId,
+      signature: organizer,
+      source,
+      keyboard: {
+        text: "Открыть сходку",
+        url: meetupStartLink(ctx.me.username, meetupId),
+      },
+      // Момент публикации и превью (PER-940): по ним список «Анонсы»
+      // различает посты одной сходки, а материал получает своё название
+      // (PER-958). Часы бота подменяются в тестах.
+      publishedAt: materialPublishedAt,
+      ...(materialPreview === undefined ? {} : { preview: materialPreview }),
+    });
+    // Сбой записи — не то же, что сбой чтения: запись могла не сохраниться
+    // навсегда, и повтор позже её не создаст (ревью CodeRabbit).
+    provenance = written === "unavailable" ? "unconfirmed" : "saved";
+  } else {
+    // Пост уже отправлен в одной из прошлых попыток: повтор не шлёт его и не
+    // перезаписывает происхождение. Статус берём чтением реестра.
+    const entry = await runtime.announcementPostsRegistry?.read(
+      chat.chatId,
+      messageId,
+    );
+    if (entry?.kind === "found") {
+      materialPublishedAt = entry.record.publishedAt;
+      materialPreview = entry.record.preview ?? materialPreview;
+    }
+    // Память процесса хранит момент публикации и превью рядом с номером поста:
+    // при недоступном KV повтор привязки не теряет дату и название (PER-958).
+    materialPublishedAt ??= postedEntry?.publishedAt;
+    materialPreview ??= postedEntry?.preview;
+    provenance =
+      entry === undefined || entry.kind === "unavailable"
+        ? "unavailable"
+        : entry.kind === "found"
+          ? "saved"
+          : "missing";
+    if (provenance === "unavailable") {
+      runtime.logger.warn("announcement post provenance not readable", {
+        error_category: "dependency_unavailable",
+        error:
+          entry?.kind === "unavailable"
+            ? entry.cause instanceof Error
+              ? entry.cause.message
+              : String(entry.cause)
+            : "no_registry",
+      });
+    }
+  }
+  const materialTitle = announcementMaterialTitle({
+    publishedAt: materialPublishedAt ?? (runtime.now ?? Date.now)(),
+    preview: materialPreview,
+    timeZone: runtime.communityTimeZone ?? "UTC",
+    today: communityToday(ctx),
+  });
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "attach-material",
+    meetupId,
+    material: {
+      id: materialId,
+      title: materialTitle,
+      source: {
+        kind: "message-link",
+        url: communityMessageLink(chat.chatId, messageId),
+      },
+    },
+    expectedVersion,
+    ...afterTelegram(rpcCall(ctx, useCase)),
+  });
+  if (result.kind === "material-attached" || result.kind === "conflict") {
+    // Конфликт приходит с перечитанным снимком: материал мог записаться до
+    // таймаута, и повтор не должен ни писать его заново, ни публиковать второй пост.
+    const success =
+      result.kind === "material-attached" ||
+      result.meetup.materials.some((material) => material.id === materialId);
+    if (success) {
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText(
+          provenance === "saved"
+            ? "Анонс опубликован в чате сообщества и добавлен в «Материалы» сходки."
+            : provenance === "unavailable"
+              ? "Анонс опубликован в чате сообщества и добавлен в «Материалы», но проверить данные для правки сейчас не вышло. Попробуй позже."
+              : provenance === "unconfirmed"
+                ? "Анонс опубликован в чате сообщества и добавлен в «Материалы», но данные для правки не подтверждены: правка может остаться недоступной."
+                : "Анонс опубликован в чате сообщества и добавлен в «Материалы», но данные для правки не сохранились. Изменить текст позже не получится.",
+        ),
+        keyboard: exitToAnnouncements(action.token),
+        format: "HTML",
+      });
+      return {
+        level: "info",
+        message: "meetup announcement published",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+      };
+    }
+  }
+  // Конфликт приходит со свежим снимком: кнопка повтора несёт его версию,
+  // иначе повтор упрется в отказ «сходка изменилась» и пост останется сиротой.
+  const retryVersion =
+    result.kind === "conflict" ? result.meetup.version : expectedVersion;
+  await showScreen(ctx, announcementRetry(action, { version: retryVersion }));
+  return {
+    level: "warn",
+    message: "meetup announcement material failed",
+    result: "error",
+    use_case: useCase,
+    meetup_id: meetupId,
+    identity_id: person.identityId,
+    error_category:
+      result.kind === "dependency-rejected" && retryable(result)
+        ? "dependency_unavailable"
+        : "invariant",
+    error: result.kind,
+  };
+}
+
+// Правка текста поста (PER-926, решение владельца 2026-11-23). Происхождение
+// поста берётся только из постоянного реестра, заполненного при публикации:
+// бот не выводит его из /attach или ручной привязки ссылки. Meetups не пишется.
+
+type EditTextTarget =
+  | {
+      kind: "ready";
+      meetupId: string;
+      materialId: string;
+      chat: CommunityChat;
+      ref: { chatId: number; messageId: number };
+      meetup: MeetupSnapshot;
+      record: AnnouncementPostRecord;
+      /** Ревизия записи реестра на момент предпросмотра. */
+      seq: number;
+    }
+  | { kind: "denied"; outcome: BoundaryOutcome };
+
+/**
+ * Перечитывает сходку и проверяет право в момент правки (PER-926, ADR-087,
+ * п. 6): organizer, потерявший право, пост не правит, администратор правит,
+ * а отменённая сходка не закрывает правку сообщения Telegram.
+ */
+async function resolveEditTextTarget(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  useCase: ProductUseCase,
+  action: {
+    token: string;
+    materialToken: string;
+  },
+): Promise<EditTextTarget> {
+  const chat = runtime.communityChat;
+  if (chat === undefined) {
+    await showRefusal(
+      ctx,
+      "Чат сообщества не задан, поэтому изменить текст поста нельзя.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit lacks community chat",
+        result: "error",
+        use_case: useCase,
+        error_category: "invariant",
+        error: "community_chat_missing",
+      },
+    };
+  }
+  const meetupId = tokenToUuid(action.token);
+  const current = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "view-meetup",
+    meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (current.kind !== "meetup-card") {
+    await renderMeetupCard(ctx, current, true, runtime.presentation ?? "rich");
+    return {
+      kind: "denied",
+      outcome: screenBoundary(current, {
+        ok: ["meetup-card"],
+        okMessage: "material text edit reread",
+        rejectedMessage: "material text edit reread rejected",
+        useCase,
+        meetupId,
+      }),
+    };
+  }
+  if ((current.viewer?.manages ?? false) !== true) {
+    await showRefusal(
+      ctx,
+      organizerOnlyText,
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit rejected",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        error_category: "authorization",
+        error: "material_action_forbidden",
+      },
+    };
+  }
+  const materialId = tokenToUuid(action.materialToken);
+  const material = current.meetup.materials.find(
+    (candidate) => candidate.id === materialId,
+  );
+  if (material === undefined || material.source.kind !== "message-link") {
+    await showRefusal(
+      ctx,
+      "Этот материал больше недоступен. Открой «Анонсы» заново.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "info",
+        message: "material text edit stale material",
+        result: "ok",
+        use_case: useCase,
+        meetup_id: meetupId,
+      },
+    };
+  }
+  const ref = communityPostRef(material.source.url, chat.chatId);
+  if (ref === undefined) {
+    await showRefusal(
+      ctx,
+      "Ссылка материала ведёт не на пост чата сообщества: изменить её текст бот не может.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit foreign link",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        error_category: "invariant",
+        error: "foreign_material_link",
+      },
+    };
+  }
+  // Происхождение поста — только из реестра. Без записи, при несовпадении
+  // исходной сходки или недоступности KV пост не трогается (решение владельца).
+  const entry = await runtime.announcementPostsRegistry?.read(
+    chat.chatId,
+    ref.messageId,
+  );
+  if (entry === undefined || entry.kind === "unavailable") {
+    await showRefusal(
+      ctx,
+      "Данные о происхождении поста сейчас недоступны. Пост не изменён — попробуй позже.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit registry unavailable",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        error_category: "dependency_unavailable",
+        error: "announcement_registry_unavailable",
+      },
+    };
+  }
+  if (entry.kind === "missing") {
+    await showRefusal(
+      ctx,
+      "Этот пост не значится анонсом сходки: изменить его текст через бота нельзя. Материал остался без изменений.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit unknown provenance",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        error_category: "invariant",
+        error: "announcement_provenance_missing",
+      },
+    };
+  }
+  if (entry.record.meetupId !== meetupId) {
+    await showRefusal(
+      ctx,
+      "Этот пост опубликован для другой сходки. Материал остался без изменений.",
+      exitToAnnouncements(action.token),
+    );
+    return {
+      kind: "denied",
+      outcome: {
+        level: "warn",
+        message: "material text edit meetup mismatch",
+        result: "error",
+        use_case: useCase,
+        meetup_id: meetupId,
+        identity_id: person.identityId,
+        error_category: "authorization",
+        error: "announcement_meetup_mismatch",
+      },
+    };
+  }
+  return {
+    kind: "ready",
+    meetupId,
+    materialId,
+    chat,
+    ref,
+    meetup: current.meetup,
+    record: entry.record,
+    seq: entry.seq,
+  };
 }
 
 // Отказ Notifications отвечает кадром из принятого набора: E-01 по праву, E-05
@@ -5886,9 +12124,10 @@ function managementRefusal(
     case "ask-allowed-username":
       return canManageMembers(person) ? undefined : communityForbiddenText;
     // Вопрос о названии новой сходки Meetups не спрашивает: сходка рождается
-    // ответом, поэтому без права он не задаётся.
+    // ответом, поэтому без права он не задаётся. Заводит держатель
+    // `organize-meetups` или `manage-meetups` (ADR-076, п. 2).
     case "create-meetup":
-      return canManageMeetups(person) ? undefined : managementForbiddenText;
+      return canOrganizeMeetups(person) ? undefined : forbiddenText;
     // Вопрос о нике Identity не спрашивает, поэтому без права он не задаётся.
     // Список, назначение и снятие бот пропускает: право решает Identity и
     // отвечает отказом значением (PER-521).
@@ -6367,7 +12606,7 @@ async function renderMeetupList(
         result.meetups,
         page,
         communityToday(ctx),
-        canManageMeetups(person) ? uuidToToken(createUuidV7()) : undefined,
+        canOrganizeMeetups(person) ? uuidToToken(createUuidV7()) : undefined,
       ),
     );
     return;
@@ -6463,6 +12702,47 @@ function showRefusal(
 /** Выход к карточке сходки: `[‹ Сходка]`. */
 function exitToCard(token: string): InlineKeyboard {
   return withNav(new InlineKeyboard(), toCard(token));
+}
+
+/**
+ * Выход отказа, ошибки и устаревшего экрана материалов (PER-939): строго в
+ * `[‹ Материалы]` того же источника (карточка или черновик).
+ */
+function exitToMaterials(
+  token: string,
+  origin: MaterialsOrigin,
+): InlineKeyboard {
+  return withNav(new InlineKeyboard(), toMaterials(token, origin));
+}
+
+/** Выход правки и её исходов в «Анонсы» (PER-940): `[‹ Анонсы]`. */
+function exitToAnnouncements(token: string): InlineKeyboard {
+  return withNav(new InlineKeyboard(), toAnnouncements(token));
+}
+
+/**
+ * Выход при конфликте ревизии правки анонса (PER-934): ссылка на свежий пост
+ * (когда он прочитан), новый вход в редактор и возврат в «Анонсы» (PER-940).
+ */
+function exitToFreshAnnouncementPost(options: {
+  token: string;
+  materialToken: string;
+  postUrl?: string;
+}): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  if (options.postUrl !== undefined) {
+    keyboard.url("Открыть пост", options.postUrl).row();
+  }
+  keyboard.text(
+    "Изменить текст заново",
+    announcementEditTextData(options.token, options.materialToken),
+  );
+  return withNav(keyboard, toAnnouncements(options.token));
+}
+
+/** Возврат исхода в «Управление» сходкой (PER-910). */
+function exitToMeetupManage(token: string): InlineKeyboard {
+  return withNav(new InlineKeyboard(), toMeetupManage(token));
 }
 
 function exitToExtensions(token: string): InlineKeyboard {
@@ -6696,29 +12976,491 @@ async function openMenu(
   };
 }
 
-// Идущие события расширений (PER-669): сегодня — аукцион сообщества в онлайн-
-// торгах, итогах, перерыве или финале. Торги открыты не больше чем у одного
-// аукциона (PER-603), поэтому событие аукциона — одно. Отказ Auction меню не
-// роняет: кнопка и строка событий пропадают, а запись границы называет
-// деградацию.
+// Вход с привязкой отметок по нику (ADR-088, п. 6; PER-963): после допуска
+// бот зовёт ClaimPendingAttendance с нормализованным ником (пустой ник новых
+// строк не привязывает и новые строки не заводит), показывает экран «Тебя
+// отметили на N сходках» и только после успешного показа страницы подтверждает
+// её AcknowledgeClaimedAttendance. Экран листается по восемь сходок; список
+// его страниц живёт в памяти процесса на время жизни сообщения. Сбой Meetups
+// или подтверждения пишется предупреждением в лог, а вход продолжает путь.
+type AttendanceClaimEntry = {
+  meetupId: string;
+  claimToken?: string;
+  title: string;
+};
+
+type AttendanceClaimScreenRecord = {
+  items: AttendanceClaimEntry[];
+  continueTo: Parent;
+  page: number;
+  ackedTokens: Set<string>;
+};
+
+type AttendanceClaimScreens = Map<string, AttendanceClaimScreenRecord>;
+
+type AttendanceClaimLoadResult =
+  | { kind: "ok"; item: AttendanceClaimEntry }
+  | { kind: "skip" }
+  | {
+      kind: "failed";
+      reason: "forbidden" | "invalid" | "conflict" | "timeout" | "unavailable";
+      error: string;
+    };
+
+const attendanceClaimScreenLimit = 500;
+const attendanceClaimOutdatedText = "Экран устарел. Открой /start заново.";
+const attendanceClaimMeetupGoneText =
+  "Сходка больше не видна или её нет. Отметить «Я не был» на ней нельзя.";
+const attendanceClaimEmptyText =
+  "Сходок в списке больше нет. Открой /start заново.";
+const attendanceClaimDeclineFailedText =
+  "Не получилось отметить «Я не был». Это на моей стороне. Попробуй ещё раз через минуту.";
+
+function startContinueTarget(deepLink: DeepLink | undefined): Parent {
+  if (deepLink?.kind === "meetup") {
+    return { name: "Сходка", data: `v1:view:${deepLink.payload.slice(2)}` };
+  }
+  if (deepLink?.kind === "meetups") {
+    return { name: "Сходки", data: "v1:nav:hub" };
+  }
+  if (deepLink?.kind === "events") {
+    return { name: "События", data: "v1:nav:events" };
+  }
+  return toMenu;
+}
+
+function attendanceClaimScreenKey(
+  ctx: UpdateContext,
+  chatId?: number,
+  messageId?: number,
+): string | undefined {
+  const room =
+    chatId ??
+    ctx.chat?.id ??
+    ctx.callbackQuery?.message?.chat.id ??
+    ctx.from?.id;
+  const message = messageId ?? ctx.callbackQuery?.message?.message_id;
+  return room === undefined || message === undefined
+    ? undefined
+    : `${room}:${message}`;
+}
+
+function currentAttendanceClaimRecord(
+  ctx: UpdateContext,
+): AttendanceClaimScreenRecord | undefined {
+  const key = attendanceClaimScreenKey(ctx);
+  return key === undefined ? undefined : ctx.attendanceClaimScreens?.get(key);
+}
+
+function rememberAttendanceClaimScreen(
+  ctx: UpdateContext,
+  key: string | undefined,
+  record: AttendanceClaimScreenRecord,
+): void {
+  const store = ctx.attendanceClaimScreens;
+  if (store === undefined || key === undefined) return;
+  store.delete(key);
+  store.set(key, record);
+  while (store.size > attendanceClaimScreenLimit) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
+}
+
+function logAttendanceClaimWarning(
+  runtime: BotRuntime,
+  message: string,
+  details: {
+    useCase: ProductUseCase;
+    person: Person;
+    outcome: string;
+    category: FailureCategory;
+    error: string;
+  },
+): void {
+  countFailure(details.category);
+  runtime.logger.warn(message, {
+    use_case: details.useCase,
+    identity_id: details.person.identityId,
+    outcome: details.outcome,
+    error_category: details.category,
+    error: details.error,
+  });
+}
+
+async function loadAttendanceClaim(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  claim: PendingAttendanceClaim,
+  useCase: ProductUseCase,
+): Promise<AttendanceClaimLoadResult> {
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "read-meetup",
+    meetupId: claim.meetupId,
+    ...rpcCall(ctx, useCase),
+  });
+  if (result.kind === "meetup-card") {
+    if (
+      result.meetup.visibility !== "visible" ||
+      result.meetup.lifecycle === "cancelled"
+    ) {
+      return { kind: "skip" };
+    }
+    return {
+      kind: "ok",
+      item: {
+        meetupId: claim.meetupId,
+        claimToken: claim.claimToken,
+        title: result.meetup.title,
+      },
+    };
+  }
+  if (result.kind === "meetup-not-found") return { kind: "skip" };
+  if (result.kind === "dependency-rejected") {
+    return {
+      kind: "failed",
+      reason: result.reason,
+      error:
+        result.reason === "invalid" ? errorText(result.cause) : result.reason,
+    };
+  }
+  return {
+    kind: "failed",
+    reason: "unavailable",
+    error: result.kind === "rejected" ? result.reason : result.kind,
+  };
+}
+
+async function acknowledgeAttendanceItems(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  record: AttendanceClaimScreenRecord,
+  items: readonly AttendanceClaimEntry[],
+  useCase: ProductUseCase,
+): Promise<void> {
+  const pending = items.filter(
+    (item) =>
+      item.claimToken !== undefined &&
+      item.claimToken !== "" &&
+      !record.ackedTokens.has(item.claimToken),
+  );
+  if (pending.length === 0) return;
+  const ack = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "acknowledge-claimed-attendance",
+    claims: pending.flatMap(({ meetupId, claimToken }) =>
+      claimToken === undefined ? [] : [{ meetupId, claimToken }],
+    ),
+    ...rpcCall(ctx, useCase),
+  });
+  if (ack.kind === "attendance-claims-acknowledged") {
+    for (const item of pending) {
+      if (item.claimToken !== undefined) {
+        record.ackedTokens.add(item.claimToken);
+      }
+    }
+    return;
+  }
+  if (ack.kind === "rejected" && ack.reason === "meetups-not-configured") {
+    return;
+  }
+  const reason = ack.kind === "dependency-rejected" ? ack.reason : ack.kind;
+  logAttendanceClaimWarning(
+    runtime,
+    "attendance claim acknowledgement skipped",
+    {
+      useCase,
+      person,
+      outcome: reason,
+      category:
+        ack.kind === "dependency-rejected"
+          ? dependencyCategory(ack.reason)
+          : "unexpected",
+      error:
+        ack.kind === "dependency-rejected" && ack.reason === "invalid"
+          ? errorText(ack.cause)
+          : reason,
+    },
+  );
+}
+
+// Перед перерисовкой страницы после действия проверяем, что человек всё ещё
+// привязан к каждой её сходке: ведущий мог убрать его или скрыть сходку.
+// Нечитаемая сходка строку не показывает и не подтверждает: иначе скрытая
+// или отменённая сходка попала бы на экран и получила ACK; её привязка
+// остаётся неподтверждённой до следующего входа.
+async function revalidateAttendanceItems(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  items: readonly AttendanceClaimEntry[],
+  useCase: ProductUseCase,
+): Promise<AttendanceClaimEntry[]> {
+  const failures: { reason: string; error: string }[] = [];
+  const checked = await Promise.all(
+    items.map(async (item) => {
+      const result = await runtime.dispatcher.execute({
+        identity: person,
+        intent: "view-meetup-attendees",
+        meetupId: item.meetupId,
+        ...rpcCall(ctx, useCase),
+      });
+      if (result.kind === "meetup-attendees") {
+        if (result.meetup === undefined) {
+          failures.push({
+            reason: "unavailable",
+            error: "attendance_claim_meetup_unreadable",
+          });
+          return undefined;
+        }
+        return result.meetup.visibility === "visible" &&
+          result.meetup.lifecycle !== "cancelled" &&
+          result.attendees.viewerState === "attending"
+          ? item
+          : undefined;
+      }
+      if (result.kind === "meetup-not-found") return undefined;
+      if (result.kind === "dependency-rejected") {
+        failures.push({
+          reason: result.reason,
+          error:
+            result.reason === "invalid"
+              ? errorText(result.cause)
+              : result.reason,
+        });
+        return undefined;
+      }
+      failures.push({
+        reason: "unavailable",
+        error: result.kind === "rejected" ? result.reason : result.kind,
+      });
+      return undefined;
+    }),
+  );
+  const firstFailure = failures[0];
+  if (firstFailure !== undefined) {
+    logAttendanceClaimWarning(
+      runtime,
+      "attendance claim revalidation skipped",
+      {
+        useCase,
+        person,
+        outcome: failures.length === items.length ? "unreadable" : "partial",
+        category: dependencyCategory(firstFailure.reason),
+        error: firstFailure.error,
+      },
+    );
+  }
+  return checked.filter(
+    (item): item is AttendanceClaimEntry => item !== undefined,
+  );
+}
+
+async function showAttendanceClaimRecordPage(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  record: AttendanceClaimScreenRecord,
+  requestedPage: number,
+  useCase: ProductUseCase,
+  note?: string,
+  validate = true,
+  acknowledge = true,
+): Promise<"empty" | "shown"> {
+  let target = Math.max(0, requestedPage);
+  if (validate) {
+    // Каждый проход сбрасывает хотя бы одну строку страницы, поэтому цикл
+    // конечен; пока страница не проверена целиком, экран не показывается.
+    while (record.items.length > 0) {
+      const page = paginate(record.items, target);
+      const kept = await revalidateAttendanceItems(
+        ctx,
+        runtime,
+        person,
+        page.items,
+        useCase,
+      );
+      if (kept.length === page.items.length) break;
+      const keptIds = new Set(kept.map((item) => item.meetupId));
+      const pageIds = new Set(page.items.map((item) => item.meetupId));
+      record.items = record.items.filter(
+        (item) => !pageIds.has(item.meetupId) || keptIds.has(item.meetupId),
+      );
+      if (record.items.length === 0) return "empty";
+      target = Math.min(
+        target,
+        Math.max(0, Math.ceil(record.items.length / pageSize) - 1),
+      );
+    }
+  }
+  if (record.items.length === 0) return "empty";
+  const page = paginate(record.items, target);
+  record.page = page.page;
+  const sent = await showScreen(
+    ctx,
+    attendanceClaimScreen({
+      items: record.items,
+      page: page.page,
+      continueTo: record.continueTo,
+      ...(note === undefined ? {} : { note }),
+    }),
+  );
+  // Telegram мог отклонить правку, и `showScreen` прислал экран новым
+  // сообщением: состояние страницы переезжает на фактически отправленное,
+  // иначе следующее листание ответило бы «Экран устарел».
+  if (sent !== undefined) {
+    const previousKey = attendanceClaimScreenKey(ctx);
+    const key = attendanceClaimScreenKey(
+      ctx,
+      ctx.chat?.id ?? ctx.callbackQuery?.message?.chat.id,
+      sent.message_id,
+    );
+    if (key !== undefined && key !== previousKey) {
+      if (previousKey !== undefined) {
+        ctx.attendanceClaimScreens?.delete(previousKey);
+      }
+      rememberAttendanceClaimScreen(ctx, key, record);
+    }
+  }
+  if (acknowledge) {
+    await acknowledgeAttendanceItems(
+      ctx,
+      runtime,
+      person,
+      record,
+      page.items,
+      useCase,
+    );
+  }
+  return "shown";
+}
+
+async function claimAttendanceOnEntry(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  telegramUsername: string | undefined,
+  continueTo: Parent,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome | undefined> {
+  const normalizedUsername = normalizeTelegramUsername(telegramUsername);
+  // Пустой ник новых привязок не заводит, но Meetups по нему возвращает уже
+  // привязанные неподтверждённые строки: после удаления ника человек не
+  // теряет повторный показ экрана (ADR-088, п. 6).
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "claim-pending-attendance",
+    normalizedUsername,
+    ...rpcCall(ctx, useCase),
+  });
+  if (result.kind === "rejected") {
+    if (result.reason === "meetups-not-configured") return undefined;
+    logAttendanceClaimWarning(runtime, "attendance claim skipped", {
+      useCase,
+      person,
+      outcome: result.reason,
+      category: "unexpected",
+      error: result.reason,
+    });
+    return undefined;
+  }
+  if (result.kind !== "attendance-claims") {
+    const reason =
+      result.kind === "dependency-rejected" ? result.reason : result.kind;
+    logAttendanceClaimWarning(runtime, "attendance claim skipped", {
+      useCase,
+      person,
+      outcome: reason,
+      category:
+        result.kind === "dependency-rejected"
+          ? dependencyCategory(result.reason)
+          : "unexpected",
+      error:
+        result.kind === "dependency-rejected" && result.reason === "invalid"
+          ? errorText(result.cause)
+          : reason,
+    });
+    return undefined;
+  }
+  if (result.claims.length === 0) return undefined;
+  const loaded = await Promise.all(
+    result.claims.map((claim) =>
+      loadAttendanceClaim(ctx, runtime, person, claim, useCase),
+    ),
+  );
+  const readable: AttendanceClaimEntry[] = [];
+  const failed: { reason: string; error: string }[] = [];
+  for (const item of loaded) {
+    if (item.kind === "ok") readable.push(item.item);
+    else if (item.kind === "failed") {
+      failed.push({ reason: item.reason, error: item.error });
+    }
+  }
+  if (failed.length > 0) {
+    const first = failed[0];
+    logAttendanceClaimWarning(runtime, "attendance claim meetups unreadable", {
+      useCase,
+      person,
+      outcome: readable.length === 0 ? "unreadable" : "partial",
+      category:
+        first === undefined
+          ? "dependency_unavailable"
+          : dependencyCategory(first.reason),
+      error: first?.error ?? "attendance_claim_meetup_unavailable",
+    });
+  }
+  if (readable.length === 0) return undefined;
+  const record: AttendanceClaimScreenRecord = {
+    items: readable,
+    continueTo,
+    page: 0,
+    ackedTokens: new Set(),
+  };
+  const sent = await showScreen(
+    ctx,
+    attendanceClaimScreen({
+      items: record.items,
+      page: 0,
+      continueTo,
+    }),
+  );
+  const key = attendanceClaimScreenKey(
+    ctx,
+    ctx.chat?.id ?? ctx.callbackQuery?.message?.chat.id,
+    sent?.message_id ?? ctx.callbackQuery?.message?.message_id,
+  );
+  rememberAttendanceClaimScreen(ctx, key, record);
+  await acknowledgeAttendanceItems(
+    ctx,
+    runtime,
+    person,
+    record,
+    record.items.slice(0, pageSize),
+    useCase,
+  );
+  return {
+    level: "info",
+    message: "attendance claims shown",
+    result: "ok",
+    use_case: useCase,
+    identity_id: person.identityId,
+  };
+}
+
+// Идущие события расширений (PER-669) — одно чтение с шёпотом `/events`
+// (`current-events.ts`). Отказ Auction меню не роняет: кнопка и строка событий
+// пропадают, а запись границы называет деградацию.
 async function currentEvents(
   ctx: UpdateContext,
   runtime: BotRuntime,
   person: Person,
   useCase: ProductUseCase,
-): Promise<{ kind: "ok"; events: HubEvent[] } | { kind: "unavailable" }> {
-  if (runtime.auction === undefined) return { kind: "ok", events: [] };
-  const current = await runtime.auction.currentAuction(
-    person,
-    rpcCall(ctx, useCase),
-  );
-  if (current.kind !== "ok") return { kind: "unavailable" };
-  const { auctionId, auction } = current;
-  return auctionId === undefined ||
-    auction === undefined ||
-    !isAuctionEvent(auction)
-    ? { kind: "ok", events: [] }
-    : { kind: "ok", events: [{ kind: "auction", auctionId, auction }] };
+): Promise<CurrentEvents> {
+  return readCurrentEvents(runtime.auction, person, rpcCall(ctx, useCase));
 }
 
 const menuEventsBudgetMs = 1_500;
@@ -6845,6 +13587,17 @@ async function applyForHub(
       true,
       sourceCode,
     );
+  }
+  const claimed = await claimAttendanceOnEntry(
+    ctx,
+    runtime,
+    entry.person,
+    from.username,
+    toMenu,
+    useCase,
+  );
+  if (claimed !== undefined) {
+    return claimed;
   }
   return openMenu(ctx, runtime, entry.person, useCase);
 }
@@ -7021,7 +13774,6 @@ async function openNextMeetup(
     result,
     ctx.callbackQuery !== undefined,
     runtime.presentation ?? "rich",
-    canManageMeetups(person),
   );
   return screenBoundary(result, {
     ok: ["meetup-card"],
@@ -7032,89 +13784,23 @@ async function openNextMeetup(
   });
 }
 
-const meetupCategoryOrder: readonly MeetupCategory[] = [
-  "changes",
-  "material",
-  "reminder",
-  "organizer",
-];
-
-// Экран исхода подписки (дизайн-код, «Уведомления»): исход в заголовке,
-// название сходки в кавычках, у подписки — пояснение, что будет приходить, и
-// «Настроить уведомления» над выходом: настройки сходки — продолжение начатого.
-// Выход — «‹ Сходка»; возврат из настроек ведёт к карточке, как
-// всегда.
-function subscriptionOutcomeScreen(
-  token: string,
-  title: string,
-  subscribed: boolean,
-  explanation: string | undefined,
-): ShownScreen {
-  const keyboard = new InlineKeyboard();
-  if (subscribed) {
-    keyboard.text("Настроить уведомления", `v1:notify:settings:${token}`);
-  }
-  return {
-    id: "outcome",
-    text: outcomeText(
-      [
-        subscribed ? "Подписка включена." : "Подписка выключена.",
-        subscribed
-          ? explanation
-          : "Уведомления по этой сходке больше не придут.",
-      ]
-        .filter((part) => part !== undefined)
-        .join(" "),
-      meetupTitleLabel(title),
-    ),
-    keyboard: withNav(keyboard, toCard(token)),
-    format: "HTML",
-  };
-}
-
-// Перечень строится по действующим значениям, а не по умолчаниям продукта:
-// человек, который раньше включил напоминание или выключил материалы, иначе
-// прочёл бы неправду. Напоминание названо отдельно, потому что по умолчанию
-// оно выключено и без подсказки его не найти. Снимок без какой-то категории
-// пояснения не даёт: пропуск неотличим от «выключено», и «ничего не приходит»
-// на пустом ответе было бы выдумкой.
-function subscriptionExplanation(
-  categories: readonly CategoryState<MeetupCategory>[],
-): string | undefined {
-  const known = meetupCategoryOrder
-    .map((category) => categories.find((entry) => entry.category === category))
-    .filter(
-      (state): state is CategoryState<MeetupCategory> => state !== undefined,
-    );
-  if (known.length !== meetupCategoryOrder.length) return undefined;
-  const enabled = known
-    .filter((state) => state.enabled)
-    .map((state) => categoryLabels[state.category].toLowerCase());
-  if (enabled.length === 0) {
-    return "По этой сходке сейчас ничего не приходит: все категории выключены. Включить их можно в «Уведомлениях сходки».";
-  }
-  const lines = [`По этой сходке будут приходить: ${enabled.join(", ")}.`];
-  if (known.some((state) => state.category === "reminder" && !state.enabled)) {
-    lines.push(
-      "Напоминание перед началом выключено, включить его можно в «Уведомлениях сходки».",
-    );
-  }
-  return lines.join(" ");
-}
-
 // Карточка, которую представление собирает из результата формы или команды —
 // правки, публикации, смены статуса, — переносит сходку, того же автора, что и
 // карточка просмотра, и аукцион, который к результату дописал диспетчер: так
 // она не отличается от карточки, открытой из списка.
 function cardFrom(result: {
   meetup: MeetupSnapshot;
-  author?: MeetupAuthor;
+  people?: MeetupPeople;
+  viewer?: MeetupViewer;
+  attendees?: MeetupAttendeesSummary;
   auction?: MeetupAuctionView;
 }): Extract<ExecuteResult, { kind: "meetup-card" }> {
   return {
     kind: "meetup-card",
     meetup: result.meetup,
-    ...(result.author === undefined ? {} : { author: result.author }),
+    ...(result.people === undefined ? {} : { people: result.people }),
+    ...(result.viewer === undefined ? {} : { viewer: result.viewer }),
+    ...(result.attendees === undefined ? {} : { attendees: result.attendees }),
     ...(result.auction === undefined ? {} : { auction: result.auction }),
   };
 }
@@ -7215,7 +13901,10 @@ async function openMeetupExtensions(
       extensionsScreen({
         meetup: result.meetup,
         auction: result.auction,
-        manageable: canRunAuctions(person),
+        // Модель прав M2 (PER-937): включение аукциона показывает и объясняет
+        // только тому, кто ведёт эту сходку и держит право вести аукцион.
+        manageable: result.viewer?.manages ?? false,
+        canRunAuctions: canRunAuctions(person),
         ...(runtime.hall === undefined ? {} : { hall: runtime.hall }),
       }),
     );
@@ -12649,7 +19338,6 @@ async function renderMeetupCard(
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
   edit: boolean,
   presentation: "rich" | "plain",
-  manageable = false,
   note?: string,
 ): Promise<void> {
   if (result.kind === "meetup-not-found") {
@@ -12673,11 +19361,18 @@ async function renderMeetupCard(
       });
       return;
     }
+    // Кнопки управления и возврат решает отношение смотрящего к этой сходке,
+    // которое обёртка `withMeetupPeople` дописала по снимку (ADR-076, п. 4):
+    // без него карточка — как у постороннего.
     const view = {
       meetup: result.meetup,
-      author: result.author,
+      people: result.people,
+      ...(result.attendees === undefined
+        ? {}
+        : { attendees: result.attendees }),
       subscribed: result.subscribed,
-      manageable,
+      manageable: result.viewer?.manages ?? false,
+      administrator: result.viewer?.administrator ?? false,
       presentation,
       today: communityToday(ctx),
       ...(result.auction?.kind === "open" &&
@@ -12876,13 +19571,31 @@ async function renderStateResult(
       cardFrom(result),
       true,
       presentation,
-      true,
       "Сходка отменена.",
     );
     return;
   }
-  if (result.kind === "published" || result.kind === "meetup-state-changed") {
-    await renderMeetupCard(ctx, cardFrom(result), true, presentation, true);
+  if (result.kind === "meetup-state-changed") {
+    // Остальные исходы ведут в «Управление» (PER-910): там видна строка
+    // состояния, и человек продолжает работу, а не ищет карточку. Отмена
+    // сходки — исключение выше: после неё управление может быть недоступно.
+    await showScreen(ctx, {
+      id: "outcome",
+      text: outcomeText(
+        result.action === "unpublish"
+          ? "Сходка скрыта. Теперь она не видна в списке."
+          : result.action === "hold"
+            ? "Сходка отмечена состоявшейся."
+            : "Отложенная публикация отменена. Сходка остаётся скрытой.",
+        meetupTitleLabel(result.meetup.title),
+      ),
+      keyboard: exitToMeetupManage(uuidToToken(result.meetup.id)),
+      format: "HTML",
+    });
+    return;
+  }
+  if (result.kind === "published") {
+    await renderMeetupCard(ctx, cardFrom(result), true, presentation);
     return;
   }
   if (result.kind === "meetup-state-unchanged") {
@@ -12893,20 +19606,32 @@ async function renderStateResult(
         : result.reason === "not-scheduled"
           ? "Отложенной публикации у сходки уже нет."
           : "Сходка уже скрыта из общего списка.";
-    await showRefusal(ctx, text, exitToCard(token));
+    // Отмена сходки уводит на карточку, остальные действия — в «Управление»
+    // (PER-910): там видно, что состояние уже такое.
+    await showRefusal(
+      ctx,
+      text,
+      result.reason === "already-cancelled"
+        ? exitToCard(token)
+        : exitToMeetupManage(token),
+    );
     return;
   }
   if (result.kind === "meetup-not-found") {
-    await renderMeetupCard(ctx, result, true, presentation, true);
+    await renderMeetupCard(ctx, result, true, presentation);
     return;
   }
   if (result.kind === "conflict" && result.action !== undefined) {
-    // Исход — свой экран (PER-472): сходку перечитывает «‹ Сходка», и
-    // действие человек повторяет по свежим данным.
+    // Исход — свой экран (PER-472): действие человек повторяет по свежим
+    // данным. Отмена сходки отдаёт карточку, остальные — «Управление».
+    const token = uuidToToken(result.meetup.id);
     await showScreen(ctx, {
       id: "outcome",
       text: outcomeText(conflictText, meetupTitleLabel(result.meetup.title)),
-      keyboard: exitToCard(uuidToToken(result.meetup.id)),
+      keyboard:
+        result.action === "cancel"
+          ? exitToCard(token)
+          : exitToMeetupManage(token),
       format: "HTML",
     });
     return;
@@ -13087,13 +19812,22 @@ function pastScheduleDigits(value: MeetupSchedule): string {
   return `${pad(value.day)}${pad(value.month)}${pad(value.year, 4)}${pad(value.hours)}${pad(value.minutes)}`;
 }
 
+async function sendCurrent(ctx: UpdateContext, html: string) {
+  await withCustomEmojiFallback(html, (text) =>
+    ctx.reply(text, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    }),
+  );
+}
+
 async function renderFormResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
   questions: Map<string, PendingInput>,
   presentation: "rich" | "plain",
   // Экран, с которого назначают публикацию: нужен только вопросу о её моменте.
-  origin: PublishOrigin = "status",
+  origin: PublishOrigin = "publication",
   // Вопрос о названии новой сходки: повтор вопроса сохраняет, откуда он задан.
   fresh?: NewMeetupOrigin,
 ): Promise<void> {
@@ -13111,15 +19845,22 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: result.meetup,
           picker: {
             token: uuidToToken(result.meetup.id),
             mode: result.kind === "edit-ask" ? "e" : "c",
           },
           today: communityToday(ctx),
           lead: [
-            ...(result.kind === "edit-ask" ? [`Сейчас: ${currentValue}`] : []),
+            // «Сейчас» показывает и черновик с уже заданной датой (PER-935):
+            // у создания поле пустое, и строки нет.
+            ...(result.kind === "edit-ask" ||
+            result.meetup.schedule !== undefined
+              ? [`Сейчас: ${currentValue}`]
+              : []),
             ...(result.error === undefined ? [] : [result.error]),
           ].join("\n"),
+          current: result.meetup.schedule,
         }),
       );
       return;
@@ -13142,12 +19883,34 @@ async function renderFormResult(
       await refuseAnswer(ctx, questions, pending, result.error);
       return;
     }
-    const ask = formPrompts[result.field];
+    const field = result.field;
+    const meetup = result.meetup;
+    const value = field === "schedule" ? "" : meetup[field];
+    if (field === "description" && value !== "")
+      await sendCurrent(ctx, descriptionMessage(meetup));
+    if (field === "title" && meetup.titleEntities?.length)
+      await sendCurrent(
+        ctx,
+        descriptionHtml(value, meetup.titleEntities, { customEmoji: true }),
+      );
+    const question =
+      field !== "schedule" && (result.kind === "edit-ask" || value !== "")
+        ? meetupFieldEditQuestion(field, value)
+        : escapeHtml(formPrompts[field]);
+    const step = {
+      title: "Название",
+      venue: "Место",
+      description: "Описание",
+      schedule: "Дата и время",
+    }[field];
     await askQuestion(
       ctx,
       questions,
       pending,
-      result.kind === "edit-ask" ? `Сейчас: ${currentValue}\n${ask}` : ask,
+      submenuText(step, meetup, question),
+      undefined,
+      undefined,
+      "HTML",
     );
     return;
   }
@@ -13159,7 +19922,11 @@ async function renderFormResult(
       `Сейчас: ${stored.title}`,
       formatSchedule(stored),
       stored.venue,
-      stored.description,
+      // Экран конфликта экранирует строки целиком: описание идёт видимым
+      // текстом, без тегов (PER-902).
+      stored.descriptionEntities?.length
+        ? stored.description
+        : visibleDescription(stored.description),
       ...(result.input === undefined
         ? []
         : ["", `Твоё значение: ${result.input}`]),
@@ -13185,12 +19952,14 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: stored,
           picker: {
             token: uuidToToken(stored.id),
             mode: result.editing === true ? "e" : "c",
           },
           today: communityToday(ctx),
           lead: lines.join("\n"),
+          current: stored.schedule,
         }),
       );
       return;
@@ -13220,7 +19989,7 @@ async function renderFormResult(
     const value = formatLocalMoment(result.schedule);
     await showScreen(ctx, {
       id: "past-date-confirm",
-      text: `${heading("Сохранить прошедшую дату?")}\n\nДата ${value} уже прошла. Сходка с этой датой сразу уйдёт в архив и не появится в «Сходках».`,
+      text: `${submenuText("Сохранить прошедшую дату?", result.meetup)}\n\nДата ${value} уже прошла. Сходка с этой датой сразу уйдёт в архив и не появится в «Сходках».`,
       // «Нет» задаёт вопрос о дате заново: человек чаще ошибся в дате, чем
       // передумал её менять.
       keyboard: confirmKeyboard({
@@ -13233,24 +20002,26 @@ async function renderFormResult(
     return;
   }
   if (result.kind === "meetup-updated") {
-    // После ответа текстом нажатого сообщения нет, и карточка приходит новой;
-    // после выбора кнопкой она правит экран выбора на месте.
-    await renderMeetupCard(
-      ctx,
-      cardFrom(result),
-      true,
-      presentation,
-      true,
-      [
-        "Изменение сохранено.",
-        changedField(result, communityToday(ctx)),
-        result.archived === true
-          ? "Дата сходки уже прошла, поэтому она в архиве, а не в «Сходках»."
-          : undefined,
-      ]
-        .filter((part) => part !== undefined)
-        .join(" "),
-    );
+    // Исход правки поля — свой экран с возвратом в «Управление» (PER-910,
+    // дизайн-код, «Возвраты»): человек продолжает работу там же, а карточку
+    // открывает «‹ Сходка».
+    await showScreen(ctx, {
+      id: "outcome",
+      text: outcomeText(
+        [
+          "Изменение сохранено.",
+          changedField(result, communityToday(ctx)),
+          result.archived === true
+            ? "Дата сходки уже прошла, поэтому она в архиве, а не в «Сходках»."
+            : undefined,
+        ]
+          .filter((part) => part !== undefined)
+          .join(" "),
+        meetupTitleLabel(result.meetup.title),
+      ),
+      keyboard: exitToMeetupManage(uuidToToken(result.meetup.id)),
+      format: "HTML",
+    });
     return;
   }
   // Старая кнопка «Создать сходку» несёт id уже созданной сходки: её ответ
@@ -13282,7 +20053,6 @@ async function renderFormResult(
       cardFrom(result),
       true,
       presentation,
-      true,
       "Изменение сохранено.",
     );
     return;
@@ -13294,6 +20064,7 @@ async function renderFormResult(
         meetup: result.meetup,
         presentation,
         today: communityToday(ctx),
+        administrator: result.viewer?.administrator ?? false,
       }),
     );
     return;
@@ -13307,12 +20078,14 @@ async function renderFormResult(
       await showScreen(
         ctx,
         datePresetsScreen({
+          meetup: result.meetup,
           picker: {
             token: uuidToToken(result.meetup.id),
             mode: origin === "draft" ? "d" : "p",
           },
           today: communityToday(ctx),
           lead: `${current}${result.retry === undefined ? "" : publishMomentRetryLead[result.retry]}`.trim(),
+          current: result.meetup.publishAt,
         }),
       );
       return;
@@ -13337,23 +20110,45 @@ async function renderFormResult(
       ctx,
       questions,
       pending,
-      `${current}${publishMomentPrompt}`,
+      submenuText(
+        "Публикация",
+        result.meetup,
+        escapeHtml(current + publishMomentPrompt),
+      ),
+      undefined,
+      undefined,
+      "HTML",
     );
     return;
   }
   if (result.kind === "publication-scheduled") {
     // О самом срабатывании бот не рассказывает: уведомление о публикации —
-    // блок Notifications. Здесь только подтверждение назначения.
-    await renderMeetupCard(
-      ctx,
-      cardFrom(result),
-      true,
-      presentation,
-      true,
+    // блок Notifications. Здесь только подтверждение назначения. Из
+    // «Публикации» исход ведёт в «Управление» (PER-910), а с черновика —
+    // обновлённый черновик с кнопкой «Перенести» (PER-954): карточка сходки
+    // уводила бы из формы создания.
+    const scheduled =
       result.meetup.publishAt === undefined
         ? "Публикация назначена."
-        : `Публикация назначена на ${formatLocalMoment(result.meetup.publishAt)}. До этого момента сходка остаётся скрытой.`,
-    );
+        : `Публикация назначена на ${formatLocalMoment(result.meetup.publishAt)}. До этого момента сходка остаётся скрытой.`;
+    if (origin === "draft") {
+      await showScreen(
+        ctx,
+        draftScreen({
+          meetup: result.meetup,
+          presentation,
+          today: communityToday(ctx),
+          administrator: result.viewer?.administrator ?? false,
+        }),
+      );
+    } else {
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText(scheduled, meetupTitleLabel(result.meetup.title)),
+        keyboard: exitToMeetupManage(uuidToToken(result.meetup.id)),
+        format: "HTML",
+      });
+    }
     return;
   }
   if (result.kind === "publication-unavailable") {
@@ -13369,32 +20164,38 @@ async function renderFormResult(
           : result.meetup.title.trim() === ""
             ? untitledPublicationText
             : staleMeetupText;
-    await renderMeetupCard(
-      ctx,
-      cardFrom(result),
-      true,
-      presentation,
-      true,
-      text,
-    );
+    await renderMeetupCard(ctx, cardFrom(result), true, presentation, text);
     return;
   }
   if (result.kind === "published") {
-    // Результат нажатия — карточка правкой того же сообщения: одновременный
-    // двойной клик пишет в него же. С прошедшей датой сходка сразу в архиве:
-    // ответ не обещает её в списке «Сходках», где её нет (PER-342).
+    // Исход публикации из «Публикации» ведёт в «Управление» (PER-910), с
+    // черновика — карточкой: там форма создания и закончилась. С прошедшей
+    // датой сходка сразу в архиве: ответ не обещает её в «Сходках», где её
+    // нет (PER-342).
     const published =
       result.archived === true
         ? "Сходка опубликована. Её дата уже прошла, поэтому она сразу в архиве, а не в «Сходках»."
         : "Сходка опубликована. Теперь она видна в списке.";
-    await renderMeetupCard(
-      ctx,
-      cardFrom(result),
-      true,
-      presentation,
-      true,
-      `${published} Ссылка для чата: ${meetupStartLink(ctx.me.username, result.meetup.id)}`,
-    );
+    const link = `Ссылка для чата: ${meetupStartLink(ctx.me.username, result.meetup.id)}`;
+    if (origin === "draft") {
+      await renderMeetupCard(
+        ctx,
+        cardFrom(result),
+        true,
+        presentation,
+        `${published} ${link}`,
+      );
+    } else {
+      await showScreen(ctx, {
+        id: "outcome",
+        text: outcomeText(
+          `${published} ${link}`,
+          meetupTitleLabel(result.meetup.title),
+        ),
+        keyboard: exitToMeetupManage(uuidToToken(result.meetup.id)),
+        format: "HTML",
+      });
+    }
     return;
   }
   if (result.kind === "dependency-rejected") {
@@ -13461,6 +20262,12 @@ type PendingBody = HubPendingInput extends infer Each
     : never
   : never;
 
+// Момент из дня заготовок (`ДДММГГГГ`) и времени `ЧЧ:ММ`: так ответ «Ввести
+// время» доезжает до формы в том же виде, в котором его пишут текстом (PER-907).
+function momentOf(day: string, time: string): string {
+  return `${day.slice(0, 2)}.${day.slice(2, 4)}.${day.slice(4, 8)} ${time}`;
+}
+
 function stepOf(pending: PendingBody): QuestionStep {
   switch (pending.kind) {
     case "meetup":
@@ -13470,21 +20277,65 @@ function stepOf(pending: PendingBody): QuestionStep {
         token: uuidToToken(pending.meetupId),
         field: pending.field,
         ...(pending.fresh === undefined ? {} : { fresh: pending.fresh }),
+        ...(pending.day === undefined ? {} : { day: pending.day }),
+        ...(pending.sourceShown === true ? { source: "shown" as const } : {}),
       };
     case "publish-moment":
       return {
         kind: "publish-moment",
         token: uuidToToken(pending.meetupId),
         origin: pending.origin,
+        ...(pending.day === undefined ? {} : { day: pending.day }),
       };
     case "material-source":
       return {
         kind: "material-source",
         token: uuidToToken(pending.meetupId),
         version: pending.version,
+        origin: pending.origin,
       };
     case "material-title":
-      return { kind: "material-title", token: uuidToToken(pending.meetupId) };
+      return {
+        kind: "material-title",
+        token: uuidToToken(pending.meetupId),
+        origin: pending.origin,
+      };
+    case "material-rename-single":
+      return {
+        kind: "material-rename",
+        token: uuidToToken(pending.meetupId),
+        origin: pending.origin,
+        materialToken: uuidToToken(pending.materialId),
+        version: pending.version,
+      };
+    case "material-rename-album":
+      return {
+        kind: "material-rename",
+        token: uuidToToken(pending.meetupId),
+        origin: pending.origin,
+        materialToken: pending.albumToken,
+        version: pending.version,
+        album: true,
+      };
+    case "meetup-announcement-body":
+      return {
+        kind: "meetup-announcement",
+        token: uuidToToken(pending.meetupId),
+      };
+    case "meetup-announcement-link":
+      return {
+        kind: "meetup-announcement-link",
+        token: uuidToToken(pending.meetupId),
+        key: pending.key,
+      };
+    case "edit-material-text-body":
+    case "edit-material-text-confirm":
+    case "edit-material-text-retry":
+      return {
+        kind: "material-text",
+        token: uuidToToken(pending.meetupId),
+        materialToken: uuidToToken(pending.materialId),
+      };
     case "broadcast-body":
       return pending.audience.kind === "meetup"
         ? { kind: "broadcast", token: uuidToToken(pending.audience.meetupId) }
@@ -13493,6 +20344,18 @@ function stepOf(pending: PendingBody): QuestionStep {
       return { kind: "username" };
     case "administrator-username":
       return { kind: "administrator" };
+    case "organizer-username":
+      return { kind: "organizer", token: uuidToToken(pending.meetupId) };
+    case "attendee-search":
+      return {
+        kind: "attendee-search",
+        token: uuidToToken(pending.meetupId),
+      };
+    case "attendee-username":
+      return {
+        kind: "attendee-username",
+        token: uuidToToken(pending.meetupId),
+      };
     case "channel-code":
       return { kind: "channel-code" };
     case "channel-label":
@@ -13725,6 +20588,8 @@ function pendingOf(
         field: step.field,
         meetupId: tokenToUuid(step.token),
         ...(step.fresh === undefined ? {} : { fresh: step.fresh }),
+        ...(step.day === undefined ? {} : { day: step.day }),
+        ...(step.source === undefined ? {} : { sourceShown: true as const }),
         telegramUserId,
         expiresAt,
       };
@@ -13733,6 +20598,7 @@ function pendingOf(
         kind: "publish-moment",
         meetupId: tokenToUuid(step.token),
         origin: step.origin,
+        ...(step.day === undefined ? {} : { day: step.day }),
         telegramUserId,
         expiresAt,
       };
@@ -13741,11 +20607,34 @@ function pendingOf(
         kind: "material-source",
         meetupId: tokenToUuid(step.token),
         version: step.version,
+        origin: step.origin,
         telegramUserId,
         expiresAt,
       };
     case "material-title":
+    case "material-rename":
       return undefined;
+    case "material-text":
+      // Ревизия поста при входе в редактор не помещается в 64 байта кнопки
+      // вопроса (packMaterialTextQuestion занимает 63 байта). Без неё ответ
+      // после рестарта не может сверить ревизию и мог бы затереть свежую
+      // правку (PER-934).
+      return undefined;
+    case "meetup-announcement":
+      return {
+        kind: "meetup-announcement-body",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
+    case "meetup-announcement-link":
+      return {
+        kind: "meetup-announcement-link",
+        meetupId: tokenToUuid(step.token),
+        key: step.key,
+        telegramUserId,
+        expiresAt,
+      };
     case "broadcast":
       return {
         kind: "broadcast-body",
@@ -13760,6 +20649,27 @@ function pendingOf(
       return { kind: "allowed-username", telegramUserId, expiresAt };
     case "administrator":
       return { kind: "administrator-username", telegramUserId, expiresAt };
+    case "organizer":
+      return {
+        kind: "organizer-username",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
+    case "attendee-search":
+      return {
+        kind: "attendee-search",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
+    case "attendee-username":
+      return {
+        kind: "attendee-username",
+        meetupId: tokenToUuid(step.token),
+        telegramUserId,
+        expiresAt,
+      };
     case "channel-code":
       return { kind: "channel-code", telegramUserId, expiresAt };
     case "channel-label":
@@ -13956,23 +20866,38 @@ function cancelTarget(step: QuestionStep): ScreenAction {
       }
       return step.mode === "create"
         ? { kind: "manage-draft", token: step.token }
-        : { kind: "view-meetup", token: step.token };
+        : { kind: "manage-open", token: step.token };
     case "publish-moment":
-      // Отложенную публикацию назначают из «Статуса» и с черновика.
+      // Отложенную публикацию назначают из «Публикации» и с черновика.
       return step.origin === "draft"
         ? { kind: "manage-draft", token: step.token }
-        : { kind: "manage-status", token: step.token };
+        : { kind: "manage-publication", token: step.token };
     case "material-source":
     case "material-title":
-      return { kind: "manage-materials", token: step.token };
+    case "material-rename":
+      return {
+        kind: "manage-materials",
+        token: step.token,
+        origin: step.origin,
+      };
+    case "material-text":
+      return { kind: "announcements", token: step.token };
+    case "meetup-announcement":
+    case "meetup-announcement-link":
+      return { kind: "announcements", token: step.token };
     case "broadcast":
       return step.token === undefined
         ? { kind: "manage-menu" }
-        : { kind: "view-meetup", token: step.token };
+        : { kind: "manage-open", token: step.token };
     case "username":
       return { kind: "community-usernames", page: 0 };
     case "administrator":
       return { kind: "administrators" };
+    case "organizer":
+      return { kind: "meetup-organizers", token: step.token };
+    case "attendee-search":
+    case "attendee-username":
+      return { kind: "meetup-attendees-manage", token: step.token, page: 0 };
     case "channel-code":
     case "channel-label":
       return { kind: "source-channels", page: 0 };
@@ -14109,8 +21034,21 @@ async function askQuestion(
     cancelLabel,
     questionData(stepOf(pending), pending.telegramUserId),
   );
+  const editing =
+    pending.kind === "meetup"
+      ? pending.fresh === undefined
+      : [
+          "publish-moment",
+          "material-source",
+          "material-title",
+          "material-rename-album",
+          "material-rename-single",
+          "meetup-announcement-body",
+          "meetup-announcement-link",
+          "edit-material-text-body",
+        ].includes(pending.kind);
   const prompt = await ctx.reply(text, {
-    ...screenMark("question"),
+    ...screenMark(editing ? "meetup-edit-question" : "question"),
     ...(format === undefined ? {} : { parse_mode: format }),
     reply_markup: {
       force_reply: true,
@@ -14176,22 +21114,49 @@ function reopenData(step: QuestionStep): string {
       if (step.fresh !== undefined) {
         return `v1:manage:new:${step.token}${step.fresh === "meetups" ? ":s" : ""}`;
       }
+      // Вопрос «Ввести время» повторяется тем же вопросом того же дня
+      // (PER-907): «Ввести заново» спрашивает время, а не открывает заготовки.
+      if (step.day !== undefined) {
+        return `v1:manage:when:${step.token}:${step.mode === "edit" ? "e" : "c"}:t:${step.day}`;
+      }
       return step.mode === "create"
         ? `v1:manage:draft:${step.token}:${step.field}`
         : `v1:manage:field:${step.token}:${step.field}`;
     case "publish-moment":
+      if (step.day !== undefined) {
+        return `v1:manage:when:${step.token}:${step.origin === "draft" ? "d" : "p"}:t:${step.day}`;
+      }
       return step.origin === "draft"
         ? `v1:manage:publish-later:${step.token}:d`
         : `v1:manage:publish-later:${step.token}`;
     case "material-source":
     case "material-title":
-      return `v1:mm:add:${step.token}`;
+      return materialsAddData(step.origin, step.token);
+    case "material-rename":
+      return materialsRenameData(
+        step.origin,
+        step.token,
+        step.materialToken,
+        step.version,
+      );
+    case "material-text":
+      return announcementEditTextData(step.token, step.materialToken);
+    case "meetup-announcement":
+      return newAnnouncementData(step.token);
+    case "meetup-announcement-link":
+      return announcementLinkData(step.token, step.key);
     case "broadcast":
       return step.token === undefined ? "v1:bc:c" : `v1:bc:m:${step.token}`;
     case "username":
       return "v1:community:allow";
     case "administrator":
       return "v1:ad:n";
+    case "organizer":
+      return `v1:mo:a:${step.token}`;
+    case "attendee-search":
+      return askAttendeeSearchData(step.token);
+    case "attendee-username":
+      return askAttendeeUsernameData(step.token);
     case "channel-code":
     case "channel-label":
       return "v1:sc:a";
@@ -14271,20 +21236,44 @@ function answerParent(step: QuestionStep): Parent {
       }
       return step.mode === "create"
         ? { name: "Сходка", data: `v1:manage:draft:${step.token}` }
-        : toCard(step.token);
+        : toMeetupManage(step.token);
     case "publish-moment":
       return step.origin === "draft"
         ? { name: "Сходка", data: `v1:manage:draft:${step.token}` }
-        : { name: "Статус", data: `v1:manage:status:${step.token}` };
+        : { name: "Публикация", data: publicationData(step.token) };
     case "material-source":
     case "material-title":
-      return toMaterials(step.token);
+      return toMaterials(step.token, step.origin);
+    case "material-rename":
+      // Ошибка правки названий альбома возвращает к подтверждению этого же
+      // альбома, а не сбрасывает его в «Материалы» (PER-954).
+      return step.album === true
+        ? {
+            name: "Альбом",
+            data: materialsAlbumConfirmData(
+              step.origin,
+              step.token,
+              step.materialToken,
+              step.version,
+            ),
+          }
+        : toMaterials(step.token, step.origin);
+    case "material-text":
+      return toAnnouncements(step.token);
+    case "meetup-announcement":
+    case "meetup-announcement-link":
+      return toAnnouncements(step.token);
     case "broadcast":
-      return step.token === undefined ? toManage : toCard(step.token);
+      return step.token === undefined ? toManage : toMeetupManage(step.token);
     case "username":
       return { name: "Ники", data: "v1:cm:u" };
     case "administrator":
       return toAdministrators;
+    case "organizer":
+      return toOrganizers(step.token);
+    case "attendee-search":
+    case "attendee-username":
+      return toAttendeesManage(step.token);
     case "channel-code":
     case "channel-label":
       return toSourceChannels;
@@ -14417,7 +21406,7 @@ function auctionQuestionOf(replied: unknown): string | undefined {
 
 /** Момент публикации выбирают в режимах `p` и `d`; остальные — дата сходки. */
 function publishOriginOf(mode: WhenMode): PublishOrigin | undefined {
-  return mode === "p" ? "status" : mode === "d" ? "draft" : undefined;
+  return mode === "p" ? "publication" : mode === "d" ? "draft" : undefined;
 }
 
 // Тело ожидаемого ответа из записи карты: срок жизни вопрос получит заново.
@@ -14574,6 +21563,15 @@ function rpcCall(ctx: UpdateContext, useCase?: ProductUseCase): RpcMetadata {
 
 function callbackUseCase(
   kind:
+    | "announcements"
+    | "announcement-item"
+    | "new-announcement"
+    | "edit-announcement-text"
+    | "confirm-meetup-announcement"
+    | "cancel-meetup-announcement"
+    | "ask-meetup-announcement-link"
+    | "resend-meetup-announcement"
+    | "resend-confirmed-meetup-announcement"
     | "home"
     | "apply"
     | "settings"
@@ -14619,10 +21617,12 @@ function callbackUseCase(
     | "decline-application"
     | "create-meetup"
     | "publish-meetup"
+    | "manage-open"
     | "manage-edit"
     | "manage-field"
     | "manage-draft"
-    | "manage-status"
+    | "manage-publication"
+    | "manage-finish"
     | "enable-auction"
     | "lot-new"
     | "lot-form"
@@ -14769,13 +21769,38 @@ function callbackUseCase(
     | "manage-type-schedule"
     | "manage-retry-past-schedule"
     | "manage-materials"
+    | "material-edge"
     | "move-material"
     | "begin-attach-material"
     | "decline-attach-material"
     | "confirm-attach-material"
+    | "rename-pending-material"
+    | "material-album-confirm"
     | "remove-material"
     | "confirm-remove-material"
+    | "meetup-organizers"
+    | "ask-appoint-organizer"
+    | "confirm-appoint-organizer"
+    | "ask-dismiss-organizer"
+    | "dismiss-organizer"
+    | "ask-leave-organizers"
+    | "leave-organizers"
+    | "meetup-attendees"
+    | "decline-own-attendance"
+    | "decline-claimed-attendance"
+    | "attendance-claim-page"
+    | "return-own-attendance"
+    | "meetup-attendees-manage"
+    | "ask-attendee-search"
+    | "ask-attendee-username"
+    | "add-attendee-bound"
+    | "remove-attendee-bound"
+    | "remove-attendee-unbound"
     | "open-material-file"
+    | "edit-material-text"
+    | "confirm-edit-material-text"
+    | "cancel-edit-material-text"
+    | "retry-edit-material-text"
     | "begin-meetup-broadcast"
     | "begin-community-broadcast"
     | "confirm-meetup-broadcast"
@@ -14785,6 +21810,7 @@ function callbackUseCase(
   switch (kind) {
     case "view-meetup":
     case "meetup-extensions":
+    case "meetup-attendees":
       return "view_meetup";
     case "manage-hidden":
       return "find_meetup";
@@ -14794,9 +21820,11 @@ function callbackUseCase(
     case "manage-menu":
     case "manage-group":
       return "create_meetup";
+    case "manage-open":
     case "manage-edit":
     case "manage-field":
-    case "manage-status":
+    case "manage-publication":
+    case "manage-finish":
     case "manage-publish":
     case "manage-confirm-publish":
     case "manage-unpublish":
@@ -14814,15 +21842,49 @@ function callbackUseCase(
     case "manage-pick-schedule":
     case "manage-type-schedule":
     case "manage-materials":
+    case "material-edge":
     case "move-material":
     case "begin-attach-material":
     case "decline-attach-material":
     case "confirm-attach-material":
+    case "rename-pending-material":
+    case "material-album-confirm":
     case "remove-material":
     case "confirm-remove-material":
+    case "meetup-organizers":
+    case "ask-appoint-organizer":
+    case "confirm-appoint-organizer":
+    case "ask-dismiss-organizer":
+    case "dismiss-organizer":
+    case "ask-leave-organizers":
+    case "leave-organizers":
+    case "decline-own-attendance":
+    case "decline-claimed-attendance":
+    case "attendance-claim-page":
+    case "return-own-attendance":
+    case "meetup-attendees-manage":
+    case "ask-attendee-search":
+    case "ask-attendee-username":
+    case "add-attendee-bound":
+    case "remove-attendee-bound":
+    case "remove-attendee-unbound":
       return "update_meetup";
     case "open-material-file":
       return "view_meetup";
+    case "edit-material-text":
+    case "confirm-edit-material-text":
+    case "cancel-edit-material-text":
+    case "retry-edit-material-text":
+    case "announcements":
+    case "announcement-item":
+    case "new-announcement":
+    case "edit-announcement-text":
+    case "confirm-meetup-announcement":
+    case "cancel-meetup-announcement":
+    case "ask-meetup-announcement-link":
+    case "resend-meetup-announcement":
+    case "resend-confirmed-meetup-announcement":
+      return "announce_meetup";
     case "begin-meetup-broadcast":
     case "begin-community-broadcast":
     case "confirm-meetup-broadcast":
@@ -15339,48 +22401,6 @@ function writeBoundary(
 
 function boundaryOperation(ctx: UpdateContext): "message" | "callback_query" {
   return ctx.update.callback_query === undefined ? "message" : "callback_query";
-}
-
-function grpcFailureCategory(code: string): FailureCategory {
-  switch (code) {
-    case "PermissionDenied":
-    case "Unauthenticated":
-      return "authorization";
-    case "DeadlineExceeded":
-      return "timeout";
-    case "Unavailable":
-      return "dependency_unavailable";
-    case "InvalidArgument":
-    case "FailedPrecondition":
-    case "Aborted":
-    case "AlreadyExists":
-    case "NotFound":
-    case "OutOfRange":
-      return "invariant";
-    default:
-      return "unexpected";
-  }
-}
-
-function dependencyCategory(reason: string): FailureCategory {
-  switch (reason) {
-    case "forbidden":
-      return "authorization";
-    case "invalid":
-    case "conflict":
-      return "invariant";
-    case "timeout":
-      return "timeout";
-    default:
-      return "dependency_unavailable";
-  }
-}
-
-function unavailableCategory(cause: unknown): FailureCategory {
-  const text = errorText(cause).toLowerCase();
-  return text.includes("deadline") || text.includes("timeout")
-    ? "timeout"
-    : "dependency_unavailable";
 }
 
 // Код gRPC — в том же виде, что у отказа Identity (`InvalidArgument`), а текст

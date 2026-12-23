@@ -24,9 +24,14 @@ import { createHappyHours } from "./happy-hours.js";
 import { createLotForm } from "./lot-form.js";
 import { createLotLayout } from "./lot-layout.js";
 import { createLotSets } from "./lot-sets.js";
+import {
+  attendeesSummaryOf,
+  createMeetupAttendees,
+} from "./meetup-attendees.js";
 import { createMeetupAuction } from "./meetup-auction.js";
 import { type CommunityToday, createMeetupForm } from "./meetup-form.js";
 import { createMeetupMaterials } from "./meetup-materials.js";
+import { createMeetupOrganizers } from "./meetup-organizers.js";
 import { createNotificationSettings } from "./notification-settings.js";
 import { createParticipantRemoval } from "./participant-removal.js";
 import { createPromoVideo } from "./promo-video.js";
@@ -163,6 +168,10 @@ export function createDispatcher(
       : createNotificationSettings(meetups, notifications);
   const materials =
     meetups === undefined ? undefined : createMeetupMaterials(meetups);
+  const organizers =
+    meetups === undefined ? undefined : createMeetupOrganizers(meetups);
+  const attendees =
+    meetups === undefined ? undefined : createMeetupAttendees(meetups);
   const broadcasts =
     notifications === undefined ? undefined : createBroadcasts(notifications);
   const releaseNotesView =
@@ -175,7 +184,7 @@ export function createDispatcher(
   async function viewMeetup(
     request: Extract<
       ExecuteRequest,
-      { intent: "view-meetup" | "view-meetup-extensions" }
+      { intent: "view-meetup" | "view-meetup-extensions" | "read-meetup" }
     >,
     readPreferences: boolean,
   ): Promise<ExecuteResult> {
@@ -191,10 +200,11 @@ export function createDispatcher(
         kind: "meetup-card",
         meetup: result.meetup,
       };
+      if (request.intent === "read-meetup") return card;
       // Аукцион нужен и карточке, и меню «Расширения» (PER-605, PER-594),
-      // подписка — только карточке; вторичные чтения не роняют экран и идут
-      // параллельно друг другу.
-      const [withAuction, preferences] = await Promise.all([
+      // подписка и сводка пришедших — только карточке; вторичные чтения не
+      // роняют экран и идут параллельно друг другу (D-4: без вызова Identity).
+      const [withAuction, preferences, attendeesResult] = await Promise.all([
         meetupAuction !== undefined
           ? meetupAuction.withAuction(card, request)
           : card,
@@ -203,6 +213,13 @@ export function createDispatcher(
           ? undefined
           : notifications?.getMeetupPreferences(
               request.identity.identityId,
+              request.meetupId,
+              rpcMeta(request),
+            ),
+        !readPreferences
+          ? undefined
+          : meetups.getAttendees?.(
+              request.identity,
               request.meetupId,
               rpcMeta(request),
             ),
@@ -217,10 +234,13 @@ export function createDispatcher(
         meetupAuction !== undefined
           ? await meetupAuction.cancelConsequence(withAuction.auction, request)
           : undefined;
-      const shown =
-        cancelConsequence === undefined
-          ? withAuction
-          : { ...withAuction, cancelConsequence };
+      const shown = {
+        ...withAuction,
+        ...(cancelConsequence === undefined ? {} : { cancelConsequence }),
+        ...(attendeesResult?.kind === "ok"
+          ? { attendees: attendeesSummaryOf(attendeesResult.attendees) }
+          : {}),
+      };
       return preferences?.kind === "ok"
         ? {
             ...shown,
@@ -238,26 +258,54 @@ export function createDispatcher(
       : { kind: "dependency-rejected", reason: result.kind };
   }
 
-  // Карточка, которую команда показывает сразу, — после публикации и смены
-  // состояния из «Статуса», — несёт и строку аукциона (PER-594): иначе она
-  // пропадала бы до следующего открытия. Остальные команды формы и подписка
-  // отвечают экраном исхода, а не карточкой, и аукцион им не нужен.
-  // Скрытый черновик и вопросы формы карточкой не показываются, и аукцион им
-  // не нужен.
-  async function withCardAuction(
+  // Карточку команда показывает сразу только после публикации с черновика и
+  // отмены сходки, и такая карточка несёт строку аукциона (PER-594): иначе она
+  // пропадала бы до следующего открытия. Исходы скрытия, отметки и снятия
+  // отложенной публикации — свои экраны без строки аукциона (PER-910), и
+  // Auction им не нужен. Остальные команды формы и подписка отвечают экраном
+  // исхода, а не карточкой. Скрытый черновик и вопросы формы карточкой не
+  // показываются, и аукцион им не нужен.
+  async function attachCardExtras<
+    T extends {
+      meetup: { id: string };
+      auction?: unknown;
+      attendees?: unknown;
+    },
+  >(
+    result: T,
+    request: { identity: Person; requestId?: string; deadlineAt?: number },
+  ): Promise<T> {
+    const [withAuction, attendeesResult] = await Promise.all([
+      meetupAuction !== undefined && result.auction === undefined
+        ? meetupAuction.withAuction(result as never, request)
+        : result,
+      result.attendees === undefined
+        ? meetups?.getAttendees?.(
+            request.identity,
+            result.meetup.id,
+            rpcMeta(request),
+          )
+        : undefined,
+    ]);
+    return (
+      attendeesResult?.kind === "ok"
+        ? {
+            ...withAuction,
+            attendees: attendeesSummaryOf(attendeesResult.attendees),
+          }
+        : withAuction
+    ) as T;
+  }
+
+  async function withCardExtras(
     result: ExecuteResult,
     request: { identity: Person; requestId?: string; deadlineAt?: number },
   ): Promise<ExecuteResult> {
-    if (meetupAuction === undefined) return result;
-    switch (result.kind) {
-      case "published":
-      case "meetup-state-changed":
-        return result.auction === undefined
-          ? meetupAuction.withAuction(result, request)
-          : result;
-      default:
-        return result;
-    }
+    const needsCardExtras =
+      result.kind === "published" ||
+      (result.kind === "meetup-state-changed" && result.action === "cancel");
+    if (!needsCardExtras) return result;
+    return attachCardExtras(result, request);
   }
 
   return {
@@ -283,6 +331,27 @@ export function createDispatcher(
                 }
               : { kind: "dependency-rejected", reason: result.kind };
         }
+        // Чтения по сходке идут параллельно, и отказ одного убирает только её
+        // запись; без Notifications записей нет вовсе.
+        case "read-meetup-subscriptions": {
+          const read = await Promise.all(
+            request.meetupIds.map(async (meetupId) => ({
+              meetupId,
+              result: await notifications?.getMeetupPreferences(
+                request.identity.identityId,
+                meetupId,
+                rpcMeta(request),
+              ),
+            })),
+          );
+          const subscribed: Record<string, boolean> = {};
+          for (const { meetupId, result } of read) {
+            if (result?.kind === "ok") {
+              subscribed[meetupId] = result.preferences.subscribed;
+            }
+          }
+          return { kind: "meetup-subscriptions", subscribed };
+        }
         case "list-archived-meetups": {
           if (meetups === undefined) {
             return { kind: "rejected", reason: "meetups-not-configured" };
@@ -307,6 +376,7 @@ export function createDispatcher(
         case "view-meetup":
           return viewMeetup(request, true);
         case "view-meetup-extensions":
+        case "read-meetup":
           return viewMeetup(request, false);
         case "enable-auction":
           if (meetupAuction === undefined)
@@ -319,13 +389,25 @@ export function createDispatcher(
         case "change-meetup-state":
           return form === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
-            : withCardAuction(await form(request), request);
+            : withCardExtras(await form(request), request);
+        // Подписка из карточки возвращает карточку, и представление правит её
+        // на месте (PER-938): строку аукциона и счётчик пришедших дочитываем
+        // параллельно, иначе после переключения они исчезли бы. Шёпот карточку
+        // не показывает и флага не ставит: лишние чтения в его окне не нужны.
+        case "set-meetup-subscription": {
+          if (settings === undefined)
+            return { kind: "rejected", reason: "notifications-not-configured" };
+          const result = await settings(request);
+          if (request.withCard !== true || result.kind !== "meetup-card") {
+            return result;
+          }
+          return attachCardExtras(result, request);
+        }
         case "view-global-notifications":
         case "set-global-category":
         case "view-auction-notifications":
         case "set-auction-notifications":
         case "view-meetup-notifications":
-        case "set-meetup-subscription":
         case "set-meetup-category":
           if (settings === undefined)
             return { kind: "rejected", reason: "notifications-not-configured" };
@@ -336,6 +418,20 @@ export function createDispatcher(
           return materials === undefined
             ? { kind: "rejected", reason: "meetups-not-configured" }
             : materials(request);
+        case "change-meetup-organizers":
+          return organizers === undefined
+            ? { kind: "rejected", reason: "meetups-not-configured" }
+            : organizers(request);
+        case "view-meetup-attendees":
+        case "add-meetup-attendee":
+        case "remove-meetup-attendee":
+        case "decline-own-attendance":
+        case "return-own-attendance":
+        case "claim-pending-attendance":
+        case "acknowledge-claimed-attendance":
+          return attendees === undefined
+            ? { kind: "rejected", reason: "meetups-not-configured" }
+            : attendees(request);
         case "create-lot":
         case "view-lot-form":
         case "view-lot-preview":

@@ -1811,10 +1811,12 @@ describe("auction screens beyond the linter", () => {
       "",
     );
 
-  it("marks every link button, and only a link button, with the sign", () => {
+  // PER-938: ручной знак «↗» не ставится ни на одной кнопке — системный
+  // индикатор ссылки рисует клиент; вторая стрелка на телефоне лишняя.
+  it("leaves every button without the manual link sign", () => {
     expect(
       buttons
-        .filter(({ button }) => "url" in button !== button.text.endsWith(" ↗"))
+        .filter(({ button }) => button.text.endsWith(" ↗"))
         .map(({ screen, button }) => `${screen}: ${button.text}`),
     ).toEqual([]);
   });

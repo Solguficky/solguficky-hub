@@ -25,12 +25,24 @@ module MethodAccess =
             "RemoveMaterial", bot
             "ReorderMaterials", bot
             "MarkMeetupHeld", bot
+            "AppointMeetupOrganizer", bot
+            "DismissMeetupOrganizer", bot
+            "LeaveMeetupOrganizers", bot
             "ListVisibleMeetups", bot
             "ListArchivedMeetups", bot
             "GetMeetup", bot
             "ListMeetupStates", Set.empty
             "CheckMeetupAuthority", set [ Caller.Notifications; Caller.Auction ]
             "GetMeetupStanding", set [ Caller.Auction ]
+            "ConfirmMeetupContact", set [ Caller.Identity ]
+            "GetMeetupAttendees", bot
+            "AddMeetupAttendee", bot
+            "RemoveMeetupAttendee", bot
+            "DeclineOwnAttendance", bot
+            "ReturnOwnAttendance", bot
+            "ClaimPendingAttendance", bot
+            "AcknowledgeClaimedAttendance", bot
+            "ConfirmMeetupAttendees", set [ Caller.Identity ]
         ]
         |> Map.ofList
 

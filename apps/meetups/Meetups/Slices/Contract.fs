@@ -14,7 +14,9 @@
 module Meetups.Slices.Contract
 
 open System
+open Grpc.Core
 open Meetups.Domain
+open Meetups.Infrastructure
 
 /// Отказ разбора запроса. Общим типом ошибок приложения не является: он называет
 /// неуспех одной функции перевода — так же, как MeetupStore.VersionConflict называет
@@ -36,6 +38,30 @@ let invalid (field: string) (problem: string) : InvalidRequest =
         Field = field
         Problem = problem
     }
+
+/// Причина отказа `NOT_FOUND` для чтения и самообслуживания сходки: наружу уходит
+/// один `StatusCode.NotFound`, а настоящая причина кладётся в `meetups.denial_reason`
+/// для записи границы (ADR-022). Вынесено в общий модуль срезов, когда потребителей
+/// стало больше одного.
+[<RequireQualifiedAccess>]
+type VisibilityNotFoundReason =
+    | Missing
+    | NotVisible
+
+let ofVisibilityLookup (reason: AttendanceStore.VisibilityLookupError) : VisibilityNotFoundReason =
+    match reason with
+    | AttendanceStore.VisibilityLookupError.Missing -> VisibilityNotFoundReason.Missing
+    | AttendanceStore.VisibilityLookupError.NotVisible -> VisibilityNotFoundReason.NotVisible
+
+let notFoundException (reason: VisibilityNotFoundReason) : RpcException =
+    let declined = RpcException(Status(StatusCode.NotFound, "meetup not found"))
+
+    declined.Data["meetups.denial_reason"] <-
+        match reason with
+        | VisibilityNotFoundReason.Missing -> "missing"
+        | VisibilityNotFoundReason.NotVisible -> "not_visible"
+
+    declined
 
 module Inbound =
 
@@ -61,10 +87,52 @@ module Inbound =
 
     let meetupId (value: string) : Result<MeetupId, InvalidRequest> = uuidV7 "id" value |> Result.map MeetupId
 
+    /// Идентификатор сходки с явным именем поля: новые методы состава пришедших
+    /// называют поле `meetup_id`, а не `id`.
+    let meetupIdField (field: string) (value: string) : Result<MeetupId, InvalidRequest> =
+        uuidV7 field value |> Result.map MeetupId
+
     /// Человек, о котором спрашивает другой сервис, приходит одним идентификатором —
     /// без прав: их Meetups спрашивает у Identity сам (ADR-051).
     let identityId (value: string) : Result<PersonId, InvalidRequest> =
         uuidV7 "identity_id" value |> Result.map PersonId
+
+    /// Список идентификаторов людей для батч-подтверждения: каждый элемент обязан
+    /// быть каноническим UUIDv7; дубли схлопываются после проверки всех элементов.
+    let identityIds (values: string seq) : Result<PersonId list, InvalidRequest> =
+        let rec loop acc remaining =
+            match remaining with
+            | [] -> Ok(List.rev acc |> List.distinct)
+            | head :: tail ->
+                match uuidV7 "identity_ids" head with
+                | Ok parsed -> loop (PersonId parsed :: acc) tail
+                | Error invalid -> Error invalid
+
+        loop [] (List.ofSeq values)
+
+    /// Нормализованный Telegram-ник без `@` в нижнем регистре `^[a-z0-9_]{1,32}$`.
+    let normalizedUsername (field: string) (value: string) : Result<NormalizedUsername, InvalidRequest> =
+        match NormalizedUsername.create value with
+        | Ok username -> Ok username
+        | Error NormalizedUsernameError.InvalidFormat ->
+            Error(invalid field "must be a normalized lowercase Telegram username without @")
+
+    /// Опциональный нормализованный ник: пустая строка означает отсутствие значения,
+    /// непустая обязана соответствовать нормализованной форме.
+    let optionalNormalizedUsername (field: string) (value: string) : Result<NormalizedUsername option, InvalidRequest> =
+        if String.IsNullOrEmpty value then Ok None else normalizedUsername field value |> Result.map Some
+
+    /// Непрозрачный непустой токен автопривязки.
+    let claimToken (field: string) (value: string) : Result<ClaimToken, InvalidRequest> =
+        match ClaimToken.create value with
+        | Ok token -> Ok token
+        | Error ClaimTokenError.Empty -> Error(invalid field "must not be empty")
+
+    /// Смотрящий, который приходит одним идентификатором, а не значением `Viewer`:
+    /// права у него нет, и Meetups спрашивает их у Identity сам (ADR-076, п. 10).
+    let viewerIdentityId (value: string) : Result<PersonId, InvalidRequest> =
+        uuidV7 "viewer_identity_id" value
+        |> Result.map PersonId
 
     /// Принимаемые отношения, в отличие от прав смотрящего, неизвестного значения
     /// не прощают: пустой набор, UNSPECIFIED и значение вне словаря — ошибка
@@ -77,6 +145,7 @@ module Inbound =
             match value with
             | Meetups.V1.MeetupRelation.CommunityAdministrator -> Some CommunityAdministrator
             | Meetups.V1.MeetupRelation.AuctionRunner -> Some AuctionRunner
+            | Meetups.V1.MeetupRelation.Organizer -> Some Organizer
             | _ -> None
 
         let parsed = values |> Seq.map relation |> List.ofSeq
@@ -155,6 +224,7 @@ module Inbound =
         | Identity.V1.AccessRight.ManageMeetups -> Some ManageMeetups
         | Identity.V1.AccessRight.GrantAdmins -> Some GrantAdmins
         | Identity.V1.AccessRight.RunAuctions -> Some RunAuctions
+        | Identity.V1.AccessRight.OrganizeMeetups -> Some OrganizeMeetups
         | _ -> None
 
     let viewer (value: Meetups.V1.Viewer) : Result<Viewer, InvalidRequest> =
@@ -168,6 +238,115 @@ module Inbound =
                     Rights = value.Rights |> Seq.choose right |> Set.ofSeq
                 }
             )
+
+    let private rejectExtraEntityFields
+        (path: string)
+        (item: Meetups.V1.TextEntity)
+        (allowUrl: bool)
+        (allowEmojiId: bool)
+        (allowLanguage: bool)
+        : Result<unit, InvalidRequest> =
+        if not allowUrl && item.Url <> "" then
+            Error(invalid $"{path}.url" "is only allowed for text_link entities")
+        elif not allowEmojiId && item.CustomEmojiId <> "" then
+            Error(invalid $"{path}.custom_emoji_id" "is only allowed for custom_emoji entities")
+        elif not allowLanguage && item.Language <> "" then
+            Error(invalid $"{path}.language" "is only allowed for pre entities")
+        else
+            Ok()
+
+    /// Разбор одной форматирующей сущности относительно текста. Неизвестный или
+    /// неуказанный вид (`TEXT_ENTITY_KIND_UNSPECIFIED`) отклоняется явно: тихий
+    /// пропуск или дефолт превратил бы чужое или битое форматирование в неверные
+    /// данные.
+    let private textEntity
+        (path: string)
+        (text: string)
+        (item: Meetups.V1.TextEntity)
+        : Result<TextEntity, InvalidRequest> =
+        if isNull (box item) then
+            Error(invalid path "must not be null")
+        else
+            let kindResult =
+                match item.Kind with
+                | Meetups.V1.TextEntityKind.Bold ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Bold)
+                | Meetups.V1.TextEntityKind.Italic ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Italic)
+                | Meetups.V1.TextEntityKind.Underline ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Underline)
+                | Meetups.V1.TextEntityKind.Strikethrough ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Strikethrough)
+                | Meetups.V1.TextEntityKind.Spoiler ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Spoiler)
+                | Meetups.V1.TextEntityKind.Code ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Code)
+                | Meetups.V1.TextEntityKind.Pre ->
+                    rejectExtraEntityFields path item false false true
+                    |> Result.map (fun () ->
+                        let language = if item.Language = "" then None else Some item.Language
+                        Pre language
+                    )
+                | Meetups.V1.TextEntityKind.Blockquote ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> Blockquote)
+                | Meetups.V1.TextEntityKind.ExpandableBlockquote ->
+                    rejectExtraEntityFields path item false false false
+                    |> Result.map (fun () -> ExpandableBlockquote)
+                | Meetups.V1.TextEntityKind.TextLink ->
+                    rejectExtraEntityFields path item true false false
+                    |> Result.map (fun () -> TextLink item.Url)
+                | Meetups.V1.TextEntityKind.CustomEmoji ->
+                    rejectExtraEntityFields path item false true false
+                    |> Result.map (fun () -> CustomEmoji item.CustomEmojiId)
+                | _ -> Error(invalid $"{path}.kind" "must be a known text entity kind")
+
+            match kindResult with
+            | Error err -> Error err
+            | Ok kind ->
+                match TextEntity.create text item.Offset item.Length kind with
+                | Ok entity -> Ok entity
+                | Error NegativeOffset -> Error(invalid $"{path}.offset" "must not be negative")
+                | Error NonPositiveLength -> Error(invalid $"{path}.length" "must be positive")
+                | Error OutOfTextBounds -> Error(invalid path "exceeds the UTF-16 bounds of the text")
+                | Error SplitsSurrogatePair -> Error(invalid path "must not split a UTF-16 surrogate pair")
+                | Error EmptyUrl -> Error(invalid $"{path}.url" "is required for text_link entities")
+                | Error EmptyCustomEmojiId ->
+                    Error(invalid $"{path}.custom_emoji_id" "is required for custom_emoji entities")
+                | Error BlankLanguage -> Error(invalid $"{path}.language" "must not be blank")
+                | Error ContainsNulCharacter ->
+                    let attrField =
+                        match kind with
+                        | TextLink _ -> $"{path}.url"
+                        | CustomEmoji _ -> $"{path}.custom_emoji_id"
+                        | Pre _ -> $"{path}.language"
+                        | _ -> path
+
+                    Error(invalid attrField "must not contain NUL characters")
+
+    let textEntities
+        (field: string)
+        (text: string)
+        (values: Meetups.V1.TextEntity seq)
+        : Result<TextEntity list, InvalidRequest> =
+        if isNull (box values) then
+            Ok []
+        else
+            let rec loop index acc (items: Meetups.V1.TextEntity list) =
+                match items with
+                | [] -> Ok(List.rev acc)
+                | head :: tail ->
+                    match textEntity $"{field}[{index}]" text head with
+                    | Ok parsed -> loop (index + 1) (parsed :: acc) tail
+                    | Error err -> Error err
+
+            loop 0 [] (List.ofSeq values)
 
 module Outbound =
 
@@ -227,20 +406,52 @@ module Outbound =
 
         Meetups.V1.MeetupMaterial(Id = id.ToString "D", Title = value.Title, Source = materialSource value.Source)
 
+    let textEntity (value: TextEntity) : Meetups.V1.TextEntity =
+        let contract =
+            Meetups.V1.TextEntity(Offset = TextEntity.offset value, Length = TextEntity.length value)
+
+        match TextEntity.kind value with
+        | Bold -> contract.Kind <- Meetups.V1.TextEntityKind.Bold
+        | Italic -> contract.Kind <- Meetups.V1.TextEntityKind.Italic
+        | Underline -> contract.Kind <- Meetups.V1.TextEntityKind.Underline
+        | Strikethrough -> contract.Kind <- Meetups.V1.TextEntityKind.Strikethrough
+        | Spoiler -> contract.Kind <- Meetups.V1.TextEntityKind.Spoiler
+        | Code -> contract.Kind <- Meetups.V1.TextEntityKind.Code
+        | Pre language ->
+            contract.Kind <- Meetups.V1.TextEntityKind.Pre
+
+            match language with
+            | Some lang -> contract.Language <- lang
+            | None -> ()
+        | Blockquote -> contract.Kind <- Meetups.V1.TextEntityKind.Blockquote
+        | ExpandableBlockquote -> contract.Kind <- Meetups.V1.TextEntityKind.ExpandableBlockquote
+        | TextLink url ->
+            contract.Kind <- Meetups.V1.TextEntityKind.TextLink
+            contract.Url <- url
+        | CustomEmoji customEmojiId ->
+            contract.Kind <- Meetups.V1.TextEntityKind.CustomEmoji
+            contract.CustomEmojiId <- customEmojiId
+
+        contract
+
     /// Краткие сведения списков. Живут здесь, а не в срезе: потребителей двое —
     /// актуальный список и архив, — и разошедшиеся копии отрисовки отличались бы
     /// только тем, какой из списков её забыл обновить.
     let summary (value: Meetups.Domain.MeetupSnapshot) : Meetups.V1.MeetupSummary =
         let (MeetupId id) = value.Id
 
-        Meetups.V1.MeetupSummary(
-            Id = id.ToString "D",
-            Title = value.Title,
-            Venue = value.Venue,
-            Schedule = schedule value.Schedule,
-            Lifecycle = lifecycle value.Lifecycle,
-            Visibility = visibility value.Visibility
-        )
+        let contract =
+            Meetups.V1.MeetupSummary(
+                Id = id.ToString "D",
+                Title = value.Title,
+                Venue = value.Venue,
+                Schedule = schedule value.Schedule,
+                Lifecycle = lifecycle value.Lifecycle,
+                Visibility = visibility value.Visibility
+            )
+
+        contract.TitleEntities.AddRange(value.TitleEntities |> Seq.map textEntity)
+        contract
 
     let snapshot (value: Meetups.Domain.MeetupSnapshot) : Meetups.V1.MeetupSnapshot =
         let (MeetupId id) = value.Id
@@ -264,6 +475,14 @@ module Outbound =
             )
 
         contract.Materials.AddRange(value.Materials |> Seq.map material)
+
+        contract.Organizers.AddRange(
+            value.Organizers
+            |> Seq.map (fun (PersonId person) -> person.ToString "D")
+        )
+
+        contract.TitleEntities.AddRange(value.TitleEntities |> Seq.map textEntity)
+        contract.DescriptionEntities.AddRange(value.DescriptionEntities |> Seq.map textEntity)
 
         // Единственное настоящее отсутствие в сообщении: unset означает «никогда не
         // публиковалась». UtcDateTime, а не сам DateTimeOffset: формат "o" у второго
@@ -307,6 +526,14 @@ module Outbound =
 
         contract.Materials.AddRange(value.Materials |> Seq.map material)
 
+        contract.Organizers.AddRange(
+            value.Organizers
+            |> Seq.map (fun (PersonId person) -> person.ToString "D")
+        )
+
+        contract.TitleEntities.AddRange(value.TitleEntities |> Seq.map textEntity)
+        contract.DescriptionEntities.AddRange(value.DescriptionEntities |> Seq.map textEntity)
+
         match value.FirstPublishedAt with
         | Some at -> contract.FirstPublishedAt <- at.ToUniversalTime().UtcDateTime.ToString "o"
         | None -> ()
@@ -316,3 +543,32 @@ module Outbound =
         | None -> ()
 
         contract
+
+    let attendanceViewerState (value: AttendanceViewerState) : Meetups.V1.MeetupAttendanceViewerState =
+        match value with
+        | AttendanceViewerState.None -> Meetups.V1.MeetupAttendanceViewerState.None
+        | AttendanceViewerState.Attending -> Meetups.V1.MeetupAttendanceViewerState.Attending
+        | AttendanceViewerState.Declined -> Meetups.V1.MeetupAttendanceViewerState.Declined
+
+    let meetupAttendees (value: MeetupAttendance) : Meetups.V1.MeetupAttendees =
+        let contract =
+            Meetups.V1.MeetupAttendees(ViewerState = attendanceViewerState value.ViewerState)
+
+        contract.IdentityIds.AddRange(
+            value.Bound
+            |> Seq.distinct
+            |> Seq.map (fun (PersonId id) -> id.ToString "D")
+        )
+
+        contract.NormalizedUsernames.AddRange(
+            value.Unbound
+            |> Seq.distinct
+            |> Seq.map NormalizedUsername.value
+        )
+
+        contract
+
+    let pendingClaim (value: PendingClaim) : Meetups.V1.PendingAttendanceClaim =
+        let (MeetupId id) = value.MeetupId
+
+        Meetups.V1.PendingAttendanceClaim(MeetupId = id.ToString "D", ClaimToken = ClaimToken.value value.ClaimToken)

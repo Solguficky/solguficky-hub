@@ -7,12 +7,18 @@ import {
   MeetupMaterialFileKind,
   MeetupMaterialSchema,
   MeetupVisibility,
+  TextEntityKind,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
 import {
+  AcknowledgeClaimedAttendanceResponseSchema,
+  ClaimPendingAttendanceResponseSchema,
   ListArchivedMeetupsResponseSchema,
   ListVisibleMeetupsResponseSchema,
+  MeetupAttendanceViewerState,
+  MeetupAttendeesSchema,
   MeetupSnapshotSchema,
   MeetupSummarySchema,
+  PendingAttendanceClaimSchema,
 } from "../../../../gen/meetups/v1/meetups_service_pb.js";
 import { createMeetupsAdapter } from "./client.js";
 import type { MeetupSnapshot } from "./port.js";
@@ -23,6 +29,7 @@ function storedMeetup(version: number): MeetupSnapshot {
   return {
     id: "meetup-id",
     author: "author-id",
+    organizers: [],
     title: "Настолки",
     description: "",
     venue: "",
@@ -52,10 +59,20 @@ function rpcWithList(listVisibleMeetups: ListVisibleMeetupsRpc) {
     }),
     removeMaterial: vi.fn(),
     markMeetupHeld: vi.fn(),
+    appointMeetupOrganizer: vi.fn(),
+    dismissMeetupOrganizer: vi.fn(),
+    leaveMeetupOrganizers: vi.fn(),
     scheduleMeetupPublication: vi.fn(),
     cancelMeetupPublication: vi.fn(),
     getMeetup: vi.fn(),
     listArchivedMeetups: vi.fn(),
+    getMeetupAttendees: vi.fn(),
+    addMeetupAttendee: vi.fn(),
+    removeMeetupAttendee: vi.fn(),
+    declineOwnAttendance: vi.fn(),
+    returnOwnAttendance: vi.fn(),
+    claimPendingAttendance: vi.fn(),
+    acknowledgeClaimedAttendance: vi.fn(),
   };
 }
 
@@ -242,6 +259,59 @@ describe("Meetups client", () => {
     });
   });
 
+  it("maps UTF-16 spans in both directions", async () => {
+    const rpc = rpcWithList(vi.fn());
+    const wire = {
+      kind: TextEntityKind.CUSTOM_EMOJI,
+      offset: 1,
+      length: 2,
+      customEmojiId: "123",
+    };
+    const pre = {
+      kind: TextEntityKind.PRE,
+      offset: 0,
+      length: 3,
+      language: "ts",
+    };
+    rpc.changeMeetupAttributes.mockResolvedValue(
+      create(MeetupSnapshotSchema, {
+        id: "meetup-id",
+        title: "A🎲",
+        titleEntities: [wire],
+        description: "foo",
+        descriptionEntities: [pre],
+        lifecycle: MeetupLifecycle.PLANNED,
+        visibility: MeetupVisibility.HIDDEN,
+        version: 8n,
+      }),
+    );
+    const titleEntities = [
+      {
+        type: "custom_emoji" as const,
+        offset: 1,
+        length: 2,
+        custom_emoji_id: "123",
+      },
+    ];
+    const descriptionEntities = [
+      { type: "pre" as const, offset: 0, length: 3, language: "ts" },
+    ];
+    const result = await createMeetupsAdapter(rpc).changeAttributes(person, {
+      ...storedMeetup(7),
+      title: "A🎲",
+      titleEntities,
+      description: "foo",
+      descriptionEntities,
+    });
+    expect(rpc.changeMeetupAttributes.mock.calls[0]?.[0]).toMatchObject({
+      titleEntities: [wire],
+      descriptionEntities: [pre],
+    });
+    expect(result).toMatchObject({
+      meetup: { titleEntities, descriptionEntities },
+    });
+  });
+
   it("carries the aggregate version in both directions", async () => {
     const rpc = rpcWithList(vi.fn());
     rpc.changeMeetupAttributes.mockResolvedValue(
@@ -264,12 +334,16 @@ describe("Meetups client", () => {
     expect(result).toMatchObject({ kind: "ok", meetup: { version: 8 } });
   });
 
-  it("carries the author id from the wire into the snapshot", async () => {
+  it("carries the author and the organizer roster from the wire into the snapshot", async () => {
     const rpc = rpcWithList(vi.fn());
     rpc.changeMeetupAttributes.mockResolvedValue(
       create(MeetupSnapshotSchema, {
         id: "meetup-id",
         author: "0192f0a0-0000-7000-8000-00000000a001",
+        organizers: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
         title: "Настолки",
         lifecycle: MeetupLifecycle.PLANNED,
         visibility: MeetupVisibility.HIDDEN,
@@ -282,8 +356,76 @@ describe("Meetups client", () => {
 
     expect(result).toMatchObject({
       kind: "ok",
-      meetup: { author: "0192f0a0-0000-7000-8000-00000000a001" },
+      meetup: {
+        author: "0192f0a0-0000-7000-8000-00000000a001",
+        organizers: [
+          "0192f0a0-0000-7000-8000-00000000a001",
+          "0192f0a0-0000-7000-8000-00000000a002",
+        ],
+      },
     });
+  });
+
+  it("keeps the calendar date of a snapshot without time in scheduleDate", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.getMeetup
+      .mockResolvedValueOnce(
+        create(MeetupSnapshotSchema, {
+          id: "meetup-day",
+          lifecycle: MeetupLifecycle.PLANNED,
+          visibility: MeetupVisibility.VISIBLE,
+          version: 1n,
+          schedule: {
+            form: {
+              case: "fixed",
+              value: {
+                precision: {
+                  case: "day",
+                  value: { year: 2026, month: 12, day: 21 },
+                },
+              },
+            },
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        create(MeetupSnapshotSchema, {
+          id: "meetup-day-start",
+          lifecycle: MeetupLifecycle.PLANNED,
+          visibility: MeetupVisibility.VISIBLE,
+          version: 1n,
+          schedule: {
+            form: {
+              case: "tentative",
+              value: {
+                precision: {
+                  case: "dayStart",
+                  value: { date: { year: 2026, month: 12, day: 22 } },
+                },
+              },
+            },
+          },
+        }),
+      );
+    const meetups = createMeetupsAdapter(rpc);
+
+    const day = await meetups.get(person, "meetup-day");
+    const dayStart = await meetups.get(person, "meetup-day-start");
+
+    expect(day).toMatchObject({
+      kind: "ok",
+      meetup: {
+        scheduleDate: { year: 2026, month: 12, day: 21 },
+      },
+    });
+    expect(day.kind === "ok" && day.meetup.schedule).toBeUndefined();
+    expect(dayStart).toMatchObject({
+      kind: "ok",
+      meetup: {
+        scheduleDate: { year: 2026, month: 12, day: 22 },
+      },
+    });
+    expect(dayStart.kind === "ok" && dayStart.meetup.schedule).toBeUndefined();
   });
 
   it("keeps a version conflict distinct from an unavailable response", async () => {
@@ -689,5 +831,285 @@ describe("Meetups client", () => {
       },
       { timeoutMs: 3_000 },
     );
+  });
+  // Состав организаторов (PER-749): человек по identity_id, версия — того
+  // снимка, по которому решали; FAILED_PRECONDITION — инвариант состава.
+  it("sends the organizer roster commands with the expected version", async () => {
+    const rpc = rpcWithList(vi.fn());
+    const snapshot = create(MeetupSnapshotSchema, {
+      id: "meetup-id",
+      lifecycle: MeetupLifecycle.PLANNED,
+      visibility: MeetupVisibility.VISIBLE,
+      version: 3n,
+      organizers: ["person-id"],
+    });
+    rpc.appointMeetupOrganizer.mockResolvedValue(snapshot);
+    rpc.dismissMeetupOrganizer.mockResolvedValue(snapshot);
+    rpc.leaveMeetupOrganizers.mockResolvedValue(snapshot);
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(
+      meetups.appointOrganizer(person, storedMeetup(2), "person-id"),
+    ).resolves.toMatchObject({
+      kind: "ok",
+      meetup: { organizers: ["person-id"] },
+    });
+    await meetups.dismissOrganizer(person, storedMeetup(2), "other-id");
+    await meetups.leaveOrganizers(person, storedMeetup(2));
+
+    const viewer = { identityId: "viewer-id", rights: [] };
+    expect(rpc.appointMeetupOrganizer).toHaveBeenCalledWith(
+      { viewer, id: "meetup-id", identityId: "person-id", expectedVersion: 2n },
+      { timeoutMs: 3_000 },
+    );
+    expect(rpc.dismissMeetupOrganizer).toHaveBeenCalledWith(
+      { viewer, id: "meetup-id", identityId: "other-id", expectedVersion: 2n },
+      { timeoutMs: 3_000 },
+    );
+    expect(rpc.leaveMeetupOrganizers).toHaveBeenCalledWith(
+      { viewer, id: "meetup-id", expectedVersion: 2n },
+      { timeoutMs: 3_000 },
+    );
+  });
+
+  it("reads the last organizer refusal as a precondition", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.leaveMeetupOrganizers.mockRejectedValue(
+      new ConnectError("last in roster", Code.FailedPrecondition),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(
+      meetups.leaveOrganizers(person, storedMeetup(2)),
+    ).resolves.toMatchObject({ kind: "invalid", precondition: true });
+  });
+
+  it("reads and mutates meetup attendees and maps viewer state", async () => {
+    const rpc = rpcWithList(vi.fn());
+    const attendees = create(MeetupAttendeesSchema, {
+      identityIds: ["id-1", "id-2"],
+      normalizedUsernames: ["guest_nick"],
+      viewerState: MeetupAttendanceViewerState.ATTENDING,
+    });
+    rpc.getMeetupAttendees.mockResolvedValue(attendees);
+    rpc.addMeetupAttendee.mockResolvedValue(attendees);
+    rpc.removeMeetupAttendee.mockResolvedValue(
+      create(MeetupAttendeesSchema, {
+        identityIds: ["id-1"],
+        normalizedUsernames: [],
+        viewerState: MeetupAttendanceViewerState.NONE,
+      }),
+    );
+    rpc.declineOwnAttendance.mockResolvedValue(
+      create(MeetupAttendeesSchema, {
+        identityIds: ["id-2"],
+        normalizedUsernames: ["guest_nick"],
+        viewerState: MeetupAttendanceViewerState.DECLINED,
+      }),
+    );
+    rpc.returnOwnAttendance.mockResolvedValue(attendees);
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(meetups.getAttendees(person, "meetup-id")).resolves.toEqual({
+      kind: "ok",
+      attendees: {
+        identityIds: ["id-1", "id-2"],
+        normalizedUsernames: ["guest_nick"],
+        viewerState: "attending",
+      },
+    });
+    await meetups.addAttendee(person, "meetup-id", {
+      kind: "bound",
+      identityId: "id-2",
+      currentNormalizedUsername: "alice",
+    });
+    await meetups.addAttendee(person, "meetup-id", {
+      kind: "unbound",
+      normalizedUsername: "bob",
+    });
+    await meetups.removeAttendee(person, "meetup-id", {
+      kind: "bound",
+      identityId: "id-2",
+    });
+    await meetups.removeAttendee(person, "meetup-id", {
+      kind: "unbound",
+      normalizedUsername: "guest_nick",
+    });
+    await expect(
+      meetups.declineOwnAttendance(person, "meetup-id"),
+    ).resolves.toMatchObject({
+      kind: "ok",
+      attendees: { viewerState: "declined" },
+    });
+    await expect(
+      meetups.returnOwnAttendance(person, "meetup-id"),
+    ).resolves.toMatchObject({
+      kind: "ok",
+      attendees: { viewerState: "attending" },
+    });
+
+    const viewer = { identityId: "viewer-id", rights: [] };
+    expect(rpc.addMeetupAttendee).toHaveBeenNthCalledWith(
+      1,
+      {
+        viewer,
+        meetupId: "meetup-id",
+        identityId: "id-2",
+        normalizedUsername: "",
+        currentNormalizedUsername: "alice",
+      },
+      { timeoutMs: 3_000 },
+    );
+    expect(rpc.addMeetupAttendee).toHaveBeenNthCalledWith(
+      2,
+      {
+        viewer,
+        meetupId: "meetup-id",
+        identityId: "",
+        normalizedUsername: "bob",
+        currentNormalizedUsername: "",
+      },
+      { timeoutMs: 3_000 },
+    );
+    expect(rpc.removeMeetupAttendee).toHaveBeenNthCalledWith(
+      1,
+      {
+        viewer,
+        meetupId: "meetup-id",
+        identityId: "id-2",
+        normalizedUsername: "",
+      },
+      { timeoutMs: 3_000 },
+    );
+    expect(rpc.removeMeetupAttendee).toHaveBeenNthCalledWith(
+      2,
+      {
+        viewer,
+        meetupId: "meetup-id",
+        identityId: "",
+        normalizedUsername: "guest_nick",
+      },
+      { timeoutMs: 3_000 },
+    );
+  });
+
+  it("maps attendee RPC error codes and rejects unspecified viewer state", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.getMeetupAttendees.mockRejectedValueOnce(
+      new ConnectError("missing", Code.NotFound),
+    );
+    rpc.addMeetupAttendee.mockRejectedValueOnce(
+      new ConnectError("declined", Code.FailedPrecondition),
+    );
+    rpc.removeMeetupAttendee.mockRejectedValueOnce(
+      new ConnectError("denied", Code.PermissionDenied),
+    );
+    rpc.declineOwnAttendance.mockResolvedValueOnce(
+      create(MeetupAttendeesSchema, {
+        viewerState: MeetupAttendanceViewerState.UNSPECIFIED,
+      }),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(meetups.getAttendees(person, "meetup-id")).resolves.toEqual({
+      kind: "not-found",
+    });
+    await expect(
+      meetups.addAttendee(person, "meetup-id", {
+        kind: "bound",
+        identityId: "id-1",
+      }),
+    ).resolves.toMatchObject({ kind: "invalid", precondition: true });
+    await expect(
+      meetups.removeAttendee(person, "meetup-id", {
+        kind: "bound",
+        identityId: "id-1",
+      }),
+    ).resolves.toEqual({ kind: "forbidden" });
+    await expect(
+      meetups.declineOwnAttendance(person, "meetup-id"),
+    ).resolves.toMatchObject({ kind: "unavailable" });
+  });
+
+  it("claims pending attendance and acknowledges shown claims", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.claimPendingAttendance.mockResolvedValue(
+      create(ClaimPendingAttendanceResponseSchema, {
+        claims: [
+          create(PendingAttendanceClaimSchema, {
+            meetupId: "meetup-1",
+            claimToken: "token-1",
+          }),
+          create(PendingAttendanceClaimSchema, {
+            meetupId: "meetup-2",
+            claimToken: "token-2",
+          }),
+        ],
+      }),
+    );
+    rpc.acknowledgeClaimedAttendance.mockResolvedValue(
+      create(AcknowledgeClaimedAttendanceResponseSchema, {}),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+    const viewer = { identityId: "viewer-id", rights: ["access-hub"] as const };
+
+    await expect(
+      meetups.claimPendingAttendance(viewer, "alice_tg"),
+    ).resolves.toEqual({
+      kind: "ok",
+      claims: [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+        { meetupId: "meetup-2", claimToken: "token-2" },
+      ],
+    });
+    expect(rpc.claimPendingAttendance).toHaveBeenCalledWith(
+      {
+        viewer: {
+          identityId: "viewer-id",
+          rights: [AccessRight.ACCESS_HUB],
+        },
+        normalizedUsername: "alice_tg",
+      },
+      { timeoutMs: 3_000 },
+    );
+
+    await expect(
+      meetups.acknowledgeClaimedAttendance(person, [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+      ]),
+    ).resolves.toEqual({ kind: "ok" });
+    expect(rpc.acknowledgeClaimedAttendance).toHaveBeenCalledWith(
+      {
+        viewer: { identityId: "viewer-id", rights: [] },
+        claims: [{ meetupId: "meetup-1", claimToken: "token-1" }],
+      },
+      { timeoutMs: 3_000 },
+    );
+  });
+
+  it("maps claim and acknowledgement failures without turning them into claims", async () => {
+    const rpc = rpcWithList(vi.fn());
+    rpc.claimPendingAttendance.mockRejectedValueOnce(
+      new ConnectError("no right", Code.PermissionDenied),
+    );
+    rpc.claimPendingAttendance.mockRejectedValueOnce(
+      new ConnectError("invalid nick", Code.InvalidArgument),
+    );
+    rpc.acknowledgeClaimedAttendance.mockRejectedValueOnce(
+      new ConnectError("down", Code.Unavailable),
+    );
+    const meetups = createMeetupsAdapter(rpc);
+
+    await expect(
+      meetups.claimPendingAttendance(person, "alice_tg"),
+    ).resolves.toEqual({ kind: "forbidden" });
+    await expect(
+      meetups.claimPendingAttendance(person, "Bad"),
+    ).resolves.toMatchObject({ kind: "invalid" });
+    await expect(
+      meetups.acknowledgeClaimedAttendance(person, [
+        { meetupId: "meetup-1", claimToken: "token-1" },
+      ]),
+    ).resolves.toMatchObject({ kind: "unavailable" });
   });
 });

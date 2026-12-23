@@ -2,9 +2,19 @@ import { describe, expect, it } from "vitest";
 import { maxLotRubles } from "../application/lot-form.js";
 import { uuidToToken } from "./meetup-deep-link.js";
 import {
+  announceMeetupData,
+  announcementEditTextData,
+  announcementItemData,
+  announcementLinkData,
+  announcementResendConfirmData,
+  announcementResendData,
+  announcementsConfirmEditTextData,
+  announcementsData,
   auctionFaqData,
   type CallbackAction,
+  cancelAnnouncementData,
   cardCursorData,
+  confirmAnnouncementData,
   consoleAnnouncementAudienceData,
   consoleAnnouncementButtonData,
   consoleAnnouncementRecipientsData,
@@ -80,11 +90,24 @@ import {
   lotSetRetryData,
   lotSkipData,
   lotStepModeData,
+  newAnnouncementData,
   parseCallback,
   type QuestionStep,
   questionData,
   traceCallback,
 } from "./parse-callback.js";
+import { attendeesManageData, attendeesViewData } from "./screens/kit.js";
+import {
+  addAttendeeBoundData,
+  askAttendeeSearchData,
+  askAttendeeUsernameData,
+  attendanceClaimPageData,
+  declineClaimedAttendanceData,
+  declineOwnAttendanceData,
+  removeAttendeeBoundData,
+  removeAttendeeUnboundData,
+  returnOwnAttendanceData,
+} from "./screens/meetup-attendees.js";
 import { releasePostData } from "./screens/release-notes.js";
 
 describe("callback parser", () => {
@@ -141,6 +164,7 @@ describe("callback parser", () => {
     expect(parseCallback("v1:mm:no:AZLzpLXGfY6fChssPU5fYA")).toEqual({
       kind: "decline-attach-material",
       token: "AZLzpLXGfY6fChssPU5fYA",
+      origin: "card",
     });
     expect(parseCallback("v1:bc:no:AZLzpLXGfY6fChssPU5fYA")).toEqual({
       kind: "cancel-broadcast",
@@ -273,9 +297,10 @@ describe("callback parser", () => {
   it("parses meetup editing and confirmed state actions within the byte budget", () => {
     const token = "AZLzpLXGfY6fChssPU5fYA";
     const callbacks = [
-      `v1:manage:edit:${token}`,
+      `v1:manage:open:${token}`,
       `v1:manage:field:${token}:description`,
-      `v1:manage:status:${token}`,
+      `v1:manage:publication:${token}`,
+      `v1:manage:finish:${token}`,
       `v1:manage:republish:${token}`,
       `v1:manage:unpublish:${token}`,
       `v1:manage:confirm-unpublish:${token}`,
@@ -289,42 +314,60 @@ describe("callback parser", () => {
       expect(Buffer.byteLength(callback, "utf8")).toBeLessThanOrEqual(64);
     }
 
-    expect(parseCallback(callbacks[0])).toEqual({ kind: "manage-edit", token });
+    expect(parseCallback(callbacks[0])).toEqual({ kind: "manage-open", token });
+    // Кнопки прежних релизов открывают «Управление» (PER-910).
+    expect(parseCallback(`v1:manage:edit:${token}`)).toEqual({
+      kind: "manage-open",
+      token,
+    });
     expect(parseCallback(callbacks[1])).toEqual({
       kind: "manage-field",
       token,
       field: "description",
     });
+    // «Редактировать» — свой подэкран (PER-937).
+    expect(parseCallback(`v1:manage:fields:${token}`)).toEqual({
+      kind: "manage-edit",
+      token,
+    });
     expect(parseCallback(callbacks[2])).toEqual({
-      kind: "manage-status",
+      kind: "manage-publication",
+      token,
+    });
+    expect(parseCallback(`v1:manage:status:${token}`)).toEqual({
+      kind: "manage-open",
       token,
     });
     expect(parseCallback(callbacks[3])).toEqual({
-      kind: "manage-publish",
+      kind: "manage-finish",
       token,
-      origin: "status",
     });
     expect(parseCallback(callbacks[4])).toEqual({
+      kind: "manage-publish",
+      token,
+      origin: "publication",
+    });
+    expect(parseCallback(callbacks[5])).toEqual({
       kind: "manage-unpublish",
       token,
     });
-    expect(parseCallback(callbacks[5])).toEqual({
+    expect(parseCallback(callbacks[6])).toEqual({
       kind: "manage-confirm-unpublish",
       token,
     });
-    expect(parseCallback(callbacks[6])).toEqual({
+    expect(parseCallback(callbacks[7])).toEqual({
       kind: "manage-cancel",
       token,
     });
-    expect(parseCallback(callbacks[7])).toEqual({
+    expect(parseCallback(callbacks[8])).toEqual({
       kind: "manage-confirm-cancel",
       token,
     });
-    expect(parseCallback(callbacks[8])).toEqual({
+    expect(parseCallback(callbacks[9])).toEqual({
       kind: "manage-hold",
       token,
     });
-    expect(parseCallback(callbacks[9])).toEqual({
+    expect(parseCallback(callbacks[10])).toEqual({
       kind: "manage-confirm-hold",
       token,
     });
@@ -362,7 +405,7 @@ describe("callback parser", () => {
     const token = "AZLzpLXGfY6fChssPU5fYA";
     // Кнопка черновика несёт источник: «Отмена» под вопросом вернёт на него.
     for (const [callback, origin] of [
-      [`v1:manage:publish-later:${token}`, "status"],
+      [`v1:manage:publish-later:${token}`, "publication"],
       [`v1:manage:publish-later:${token}:d`, "draft"],
     ] as const) {
       expect(Buffer.byteLength(callback, "utf8")).toBeLessThanOrEqual(64);
@@ -395,14 +438,73 @@ describe("callback parser", () => {
     const cases = [
       [`v1:mm:list:${meetup}`, "manage-materials"],
       [`v1:mm:add:${meetup}`, "begin-attach-material"],
+      [`v1:mm:e:${meetup}`, "material-edge"],
       [`v1:mm:ca:${meetup}:${material}:999999999`, "confirm-attach-material"],
+      [`v1:mm:ac:${meetup}:${material}:999999999`, "material-album-confirm"],
       [`v1:mm:rm:${meetup}:${material}`, "remove-material"],
       [`v1:mm:cr:${meetup}:${material}:999999999`, "confirm-remove-material"],
       [`v1:mm:file:${meetup}:${material}`, "open-material-file"],
+      [`v1:mm:u:${meetup}:${material}:999999999`, "move-material"],
+      [`v1:mm:d:${meetup}:${material}:999999999`, "move-material"],
+      [`v1:mm:list:${meetup}:3`, "manage-materials"],
     ] as const;
     for (const [data, kind] of cases) {
       expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
-      expect(parseCallback(data)).toMatchObject({ kind });
+      expect(parseCallback(data)).toMatchObject({ kind, origin: "card" });
+      // Тот же набор с черновика (PER-913): домен `md` длину не меняет —
+      // у подтверждения и перестановки ровно 64 байта в обоих доменах.
+      const draft = data.replace("v1:mm:", "v1:md:");
+      expect(Buffer.byteLength(draft)).toBeLessThanOrEqual(64);
+      expect(parseCallback(draft)).toMatchObject({ kind, origin: "draft" });
+    }
+  });
+
+  // Организаторы сходки (PER-749): токен сходки и токен человека — 54 байта у
+  // самой длинной кнопки, с меткой следа из вести — 37.
+  it("parses meetup organizer actions within the callback byte budget", () => {
+    const meetup = "AZLzpLXGfY6fChssPU5fYA";
+    const person = "AZnA3gAAAAAAAABfP4Lqmw";
+    const cases = [
+      [`v1:mo:l:${meetup}`, { kind: "meetup-organizers", token: meetup }],
+      [`v1:mo:a:${meetup}`, { kind: "ask-appoint-organizer", token: meetup }],
+      [
+        `v1:mo:ay:${meetup}:${person}`,
+        { kind: "confirm-appoint-organizer", token: meetup, person },
+      ],
+      [
+        `v1:mo:dq:${meetup}:${person}`,
+        { kind: "ask-dismiss-organizer", token: meetup, person },
+      ],
+      [
+        `v1:mo:dy:${meetup}:${person}`,
+        { kind: "dismiss-organizer", token: meetup, person },
+      ],
+      [`v1:mo:lq:${meetup}`, { kind: "ask-leave-organizers", token: meetup }],
+      [`v1:mo:ly:${meetup}`, { kind: "leave-organizers", token: meetup }],
+      [
+        `v1:t:mo:lq:${meetup}`,
+        { kind: "ask-leave-organizers", token: meetup, trace: true },
+      ],
+      [
+        `v1:q:og:${meetup}:42`,
+        {
+          kind: "question",
+          step: { kind: "organizer", token: meetup },
+          askedBy: 42,
+        },
+      ],
+    ] as const;
+    for (const [data, action] of cases) {
+      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual(action);
+    }
+    for (const data of [
+      `v1:mo:l:${meetup}:${person}`,
+      `v1:mo:ay:${meetup}`,
+      `v1:mo:x:${meetup}`,
+      "v1:mo:l:not-a-token",
+    ]) {
+      expect(parseCallback(data)).toEqual({ kind: "malformed" });
     }
   });
 
@@ -413,6 +515,14 @@ describe("callback parser", () => {
       kind: "confirm-attach-material",
       token: meetup,
       materialToken: material,
+      origin: "card",
+      version: 12,
+    });
+    expect(parseCallback(`v1:md:ca:${meetup}:${material}:12`)).toEqual({
+      kind: "confirm-attach-material",
+      token: meetup,
+      materialToken: material,
+      origin: "draft",
       version: 12,
     });
     expect(parseCallback(`v1:mm:cr:${meetup}:${material}:3`)).toMatchObject({
@@ -425,11 +535,13 @@ describe("callback parser", () => {
       kind: "confirm-attach-material",
       token: meetup,
       materialToken: material,
+      origin: "card",
     });
     expect(parseCallback(`v1:mm:confirm-rm:${meetup}:${material}`)).toEqual({
       kind: "confirm-remove-material",
       token: meetup,
       materialToken: material,
+      origin: "card",
     });
     for (const data of [
       `v1:mm:ca:${meetup}:${material}`,
@@ -446,6 +558,13 @@ describe("callback parser", () => {
     expect(parseCallback(`v1:mm:list:${token}:3`)).toEqual({
       kind: "manage-materials",
       token,
+      origin: "card",
+      page: 3,
+    });
+    expect(parseCallback(`v1:md:list:${token}:3`)).toEqual({
+      kind: "manage-materials",
+      token,
+      origin: "draft",
       page: 3,
     });
   });
@@ -1011,13 +1130,58 @@ describe("notification callbacks", () => {
         `v1:q:fc:${token}:title`,
         { kind: "field", mode: "create", token, field: "title" },
       ],
-      [`v1:q:pm:${token}`, { kind: "publish-moment", token, origin: "status" }],
+      // Вопрос показал копируемый исходник описания (PER-935): признак едет в
+      // кнопке вопроса и переживает рестарт процесса.
+      [
+        `v1:q:fc:${token}:description:s`,
+        {
+          kind: "field",
+          mode: "create",
+          token,
+          field: "description",
+          source: "shown",
+        },
+      ],
+      // Вопрос «Ввести время» (PER-907): день занимает место имени поля — поле
+      // у него одно, `schedule`.
+      [
+        `v1:q:fc:${token}:03102026`,
+        {
+          kind: "field",
+          mode: "create",
+          token,
+          field: "schedule",
+          day: "03102026",
+        },
+      ],
+      [
+        `v1:q:fe:${token}:03102026`,
+        {
+          kind: "field",
+          mode: "edit",
+          token,
+          field: "schedule",
+          day: "03102026",
+        },
+      ],
+      [
+        `v1:q:pm:${token}`,
+        { kind: "publish-moment", token, origin: "publication" },
+      ],
       [`v1:q:pd:${token}`, { kind: "publish-moment", token, origin: "draft" }],
       [
         `v1:q:ms:${token}:999999999`,
-        { kind: "material-source", token, version: 999999999 },
+        { kind: "material-source", token, version: 999999999, origin: "card" },
       ],
-      [`v1:q:mt:${token}`, { kind: "material-title", token }],
+      [
+        `v1:q:ms:${token}:999999999:d`,
+        { kind: "material-source", token, version: 999999999, origin: "draft" },
+      ],
+      [`v1:q:mt:${token}`, { kind: "material-title", token, origin: "card" }],
+      [
+        `v1:q:mt:${token}:d`,
+        { kind: "material-title", token, origin: "draft" },
+      ],
       [`v1:q:bm:${token}`, { kind: "broadcast", token }],
       ["v1:q:bc", { kind: "broadcast" }],
       ["v1:q:nick", { kind: "username" }],
@@ -1040,11 +1204,17 @@ describe("notification callbacks", () => {
     const token = "AZLzpLXGfY6fChssPU5fYA";
     expect(parseCallback(`v1:q:ms:${token}:3`)).toEqual({
       kind: "question",
-      step: { kind: "material-source", token, version: 3 },
+      step: { kind: "material-source", token, version: 3, origin: "card" },
     });
     expect(parseCallback(`v1:q:ms:${token}:3:42`)).toEqual({
       kind: "question",
-      step: { kind: "material-source", token, version: 3 },
+      step: { kind: "material-source", token, version: 3, origin: "card" },
+      askedBy: 42,
+    });
+    // Вопрос с черновика помечен хвостом `d` (PER-913).
+    expect(parseCallback(`v1:q:ms:${token}:3:d:42`)).toEqual({
+      kind: "question",
+      step: { kind: "material-source", token, version: 3, origin: "draft" },
       askedBy: 42,
     });
     expect(parseCallback(`v1:q:fe:${token}:venue:0`)).toEqual({
@@ -1055,6 +1225,32 @@ describe("notification callbacks", () => {
     expect(parseCallback(`v1:q:fe:${token}:venue:01`)).toEqual({
       kind: "malformed",
     });
+  });
+
+  it("carries the shown-source marker of a field question in its button", () => {
+    const token = "AZLzpLXGfY6fChssPU5fYA";
+    const step: QuestionStep = {
+      kind: "field",
+      mode: "create",
+      token,
+      field: "description",
+      source: "shown",
+    };
+    const asked = questionData(step, 42);
+    expect(asked).toBe(`v1:q:fc:${token}:description:s:42`);
+    expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+    expect(parseCallback(asked)).toEqual({
+      kind: "question",
+      step,
+      askedBy: 42,
+    });
+    // Другой маркер и маркер у вопроса «Ввести время» не разбираются.
+    for (const bad of [
+      `v1:q:fc:${token}:description:q`,
+      `v1:q:fc:${token}:03102026:s`,
+    ]) {
+      expect(parseCallback(bad)).toEqual({ kind: "malformed" });
+    }
   });
 
   it("parses the date presets: the day list, a chosen day and a chosen moment", () => {
@@ -1099,11 +1295,11 @@ describe("notification callbacks", () => {
       token,
     });
     expect(parseCallback(`v1:manage:when:${token}:e:x`)).toEqual({
-      kind: "view-meetup",
+      kind: "manage-open",
       token,
     });
     expect(parseCallback(`v1:manage:when:${token}:p:x`)).toEqual({
-      kind: "manage-status",
+      kind: "manage-publication",
       token,
     });
   });
@@ -1157,6 +1353,8 @@ describe("notification callbacks", () => {
       "v1:q:fx:AZLzpLXGfY6fChssPU5fYA:venue",
       "v1:q:ms:AZLzpLXGfY6fChssPU5fYA",
       "v1:q:ms:AZLzpLXGfY6fChssPU5fYA:x",
+      "v1:q:ms:AZLzpLXGfY6fChssPU5fYA:3:x",
+      "v1:q:mt:AZLzpLXGfY6fChssPU5fYA:x",
       "v1:q:pm:AZLzpLXGfY6fChssPU5fYA:extra",
       "v1:q:bc:AZLzpLXGfY6fChssPU5fYA",
       "v1:q:nick:extra",
@@ -2159,6 +2357,310 @@ describe("auction announcement audience callbacks", () => {
       `v1:lot:hv:${lot}:99a:z0a9q`,
       `v1:ac:hv:${auction}:1`,
       `v1:ac:hh:${auction}:1`,
+    ]) {
+      expect(parseCallback(broken)).toEqual({ kind: "malformed" });
+    }
+  });
+});
+
+describe("meetup announcement callbacks", () => {
+  const token = "AZLzpLXGfY6fChssPU5fYA";
+  const key = "AbCdEf012345";
+  const print = "a1b2c";
+  const materialToken = "BZLzpLXGfY6fChssPU5fYA";
+  const actions: readonly [string, CallbackAction][] = [
+    [announceMeetupData(token), { kind: "announcements", token }],
+    [announcementsData(token, 2), { kind: "announcements", token, page: 2 }],
+    [newAnnouncementData(token), { kind: "new-announcement", token }],
+    [
+      announcementItemData(token, materialToken),
+      { kind: "announcement-item", token, materialToken },
+    ],
+    [
+      cancelAnnouncementData(token),
+      { kind: "cancel-meetup-announcement", token },
+    ],
+    [
+      cancelAnnouncementData(token, key),
+      { kind: "cancel-meetup-announcement", token, key },
+    ],
+    [
+      confirmAnnouncementData(token, 0, key, print),
+      { kind: "confirm-meetup-announcement", token, version: 0, key, print },
+    ],
+    [
+      confirmAnnouncementData(token, 123456789, key, print),
+      {
+        kind: "confirm-meetup-announcement",
+        token,
+        version: 123456789,
+        key,
+        print,
+      },
+    ],
+    [
+      announcementLinkData(token, key),
+      { kind: "ask-meetup-announcement-link", token, key },
+    ],
+    [
+      announcementResendData(token, key),
+      { kind: "resend-meetup-announcement", token, key },
+    ],
+    [
+      announcementResendConfirmData(token, key, key),
+      { kind: "resend-confirmed-meetup-announcement", token, key, nonce: key },
+    ],
+  ];
+
+  it("parses its own buttons within the 64-byte budget", () => {
+    for (const [data, action] of actions) {
+      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual(action);
+    }
+  });
+
+  it("parses the question step with the asking user", () => {
+    const step: QuestionStep = { kind: "meetup-announcement", token };
+    const asked = questionData(step, 42);
+    expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+    expect(parseCallback(asked)).toEqual({
+      kind: "question",
+      step,
+      askedBy: 42,
+    });
+  });
+
+  it("parses the link question step within the budget", () => {
+    const step: QuestionStep = {
+      kind: "meetup-announcement-link",
+      token,
+      key,
+    };
+    const asked = questionData(step, 9007199254740991);
+    expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+    expect(parseCallback(asked)).toEqual({
+      kind: "question",
+      step,
+      askedBy: 9007199254740991,
+    });
+  });
+
+  it("rejects a broken key, version, print and arity", () => {
+    for (const broken of [
+      "v1:ma:an:short",
+      "v1:ma:no:short",
+      `v1:ma:no:${token}:short`,
+      `v1:ma:cf:${token}:x:${key}:${print}`,
+      `v1:ma:cf:${token}:1234567890:${key}:${print}`,
+      `v1:ma:cf:${token}:1:short:${print}`,
+      `v1:ma:cf:${token}:1:${key}:SHORT`,
+      `v1:ma:cf:${token}:1:${key}`,
+      `v1:ma:lk:${token}:short`,
+      `v1:ma:rs:${token}:short`,
+      `v1:ma:rr:${token}:short`,
+      `v1:ma:lk:${token}:${key}:extra`,
+    ]) {
+      expect(parseCallback(broken)).toEqual({ kind: "malformed" });
+    }
+  });
+});
+
+describe("announcement text edit callbacks", () => {
+  const token = "AZLzpLXGfY6fChssPU5fYA";
+  const materialToken = "BZLzpLXGfY6fChssPU5fYA";
+  const print = "a1b2c";
+
+  it("parses its own buttons within the 64-byte budget", () => {
+    const actions: readonly [string, CallbackAction][] = [
+      [
+        announcementEditTextData(token, materialToken),
+        {
+          kind: "edit-announcement-text",
+          token,
+          materialToken,
+        },
+      ],
+      [
+        announcementsConfirmEditTextData(token, materialToken, print, 7),
+        {
+          kind: "confirm-edit-material-text",
+          token,
+          origin: "card",
+          materialToken,
+          print,
+          version: 7,
+        },
+      ],
+      ["v1:ma:rt", { kind: "retry-edit-material-text" }],
+    ];
+    for (const [data, action] of actions) {
+      expect(Buffer.byteLength(data)).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual(action);
+    }
+  });
+
+  it("parses the question step for the whole Telegram id range", () => {
+    const step: QuestionStep = {
+      kind: "material-text",
+      token,
+      materialToken,
+    };
+    for (const askedBy of [0, 1234567890, 10000000000, 4503599627370495]) {
+      const asked = questionData(step, askedBy);
+      expect(Buffer.byteLength(asked)).toBeLessThanOrEqual(64);
+      expect(parseCallback(asked)).toEqual({
+        kind: "question",
+        step,
+        askedBy,
+      });
+    }
+    // Кнопки прежней версии продолжают разбираться: источник правки теперь
+    // один, поэтому `mf` и `mg` дают тот же шаг.
+    for (const legacyCode of ["mf", "mg"]) {
+      const legacy = `v1:q:${legacyCode}:${token}:${materialToken}:1234567890`;
+      expect(parseCallback(legacy)).toEqual({
+        kind: "question",
+        step,
+        askedBy: 1234567890,
+      });
+    }
+  });
+
+  it("rejects a broken packed confirmation and arity", () => {
+    const good = announcementsConfirmEditTextData(
+      token,
+      materialToken,
+      print,
+      7,
+    );
+    const packed = good.split(":").at(-1) ?? "";
+    for (const broken of [
+      good.slice(0, -1),
+      `${good}:extra`,
+      `v1:ma:ee:${Buffer.alloc(40).toString("base64url")}`,
+      announcementEditTextData(token, "short"),
+    ]) {
+      expect(parseCallback(broken)).toEqual({ kind: "malformed" });
+    }
+    expect(packed.length).toBeGreaterThan(0);
+  });
+
+  // Кнопка из «Материалов» до PER-940 продолжает разбираться: обработчик
+  // отвечает подсказкой о переезде, а не правит пост.
+  it("keeps parsing the old materials edit button", () => {
+    expect(parseCallback(`v1:mm:et:${token}:${materialToken}`)).toEqual({
+      kind: "edit-material-text",
+      token,
+      origin: "card",
+      materialToken,
+    });
+  });
+
+  it("parses pre-confirmation material rename callbacks within 64 bytes", () => {
+    for (const [domain, origin] of [
+      ["mm", "card"],
+      ["md", "draft"],
+    ] as const) {
+      const data = `v1:${domain}:rn:${token}:${materialToken}:999999999`;
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual({
+        kind: "rename-pending-material",
+        token,
+        origin,
+        materialToken,
+        version: 999999999,
+      });
+    }
+    expect(parseCallback(`v1:mm:rn:${token}:${materialToken}`)).toEqual({
+      kind: "malformed",
+    });
+  });
+});
+
+describe("meetup attendees callbacks", () => {
+  const token = uuidToToken("0198f2a4-7c1e-7d3a-9b21-4f8e12ab34ce");
+
+  it("parses meetup attendees domain and question callbacks within 64 bytes", () => {
+    const personToken = uuidToToken("0192f0a0-0000-7000-8000-00000000a001");
+    const maxUsername = "a".repeat(32);
+
+    const cases: readonly [string, CallbackAction][] = [
+      [attendeesViewData(token), { kind: "meetup-attendees", token, page: 0 }],
+      [
+        attendeesViewData(token, 2),
+        { kind: "meetup-attendees", token, page: 2 },
+      ],
+      [
+        declineOwnAttendanceData(token),
+        { kind: "decline-own-attendance", token },
+      ],
+      [
+        declineClaimedAttendanceData(token),
+        { kind: "decline-claimed-attendance", token },
+      ],
+      [attendanceClaimPageData(2), { kind: "attendance-claim-page", page: 2 }],
+      [
+        returnOwnAttendanceData(token),
+        { kind: "return-own-attendance", token },
+      ],
+      [
+        attendeesManageData(token),
+        { kind: "meetup-attendees-manage", token, page: 0 },
+      ],
+      [
+        attendeesManageData(token, 3),
+        { kind: "meetup-attendees-manage", token, page: 3 },
+      ],
+      [askAttendeeSearchData(token), { kind: "ask-attendee-search", token }],
+      [
+        askAttendeeUsernameData(token),
+        { kind: "ask-attendee-username", token },
+      ],
+      [
+        addAttendeeBoundData(token, personToken),
+        { kind: "add-attendee-bound", token, person: personToken },
+      ],
+      [
+        removeAttendeeBoundData(token, personToken),
+        { kind: "remove-attendee-bound", token, person: personToken },
+      ],
+      [
+        removeAttendeeUnboundData(token, maxUsername),
+        { kind: "remove-attendee-unbound", token, username: maxUsername },
+      ],
+    ];
+
+    for (const [data, expected] of cases) {
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual(expected);
+    }
+
+    for (const step of [
+      { kind: "attendee-search", token },
+      { kind: "attendee-username", token },
+    ] satisfies readonly QuestionStep[]) {
+      const data = questionData(step, 1234567890);
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallback(data)).toEqual({
+        kind: "question",
+        step,
+        askedBy: 1234567890,
+      });
+    }
+
+    for (const broken of [
+      `v1:at:v:${token}:-1`,
+      `v1:at:v:${token}:abc`,
+      `v1:at:d:${token}:extra`,
+      `v1:at:cl:${token}:extra`,
+      `v1:at:cp:abc`,
+      `v1:at:cp:2:extra`,
+      `v1:at:r:short`,
+      `v1:at:ab:${token}:short`,
+      `v1:at:rb:${token}`,
+      `v1:at:u:${token}:UpperCase`,
+      `v1:at:u:${token}:${"a".repeat(33)}`,
+      `v1:at:x:${token}`,
     ]) {
       expect(parseCallback(broken)).toEqual({ kind: "malformed" });
     }

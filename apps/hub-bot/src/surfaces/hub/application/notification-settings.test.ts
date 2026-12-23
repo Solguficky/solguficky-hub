@@ -18,6 +18,7 @@ const meetup: MeetupSnapshot = {
   lifecycle: "planned",
   visibility: "visible",
   author: "0192f0a0-0000-7000-8000-00000000a001",
+  organizers: [],
   version: 1,
   materials: [],
 };
@@ -130,38 +131,6 @@ describe("meetup notification settings", () => {
     expect(notifications.getGlobalPreferences).not.toHaveBeenCalled();
   });
 
-  // Карточка называет, что будет приходить, по значениям из ответа самой
-  // команды: второго вызова ради перечня нет (PER-402).
-  it("carries the effective categories returned by the subscription command", async () => {
-    const categories = [
-      { category: "changes", enabled: true },
-      { category: "material", enabled: true },
-      { category: "reminder", enabled: false },
-      { category: "organizer", enabled: true },
-    ] as const;
-    const notifications = notificationsStub({
-      setSubscription: vi.fn().mockResolvedValue({
-        kind: "ok",
-        preferences: { meetupId, subscribed: true, categories },
-      }),
-    });
-    const settings = createNotificationSettings(meetupsStub(), notifications);
-
-    const result = await settings({
-      identity,
-      intent: "set-meetup-subscription",
-      meetupId,
-      subscribed: true,
-    });
-
-    expect(result).toMatchObject({
-      kind: "meetup-card",
-      subscribed: true,
-      categories,
-    });
-    expect(notifications.getMeetupPreferences).not.toHaveBeenCalled();
-  });
-
   it("reports the refusal instead of the card when the subscription command fails", async () => {
     const settings = createNotificationSettings(
       meetupsStub(),
@@ -183,6 +152,113 @@ describe("meetup notification settings", () => {
       kind: "dependency-rejected",
       reason: "forbidden",
     });
+  });
+
+  // Подделанное «Подписаться» по сходке, которой человек не видит: Meetups
+  // отдаёт её ненайденной, и подписка не пишется — иначе уведомления о
+  // невидимой сходке начали бы доходить (PER-896).
+  it("writes no subscription for a meetup the person cannot see", async () => {
+    const setSubscription = vi.fn();
+    const settings = createNotificationSettings(
+      meetupsStub({ kind: "not-found" }),
+      notificationsStub({ setSubscription }),
+    );
+
+    const result = await settings({
+      identity,
+      intent: "set-meetup-subscription",
+      meetupId,
+      subscribed: true,
+    });
+
+    expect(result).toEqual({ kind: "meetup-not-found" });
+    expect(setSubscription).not.toHaveBeenCalled();
+  });
+
+  it("reads the meetup as the person before writing the subscription", async () => {
+    const order: string[] = [];
+    const meetups = {
+      get: vi.fn(async () => {
+        order.push("get");
+        return { kind: "ok", meetup };
+      }),
+    } as unknown as Meetups;
+    const setSubscription = vi.fn(async () => {
+      order.push("set");
+      return {
+        kind: "ok" as const,
+        preferences: { meetupId, subscribed: true, categories: [] },
+      };
+    });
+    const settings = createNotificationSettings(
+      meetups,
+      notificationsStub({ setSubscription }),
+    );
+
+    const result = await settings({
+      identity,
+      intent: "set-meetup-subscription",
+      meetupId,
+      subscribed: true,
+    });
+
+    expect(meetups.get).toHaveBeenCalledWith(identity, meetupId, undefined);
+    expect(order).toEqual(["get", "set"]);
+    expect(meetups.get).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({
+      kind: "meetup-card",
+      subscribed: true,
+      meetup: { title: "Настолки у Лёши" },
+    });
+  });
+
+  it("writes no subscription when Meetups cannot be read", async () => {
+    const setSubscription = vi.fn();
+    const settings = createNotificationSettings(
+      meetupsStub({ kind: "unavailable", cause: new Error("down") }),
+      notificationsStub({ setSubscription }),
+    );
+
+    const result = await settings({
+      identity,
+      intent: "set-meetup-subscription",
+      meetupId,
+      subscribed: true,
+    });
+
+    expect(result).toEqual({
+      kind: "dependency-rejected",
+      reason: "unavailable",
+    });
+    expect(setSubscription).not.toHaveBeenCalled();
+  });
+
+  // Отписка уведомлений не открывает: она пишется и со сходки, ставшей
+  // невидимой, а ответ — то же «не найдено».
+  it("still unsubscribes from a meetup that became invisible", async () => {
+    const setSubscription = vi.fn().mockResolvedValue({
+      kind: "ok",
+      preferences: { meetupId, subscribed: false, categories: [] },
+    });
+    const settings = createNotificationSettings(
+      meetupsStub({ kind: "not-found" }),
+      notificationsStub({ setSubscription }),
+    );
+
+    const result = await settings({
+      identity,
+      intent: "set-meetup-subscription",
+      meetupId,
+      subscribed: false,
+    });
+
+    expect(setSubscription).toHaveBeenCalledWith(
+      "identity-id",
+      meetupId,
+      false,
+      undefined,
+    );
+    expect(result).toEqual({ kind: "meetup-not-found" });
   });
 
   // Сходку сняли между отрисовкой кнопки и нажатием: кадр отвечает тем же

@@ -48,7 +48,9 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 # --- System packages ---------------------------------------------------------
 
-APT_PACKAGES="ca-certificates curl gnupg unzip git pkg-config libssl-dev libicu-dev python3 python3-pip python-is-python3"
+# python3-venv: `just nats-tester-tools` installs into a venv of the tree, and
+# without this package Debian and Ubuntu refuse `python -m venv` (no ensurepip).
+APT_PACKAGES="ca-certificates curl gnupg unzip git pkg-config libssl-dev libicu-dev python3 python3-pip python3-venv python-is-python3"
 apt_updated=no
 apt_install() {
   if [ "$apt_updated" = no ]; then
@@ -81,6 +83,7 @@ PROTOC_SHA256="$(pinned PROTOC_SHA256)"
 LEFTHOOK_VERSION="$(pinned LEFTHOOK_VERSION)"
 SKILLSHARE_VERSION="$(pinned SKILLSHARE_VERSION)"
 NODE_MAJOR="$(pinned NODE_MAJOR)"
+NODE_MIN_MINOR="$(pinned NODE_MIN_MINOR)"
 DOTNET_SDK_VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' global.json | head -n 1)"
 GO_VERSION="$(awk '/^go [0-9]/ {print $2; exit}' apps/identity/go.mod)"
 JAVA_MAJOR="$(tr -d '[:space:]' < apps/auction/.java-version)"
@@ -90,7 +93,7 @@ ERLANG_SHA256="$(pinned ERLANG_SHA256)"
 ELIXIR_SHA256="$(pinned ELIXIR_SHA256)"
 ASPIRE_SDK_VERSION="$(sed -n 's/.*<Sdk Name="Aspire.AppHost.Sdk" Version="\([^"]*\)".*/\1/p' infra/apphost/AppHost/AppHost.csproj)"
 
-for version in JUST_VERSION PROTOC_VERSION PROTOC_SHA256 LEFTHOOK_VERSION SKILLSHARE_VERSION NODE_MAJOR DOTNET_SDK_VERSION GO_VERSION JAVA_MAJOR ERLANG_VERSION ELIXIR_VERSION ERLANG_SHA256 ELIXIR_SHA256 ASPIRE_SDK_VERSION; do
+for version in JUST_VERSION PROTOC_VERSION PROTOC_SHA256 LEFTHOOK_VERSION SKILLSHARE_VERSION NODE_MAJOR NODE_MIN_MINOR DOTNET_SDK_VERSION GO_VERSION JAVA_MAJOR ERLANG_VERSION ELIXIR_VERSION ERLANG_SHA256 ELIXIR_SHA256 ASPIRE_SDK_VERSION; do
   if [ -z "${!version}" ]; then
     echo "install.sh: $version is not pinned where this script reads it" >&2
     exit 1
@@ -210,13 +213,14 @@ fi
 
 # `|| true`: under pipefail a missing binary would abort the script here.
 node_major="$(node --version 2>/dev/null | sed -n 's/^v\([0-9]*\)\..*/\1/p' || true)"
-if [ "$node_major" != "$NODE_MAJOR" ]; then
-  log "Installing Node.js $NODE_MAJOR"
+node_minor="$(node --version 2>/dev/null | sed -n 's/^v[0-9]*\.\([0-9]*\)\..*/\1/p' || true)"
+if [ "$node_major" != "$NODE_MAJOR" ] || [ "${node_minor:-0}" -lt "$NODE_MIN_MINOR" ]; then
+  log "Installing Node.js $NODE_MAJOR (at least $NODE_MAJOR.$NODE_MIN_MINOR)"
   curl -fsSL "https://deb.nodesource.com/setup_${NODE_MAJOR}.x" | $SUDO bash -
   apt_updated=yes
   apt_install nodejs
 else
-  log "Node.js $node_major already installed"
+  log "Node.js $node_major.$node_minor already installed"
 fi
 
 # --- JDK and sbt -------------------------------------------------------------
@@ -347,16 +351,13 @@ fi
 
 # --- Repository recipes ------------------------------------------------------
 
-# Debian marks the system Python externally managed (PEP 668); the image is
-# disposable, so nats-tester goes into it directly, as it did before.
-export PIP_BREAK_SYSTEM_PACKAGES=1
-
 log "Installing component tooling (just tools)"
 just tools
 
-# The recipes install into GOPATH/bin and ~/.local/bin; later shells of the
-# agent do not source this script, so the binaries are linked into PATH.
-for bin in "$GOBIN_DIR"/* "$HOME/.local/bin/nats-tester"; do
+# The recipes install into GOPATH/bin and, for nats-tester, into the venv of
+# this tree; later shells of the agent do not source this script, so the
+# binaries are linked into PATH.
+for bin in "$GOBIN_DIR"/* "$REPO_ROOT/tools/nats-tester/.venv/bin/nats-tester"; do
   if [ -x "$bin" ]; then
     $SUDO ln -sf "$bin" "/usr/local/bin/$(basename "$bin")"
   fi

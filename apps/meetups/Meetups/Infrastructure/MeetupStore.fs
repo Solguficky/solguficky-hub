@@ -51,7 +51,9 @@ let private SelectSql =
         id AS Id,
         author AS Author,
         title AS Title,
+        title_entities AS TitleEntities,
         description AS Description,
+        description_entities AS DescriptionEntities,
         venue AS Venue,
         kind AS Kind,
         calendar_link AS CalendarLink,
@@ -60,6 +62,7 @@ let private SelectSql =
         visibility AS Visibility,
         first_published_at AS FirstPublishedAt,
         scheduled_publish_at AS ScheduledPublishAt,
+        organizers AS Organizers,
         version AS Version,
         schedule_form AS ScheduleForm,
         schedule_precision AS SchedulePrecision,
@@ -75,13 +78,13 @@ let private SelectSql =
 let private InsertMeetupSql =
     """
     INSERT INTO meetups (
-        id, author, title, description, venue, kind, calendar_link, materials,
-        lifecycle, visibility, first_published_at, scheduled_publish_at, version,
+        id, author, title, title_entities, description, description_entities, venue, kind, calendar_link, materials,
+        lifecycle, visibility, first_published_at, scheduled_publish_at, organizers, version,
         schedule_form, schedule_precision,
         schedule_start_date, schedule_start_time, schedule_end_date, schedule_end_time
     ) VALUES (
-        @id, @author, @title, @description, @venue, @kind, @calendar_link, CAST(@materials AS jsonb),
-        @lifecycle, @visibility, @first_published_at, @scheduled_publish_at, @version,
+        @id, @author, @title, CAST(@title_entities AS jsonb), @description, CAST(@description_entities AS jsonb), @venue, @kind, @calendar_link, CAST(@materials AS jsonb),
+        @lifecycle, @visibility, @first_published_at, @scheduled_publish_at, @organizers, @version,
         @schedule_form, @schedule_precision,
         @schedule_start_date, @schedule_start_time, @schedule_end_date, @schedule_end_time
     )
@@ -105,7 +108,9 @@ let private UpdateMeetupSql =
     UPDATE meetups
     SET author = @author,
         title = @title,
+        title_entities = CAST(@title_entities AS jsonb),
         description = @description,
+        description_entities = CAST(@description_entities AS jsonb),
         venue = @venue,
         kind = @kind,
         calendar_link = @calendar_link,
@@ -114,6 +119,7 @@ let private UpdateMeetupSql =
         visibility = @visibility,
         scheduled_publish_at = @scheduled_publish_at,
         first_published_at = @first_published_at,
+        organizers = @organizers,
         version = @version,
         schedule_form = @schedule_form,
         schedule_precision = @schedule_precision,
@@ -129,10 +135,11 @@ let private UpdateMeetupSql =
 let private InsertEventSql =
     """
     INSERT INTO meetup_events (
-        event_id, meetup_id, version, event_type, payload, performed_by, occurred_at, request_id, material_id
+        event_id, meetup_id, version, event_type, payload, performed_by, occurred_at, request_id, material_id,
+        person_id
     ) VALUES (
         @event_id, @meetup_id, @version, @event_type, CAST(@payload AS jsonb), @performed_by, @occurred_at,
-        @request_id, @material_id
+        @request_id, @material_id, @person_id
     )
     """
 
@@ -141,7 +148,9 @@ let private stateParameters (row: MeetupRow.MeetupRow) =
         id = row.Id
         author = row.Author
         title = row.Title
+        title_entities = row.TitleEntities
         description = row.Description
+        description_entities = row.DescriptionEntities
         venue = row.Venue
         kind = row.Kind
         calendar_link = row.CalendarLink
@@ -150,6 +159,7 @@ let private stateParameters (row: MeetupRow.MeetupRow) =
         visibility = row.Visibility
         first_published_at = row.FirstPublishedAt
         scheduled_publish_at = row.ScheduledPublishAt
+        organizers = row.Organizers
         version = row.Version
         schedule_form = row.ScheduleForm
         schedule_precision = row.SchedulePrecision
@@ -240,6 +250,7 @@ let commit
                             |> Option.map RequestId.value
                             |> Option.toObj
                         material_id = MeetupEventPayload.materialId event
+                        person_id = MeetupEventPayload.personId event
                     |},
                     transaction
                 )

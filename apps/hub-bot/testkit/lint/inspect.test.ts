@@ -9,6 +9,8 @@ import { inspectCall, type LintConfig } from "./inspect.js";
 const tag = Symbol("screen");
 
 const catalog = {
+  step: { class: "question", nav: "question", subject: true },
+  dates: { class: "screen", nav: "choice", subject: true, currentPreset: true },
   meetups: {
     class: "screen",
     nav: "root",
@@ -53,6 +55,13 @@ const catalog = {
   },
   bid: { class: "screen", nav: "confirm", title: "Ставка", irreversible: true },
   hide: { class: "screen", nav: "confirm", title: "Скрыть" },
+  whisper: { class: "screen", nav: "whisper", title: "Шёпот" },
+  pairedWhisper: {
+    class: "screen",
+    nav: "whisper",
+    title: "Шёпот",
+    pairedContent: true,
+  },
 } as const satisfies Catalog;
 
 const config: LintConfig = {
@@ -62,7 +71,12 @@ const config: LintConfig = {
   namedPairs: new Set(["Правка|Итог", "Файлы (#)|Ставки"]),
 };
 
-type Key = { text: string; callback_data?: string; style?: string };
+type Key = {
+  text: string;
+  callback_data?: string;
+  url?: string;
+  style?: string;
+};
 
 const key = (text: string, extra: Partial<Key> = {}): Key => ({
   text,
@@ -175,6 +189,27 @@ describe("inspectCall configuration", () => {
 
   // Подменю сходки (PER-644): заголовок — имя подменю, под ним курсивом
   // название сходки, затем пустая строка.
+  it("checks both lines on questions and reserves primary for marked presets", () => {
+    const rows = [[key("Отмена")]];
+    const text = "<b>Дата</b>\n<i>Игры</i>\n\nКогда?";
+    const question = (body: string) => {
+      const payload = call("step", body, rows);
+      return rulesOf("sendMessage", {
+        ...payload,
+        reply_markup: { ...payload.reply_markup, force_reply: true },
+      });
+    };
+    expect(question(text)).toEqual([]);
+    expect(question(text.replace("</i>", ""))).toContain("title");
+    const date = (label: string, style?: string) =>
+      rulesOf(
+        "sendMessage",
+        call("dates", text, [[key(label, style ? { style } : {})], ...rows]),
+      );
+    expect(date("✓ пт 11", "primary")).toEqual([]);
+    expect(date("✓ 21:00")).toContain("style");
+    expect(date("21:00", "primary")).toContain("style");
+  });
   it("reads the meetup title under the submenu name", () => {
     const back = [[key("‹ Сходки")]];
     expect(
@@ -290,12 +325,95 @@ describe("inspectCall configuration", () => {
     expect(confirm("hide", "Скрыть", key("✔️ Да, скрыть"))).toEqual([]);
   });
 
+  // Шёпот с действиями (PER-686, PER-938): URL-кнопки без ручной «↗» —
+  // системный индикатор рисует клиент — и действия на самом шёпоте по одной в
+  // ряд, без возврата; пара в одном ряду — только у `pairedContent` (PER-914).
+  it("lets a whisper carry links and actions, one per row, without a return", () => {
+    const link = { text: "1", url: "https://t.me/bot" };
+    const action = key("🔔", {
+      callback_data: "v1:w:sub:x:1",
+    });
+    const whisper = (rows: Key[][]) =>
+      rulesOf(
+        "editEphemeralMessageText",
+        call("whisper", "<b>Шёпот</b>", rows),
+      );
+    expect(whisper([[link], [action]])).toEqual([]);
+    expect(whisper([[link, action]])).toContain("nav");
+    expect(whisper([[action]])).toContain("nav");
+    expect(whisper([[link], [key("‹ Сходки")]])).toContain("nav");
+    expect(whisper([[{ text: "1 ↗", url: "https://t.me/bot" }]])).toContain(
+      "nav",
+    );
+  });
+
+  // PER-914: шёпот с `pairedContent` держит ссылку на сходку и её
+  // колокольчик без текста одним рядом; без пометки пара — нарушение, и
+  // первым в паре идёт именно ссылка.
+  it("lets a paired whisper keep a link and its bell in one row", () => {
+    const link = { text: "1", url: "https://t.me/bot" };
+    const bell = key("🔔", { callback_data: "v1:w:sub:x:1" });
+    const paired = (rows: Key[][]) =>
+      rulesOf(
+        "editEphemeralMessageText",
+        call("pairedWhisper", "<b>Шёпот</b>", rows),
+      );
+    expect(paired([[link, bell]])).toEqual([]);
+    expect(paired([[link], [bell]])).toEqual([]);
+    expect(paired([[bell, link]])).toContain("nav");
+    expect(
+      rulesOf(
+        "editEphemeralMessageText",
+        call("whisper", "<b>Шёпот</b>", [[link, bell]]),
+      ),
+    ).toContain("nav");
+  });
+
   it("keeps the confirmation answers in one row", () => {
     const rows = (keyboard: Key[][]) =>
       rulesOf("sendMessage", call("hide", "<b>Скрыть</b>", keyboard));
     expect(rows([[key("✔️ Да, скрыть"), key("✖️ Нет")]])).toEqual([]);
     expect(rows([[key("✔️ Да, скрыть")], [key("✖️ Нет")]])).toEqual(["nav"]);
     expect(rows([[key("Да, скрыть"), key("Нет")]])).toEqual(["nav"]);
+    // Второй ряд под парой допускается только с `confirmSecondary` в каталоге.
+    expect(
+      rows([[key("✔️ Да, скрыть"), key("✖️ Нет")], [key("Изменить название")]]),
+    ).toEqual(["nav", "rows"]);
+  });
+
+  it("allows an explicit secondary action row under confirm when catalog declares confirmSecondary", () => {
+    const customConfig = {
+      ...config,
+      catalog: {
+        ...config.catalog,
+        matConfirm: {
+          class: "screen" as const,
+          nav: "confirm" as const,
+          confirmSecondary: ["Изменить название", "Изменить названия"],
+        },
+      },
+    };
+    const check = (keyboard: Key[][]) =>
+      inspectCall(
+        customConfig,
+        "sendMessage",
+        call("matConfirm", "<b>Прикрепить материал?</b>", keyboard),
+      ).map((v) => v.rule);
+    expect(
+      check([
+        [key("✔️ Да, прикрепить"), key("✖️ Нет")],
+        [key("Изменить название")],
+      ]),
+    ).toEqual([]);
+    expect(
+      check([
+        [key("✔️ Да, прикрепить"), key("✖️ Нет")],
+        [key("Изменить названия")],
+      ]),
+    ).toEqual([]);
+    expect(
+      check([[key("✔️ Да, прикрепить"), key("✖️ Нет")], [key("Другая кнопка")]]),
+    ).toEqual(["nav", "rows"]);
   });
 
   it("keeps the admit choice in one row with its pair", () => {
@@ -320,6 +438,23 @@ describe("inspectCall configuration", () => {
     ).toEqual([]);
     expect(shown("<b>Изменить</b>\n\n🎉 Готово", "Раз")).toEqual(["emoji"]);
     expect(shown("<b>Изменить</b>", "🗑 Изменить")).toEqual(["emoji"]);
+    // PER-957: смысловые пиктограммы админки сходки — из того же словаря.
+    for (const label of [
+      "✏️ Изменить",
+      "📌 Статус",
+      "📣 Анонсы",
+      "✉️ Рассылка",
+      "👥 Организаторы",
+      "🌐 Опубликовать",
+      "⏰ Отложить",
+      "⏰ Перенести",
+      "✖️ Снять отложенную",
+      "🙈 Скрыть",
+      "🏁 Состоялась",
+      "🚫 Отменить",
+    ]) {
+      expect(shown("<b>Изменить</b>", label), label).toEqual([]);
+    }
     // Текст организатора без пробела за знаком не проверяется: так эмодзи
     // бот не ставит.
     expect(shown("<b>Изменить</b>\n\n🦉🦉🦉", "🎲🎲🎲")).toEqual([]);

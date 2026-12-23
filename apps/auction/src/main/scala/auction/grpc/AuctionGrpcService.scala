@@ -595,7 +595,7 @@ final class AuctionGrpcService(
       case Left(error) => invalid(error)
       case Right(command) =>
         auctions
-          .draft(command.meetup, command.opId, command.acting.participant)
+          .draft(command.meetup, command.opId, command.acting.participant, command.acting.viewer)
           .recoverWith(awaited)
           .flatMap(outcome => ResponseMapping.draftAuction(outcome).fold(refuse, Future.successful))
     }
@@ -813,7 +813,7 @@ final class AuctionGrpcService(
       case Left(error) => invalid(error)
       case Right(command) =>
         auctions
-          .discard(command.auctionId, command.opId, command.acting.participant)
+          .discard(command.auctionId, command.opId, command.acting.participant, command.acting.viewer)
           .recoverWith(awaited)
           .flatMap(outcome => ResponseMapping.discardAuction(outcome).fold(refuse, Future.successful))
     }
@@ -824,7 +824,7 @@ final class AuctionGrpcService(
       case Left(error) => invalid(error)
       case Right(command) =>
         auctions
-          .cancel(command.auctionId, command.opId, command.acting.participant)
+          .cancel(command.auctionId, command.opId, command.acting.participant, command.acting.viewer)
           .recoverWith(awaited)
           .flatMap(outcome => ResponseMapping.cancelAuction(outcome).fold(refuse, Future.successful))
     }

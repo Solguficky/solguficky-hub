@@ -132,7 +132,7 @@ describe("renderEntryScreen", () => {
     expect(waiting.keyboard).toEqual([
       [
         {
-          text: "Написать в поддержку ↗",
+          text: "Написать в поддержку",
           url: "https://t.me/solguficky_support_bot?start=auction",
         },
       ],
@@ -413,9 +413,9 @@ describe("renderEntryScreen", () => {
     };
     expect(root({ ...options, hall })).toEqual([
       [
-        { text: "Стрим финала ↗", url: "https://stream.example.org/live" },
+        { text: "Стрим финала", url: "https://stream.example.org/live" },
         {
-          text: "Экран финала ↗",
+          text: "Экран финала",
           url: "https://hall.example.org/screen/auc-1",
         },
       ],
@@ -424,7 +424,7 @@ describe("renderEntryScreen", () => {
     expect(root({ ...options, hall: { screenUrl: hall.screenUrl } })).toEqual([
       [
         {
-          text: "Экран финала ↗",
+          text: "Экран финала",
           url: "https://hall.example.org/screen/auc-1",
         },
       ],

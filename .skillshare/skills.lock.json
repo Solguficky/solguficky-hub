@@ -3,7 +3,7 @@
   "skills": {
     "_aspire-skills": {
       "source": "https://github.com/microsoft/aspire-skills.git",
-      "commit": "a83ca78b9d35b8238f9c4fdba72cb779defe2a90"
+      "commit": "e529b608336cd41c1b1262aa76d00d9e4ef1bff8"
     },
     "akka-streams": {
       "source": "github.com/alexandru/skills/skills/akka-streams",
@@ -82,6 +82,11 @@
       "source": "https://github.com/runkids/skillshare/skills/skillshare",
       "commit": "da95f9cb15738222b9cc6f4e465924e03d616bb4",
       "tree_hash": "dcb133f6e77de01735157ac4068855a416ef8433"
+    },
+    "typesafe-ai": {
+      "source": "github.com/typesafe-ai/skills/skills/typesafe-ai",
+      "commit": "302eea662c54bca6730873fe245bec1d69ebc23d",
+      "tree_hash": "1d7aa7574f194619b5189d96c6f79bdd4cc452f2"
     },
     "unslop-ui": {
       "source": "github.com/jcarterjohnson/vibecoded-design-tells/skill",

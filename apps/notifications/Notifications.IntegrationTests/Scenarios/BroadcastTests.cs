@@ -1,6 +1,7 @@
 using Grpc.Core;
 using Notifications.Broadcasts;
 using Notifications.IntegrationTests.Infrastructure;
+using Notifications.TestKit;
 using Notifications.V1;
 using Shouldly;
 using Xunit;
@@ -92,6 +93,38 @@ public class BroadcastTests
         env.Owners.Asked.ShouldHaveSingleItem().ShouldBe(("meetups", author, (Guid?)Guid.Parse(meetupId), (string?)requestId));
     }
 
+    /// <summary>
+    /// Организатор входит в состав уже подписанным (PER-909): рассылка второго
+    /// организатора доходит до первого без ручной подписки, а сам отправитель
+    /// своего сообщения не получает.
+    /// </summary>
+    [Fact]
+    public async Task When_OrganizerBroadcastsToFellowOrganizer_Expect_AuthorNotifiedAndSenderExcluded()
+    {
+        await using var env = await BroadcastsUnderTest.Start();
+        var creation = EventFactory.Creation(NewId());
+        var meetupId = creation.MeetupId;
+        var author = Guid.Parse(creation.State.Author);
+        await Person(env.Db, blocked: false, MemberHolding, author);
+        var fellow = await Person(env.Db, MemberHolding);
+
+        await env.ApplyMeetupFact(creation);
+        await env.ApplyMeetupFact(
+            EventFactory.OrganizerChange(meetupId, version: 2, fellow.ToString(), appointed: true, author.ToString()));
+
+        // Автоподписка сработала: без неё аудитория всё равно была бы [author],
+        // и тест не отличил бы исключение отправителя от отсутствия подписки.
+        (await FactFixtures.IsSubscribed(env.Db, fellow, meetupId)).ShouldBeTrue();
+        (await FactFixtures.IsSubscribed(env.Db, author, meetupId)).ShouldBeTrue();
+
+        var id = NewId();
+        await env.Client.BroadcastToMeetupSubscribersAsync(ToMeetup(fellow, meetupId, id), Chain(NewId()));
+
+        var facts = await env.Facts(id);
+        facts.Select(fact => fact.RecipientId).ShouldBe(new[] { author });
+        facts.ShouldAllBe(fact => fact.Type == "organizer_message");
+    }
+
     [Fact]
     public async Task When_StrangerBroadcastsToMeetup_Expect_PermissionDeniedAndNothingAccepted()
     {
@@ -124,6 +157,67 @@ public class BroadcastTests
             env.Client.BroadcastToMeetupSubscribersAsync(ToMeetup(Guid.CreateVersion7(), NewId(), NewId()), Plain).ResponseAsync);
 
         refused.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+    }
+
+    /// <summary>
+    /// Организатор пишет подписчикам своей сходки (ADR-076, п. 5); организатор
+    /// другой сходки и посторонний получают тот же отказ, что и всегда, и ничего
+    /// не принимается.
+    /// </summary>
+    [Fact]
+    public async Task When_OrganizerBroadcastsToOwnMeetup_Expect_AcceptedAndOthersDenied()
+    {
+        var owners = new RosterOwners();
+        await using var env = await BroadcastsUnderTest.StartWithRoster(owners);
+        var ownMeetup = await Meetup(env.Db, "Своя");
+        var otherMeetup = await Meetup(env.Db, "Чужая");
+        var organizer = await Person(env.Db, MemberHolding);
+        var ofOtherMeetup = await Person(env.Db, MemberHolding);
+        var stranger = await Person(env.Db, MemberHolding);
+        owners.Appoint(organizer, Guid.Parse(ownMeetup));
+        owners.Appoint(ofOtherMeetup, Guid.Parse(otherMeetup));
+        var subscriber = await Person(env.Db, MemberHolding);
+        await Subscribe(env.Db, subscriber, ownMeetup);
+
+        var acceptedId = NewId();
+        var response = await env.Client.BroadcastToMeetupSubscribersAsync(ToMeetup(organizer, ownMeetup, acceptedId), Plain);
+
+        response.Created.ShouldBeTrue();
+        (await env.Facts(acceptedId)).Select(fact => fact.RecipientId).ShouldBe(new[] { subscriber });
+
+        foreach (var author in new[] { ofOtherMeetup, stranger })
+        {
+            var id = NewId();
+            var refused = await Should.ThrowAsync<RpcException>(() =>
+                env.Client.BroadcastToMeetupSubscribersAsync(ToMeetup(author, ownMeetup, id), Plain).ResponseAsync);
+
+            refused.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+            (await env.Facts(id)).ShouldBeEmpty();
+        }
+
+        (await env.Accepted()).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// Объявление сообществу организатору не открыто: его право — manage_meetups
+    /// у Identity, а у организатора сходки его нет.
+    /// </summary>
+    [Fact]
+    public async Task When_OrganizerWithoutManageMeetupsAnnounces_Expect_PermissionDenied()
+    {
+        var owners = new RosterOwners();
+        await using var env = await BroadcastsUnderTest.StartWithRoster(owners);
+        var meetupId = await Meetup(env.Db);
+        var organizer = await Person(env.Db, MemberHolding);
+        owners.Appoint(organizer, Guid.Parse(meetupId));
+        var id = NewId();
+
+        var refused = await Should.ThrowAsync<RpcException>(() =>
+            env.Client.BroadcastToCommunityAsync(ToCommunity(organizer, id), Plain).ResponseAsync);
+
+        refused.StatusCode.ShouldBe(StatusCode.PermissionDenied);
+        (await env.Facts(id)).ShouldBeEmpty();
+        (await env.Accepted()).ShouldBe(0);
     }
 
     [Fact]

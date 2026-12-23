@@ -3186,6 +3186,7 @@ describe("opening the week while another auction is trading", () => {
               meetup: {
                 id: meetupId,
                 author: identityId,
+                organizers: [],
                 title: "Осенняя сходка",
                 description: "",
                 venue: "",
@@ -3451,6 +3452,7 @@ describe("opening the online week", () => {
         meetup: {
           id: meetupId,
           author: identityId,
+          organizers: [],
           title: "Осенняя сходка",
           description: "",
           venue: "",
@@ -3482,6 +3484,9 @@ describe("opening the online week", () => {
         unpublish: notUsed,
         cancel: notUsed,
         markHeld: notUsed,
+        appointOrganizer: notUsed,
+        dismissOrganizer: notUsed,
+        leaveOrganizers: notUsed,
         schedulePublication: notUsed,
         cancelPublication: notUsed,
         attachMaterial: notUsed,

@@ -20,7 +20,7 @@ describe("entry", () => {
     }
   });
 
-  // Ссылка «Написать в поддержку ↗» несёт метку поверхности: по ней бот
+  // Ссылка «Написать в поддержку» несёт метку поверхности: по ней бот
   // поддержки помнит, откуда человек (ADR-068, п. 2).
   it("opens the support bot with the source of the surface", () => {
     expect(supportBotLink("solguficky_support_bot", "hub")).toBe(

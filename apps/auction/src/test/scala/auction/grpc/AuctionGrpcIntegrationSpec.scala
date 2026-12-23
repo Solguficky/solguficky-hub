@@ -7,6 +7,7 @@ import auction.aggregate.Authority
 import auction.aggregate.Standings
 import auction.aggregate.Correlation
 import auction.aggregate.MeetupAuthority
+import auction.aggregate.MeetupAuthorityScope
 import auction.aggregate.MeetupId
 import auction.entity.AuctionEntity
 import auction.entity.Initiator
@@ -131,12 +132,20 @@ final class AuctionGrpcIntegrationSpec
    */
   private final class StubAuthority extends MeetupAuthority {
     @volatile var answer: Authority = Authority.Granted(Standings.published)
+    @volatile var onScope: Option[MeetupAuthorityScope => Authority] = None
     @volatile var asked: Int = 0
+    @volatile var scopes: List[MeetupAuthorityScope] = Nil
     @volatile var correlations: List[Correlation] = Nil
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] = {
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] = {
       asked += 1
+      scopes :+= scope
       correlations :+= correlation
-      Future.successful(answer)
+      Future.successful(onScope.fold(answer)(_(scope)))
     }
   }
 
@@ -471,6 +480,139 @@ final class AuctionGrpcIntegrationSpec
       auctionState(node, Auction.idOf(MeetupId(UUID.fromString(meetup))).value.toString).state shouldBe
         AuctionState.Initial
       meetupAuction(node, meetup) shouldBe None
+    }
+
+    "requires both run_auctions and meetup host authority on draft, discard and cancel while keeping leading on auction runner" in withNode {
+      node =>
+        val meetup = newId()
+        val organizerOnly = viewer(AccessRightMessage.ACCESS_RIGHT_ORGANIZE_MEETUPS)
+        val runner = viewer(AccessRightMessage.ACCESS_RIGHT_RUN_AUCTIONS)
+        val admin = viewer(AccessRightMessage.ACCESS_RIGHT_RUN_AUCTIONS, AccessRightMessage.ACCESS_RIGHT_MANAGE_MEETUPS)
+
+        // Организатор без run_auctions получает отказ до похода в Meetups.
+        asHubBot(node.client.draftAuction())
+          .invoke(wire.DraftAuctionRequest(Some(organizerOnly), meetup, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+        node.authority.asked shouldBe 0
+
+        // Держатель run_auctions вне состава (MeetupHost отклонён, AuctionRunner разрешён) включить аукцион не может.
+        node.authority.onScope = Some {
+          case MeetupAuthorityScope.MeetupHost => Authority.NotAdministrator
+          case MeetupAuthorityScope.AuctionRunner => Authority.Granted(Standings.published)
+        }
+        asHubBot(node.client.draftAuction())
+          .invoke(wire.DraftAuctionRequest(Some(runner), meetup, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+        node.authority.scopes shouldBe List(MeetupAuthorityScope.MeetupHost)
+
+        // Держатель run_auctions в составе организаторов (включая скрытую сходку) успешно включает аукцион.
+        node.authority.onScope = Some {
+          case MeetupAuthorityScope.MeetupHost => Authority.Granted(Standings.hidden)
+          case MeetupAuthorityScope.AuctionRunner => Authority.Granted(Standings.hidden)
+        }
+        val auction = asHubBot(node.client.draftAuction())
+          .invoke(wire.DraftAuctionRequest(Some(runner), meetup, newId()))
+          .futureValue
+          .getAccepted
+          .auctionId
+
+        // Ведение уже включённого аукциона (лоты) остаётся на AuctionRunner, но удалить аукцион чужой не может.
+        node.authority.onScope = Some {
+          case MeetupAuthorityScope.MeetupHost => Authority.NotAdministrator
+          case MeetupAuthorityScope.AuctionRunner => Authority.Granted(Standings.published)
+        }
+        asHubBot(node.client.addLot())
+          .invoke(wire.AddLotRequest(Some(runner), auction, newId(), newId()))
+          .futureValue
+          .outcome
+          .isAccepted shouldBe true
+        asHubBot(node.client.discardAuction())
+          .invoke(wire.DiscardAuctionRequest(Some(runner), auction, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+
+        // Организатор без run_auctions не может удалить аукцион (до похода в Meetups).
+        val askedBeforeDiscard = node.authority.asked
+        asHubBot(node.client.discardAuction())
+          .invoke(wire.DiscardAuctionRequest(Some(organizerOnly), auction, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+        node.authority.asked shouldBe askedBeforeDiscard
+
+        // Держатель run_auctions в составе организаторов (в т.ч. скрытой сходки) успешно удаляет аукцион.
+        node.authority.onScope = Some(_ => Authority.Granted(Standings.hidden))
+        asHubBot(node.client.discardAuction())
+          .invoke(wire.DiscardAuctionRequest(Some(runner), auction, newId()))
+          .futureValue
+          .outcome
+          .isAccepted shouldBe true
+
+        // После старта торгов отмена проверяет те же два условия: админ с run_auctions отменяет, чужие получают отказ.
+        node.authority.onScope = None
+        node.authority.answer = Authority.Granted(Standings.published)
+        val live = asHubBot(node.client.draftAuction())
+          .invoke(wire.DraftAuctionRequest(Some(admin), meetup, newId()))
+          .futureValue
+          .getAccepted
+          .auctionId
+        val closesAt = Instant.now().plus(30, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
+        asHubBot(node.client.scheduleAuction())
+          .invoke(
+            wire.ScheduleAuctionRequest(
+              Some(admin),
+              live,
+              newId(),
+              Some(auctionConfig(Instant.now().minusSeconds(60).toString, closesAt.toString))
+            )
+          )
+          .futureValue
+          .outcome
+          .isAccepted shouldBe true
+        asHubBot(node.client.startPrebidding())
+          .invoke(wire.StartPrebiddingRequest(Some(admin), live, newId()))
+          .futureValue
+          .outcome
+          .isAccepted shouldBe true
+
+        val askedBeforeCancel = node.authority.asked
+        asHubBot(node.client.cancelAuction())
+          .invoke(wire.CancelAuctionRequest(Some(organizerOnly), live, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+        node.authority.asked shouldBe askedBeforeCancel
+
+        node.authority.onScope = Some {
+          case MeetupAuthorityScope.MeetupHost => Authority.NotAdministrator
+          case MeetupAuthorityScope.AuctionRunner => Authority.Granted(Standings.published)
+        }
+        asHubBot(node.client.cancelAuction())
+          .invoke(wire.CancelAuctionRequest(Some(runner), live, newId()))
+          .futureValue
+          .getRefused
+          .reason
+          .isNotMeetupAdministrator shouldBe true
+
+        node.authority.onScope = Some {
+          case MeetupAuthorityScope.MeetupHost => Authority.Granted(Standings.published)
+          case MeetupAuthorityScope.AuctionRunner => Authority.NotAdministrator
+        }
+        asHubBot(node.client.cancelAuction())
+          .invoke(wire.CancelAuctionRequest(Some(admin), live, newId()))
+          .futureValue
+          .outcome
+          .isAccepted shouldBe true
     }
 
     "passes x-request-id and x-use-case of the call on to meetups" in withNode { node =>

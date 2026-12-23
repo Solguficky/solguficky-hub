@@ -31,7 +31,9 @@ let otherAdministrator =
 let attributes =
     {
         Title = "F# after hours"
+        TitleEntities = []
         Description = "Вертикальные срезы на живом коде"
+        DescriptionEntities = []
         Venue = "Тбилиси, Fabrika"
         Kind = "Митап"
         CalendarLink = "https://calendar.example/fs"

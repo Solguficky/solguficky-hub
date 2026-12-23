@@ -16,6 +16,7 @@ type AccessRight =
     | ManageMeetups
     | GrantAdmins
     | RunAuctions
+    | OrganizeMeetups
 
 /// Кто спрашивает. Личность и права приходят одним значением, потому что решение о
 /// допуске принимается по ним обоим: Meetups за фактами о человеке не ходит и готового
@@ -33,3 +34,5 @@ type Viewer =
 module Viewer =
 
     let canManageMeetups (viewer: Viewer) : bool = Set.contains ManageMeetups viewer.Rights
+
+    let canAccessHub (viewer: Viewer) : bool = Set.contains AccessHub viewer.Rights

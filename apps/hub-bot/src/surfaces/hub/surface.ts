@@ -52,8 +52,10 @@ import { createIdentityClient } from "./identity/client.js";
 import { createLiveScreensNats } from "./live-screens-nats.js";
 import { createMeetupsClient } from "./meetups/client.js";
 import { createNotificationsClient } from "./notifications/client.js";
+import { createAnnouncementPostRegistry } from "./presentation/announcement-posts-kv.js";
 import { createBot } from "./presentation/bot.js";
-import { botCommands } from "./presentation/commands.js";
+import { botCommands, communityChatCommands } from "./presentation/commands.js";
+import { createCommunityChat } from "./presentation/community-chat.js";
 import {
   createNotificationApi,
   createNotificationSender,
@@ -214,6 +216,13 @@ export const hubSurface: SurfaceDefinition = ({
           service: serviceNames.hub,
           logger,
         });
+  // Постоянный реестр постов анонсов (PER-926): правка доступна только для
+  // постов, чьё происхождение записано при публикации.
+  const announcementPostsRegistry = createAnnouncementPostRegistry({
+    url: config.natsUrl,
+    service: serviceNames.hub,
+    logger,
+  });
   const limiter = createEditLimiter({
     onError: (_key, cause) =>
       reportLiveEditFailure(
@@ -222,6 +231,16 @@ export const hubSurface: SurfaceDefinition = ({
         "unexpected",
       ),
   });
+  // Чат сообщества (ADR-078, п. 2): допуск групп и невидимые команды в его
+  // scope: сходки и события, у бота с Auction и без него (PER-884).
+  const communityChat =
+    hub.communityChatId === undefined
+      ? undefined
+      : createCommunityChat({
+          chatId: hub.communityChatId,
+          commands: communityChatCommands,
+          logger,
+        });
   const bot = createBot({
     token,
     dispatcher,
@@ -235,6 +254,8 @@ export const hubSurface: SurfaceDefinition = ({
     today,
     build,
     mediaChat,
+    ...(communityChat === undefined ? {} : { communityChat }),
+    announcementPostsRegistry,
     ...(hub.auctionBotUsername === undefined
       ? {}
       : { auctionBotUsername: hub.auctionBotUsername }),
@@ -406,6 +427,11 @@ export const hubSurface: SurfaceDefinition = ({
     config: {
       bot,
       commands: botCommands,
+      ...(communityChat === undefined
+        ? {}
+        : {
+            registerChatCommands: () => communityChat.registerCommands(bot.api),
+          }),
       startDelivery: (options) =>
         startNatsDelivery({
           ...options,
@@ -502,6 +528,7 @@ export const hubSurface: SurfaceDefinition = ({
         limiter.close();
         watches?.close();
         void liveScreens?.close();
+        void announcementPostsRegistry.close();
         identity.close();
         meetups.close();
         achievements?.close();
@@ -512,6 +539,8 @@ export const hubSurface: SurfaceDefinition = ({
       // записи старта видно, задумано это или настройка потерялась.
       startFields: {
         auction_bot_links: hub.auctionBotUsername !== undefined,
+        // Без чата сообщества бот групп не обрабатывает и из них не выходит.
+        community_chat: communityChat !== undefined,
       },
     },
   };

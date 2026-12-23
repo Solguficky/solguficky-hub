@@ -48,7 +48,7 @@ describe("application card", () => {
         { text: "✔️ Допустить", callback_data: `v1:aq:qa:${cursor}` },
         { text: "✖️ Отказать", callback_data: `v1:aq:qd:${cursor}` },
       ],
-      [{ text: "Профиль ↗", url: "https://t.me/ivan_p" }],
+      [{ text: "Профиль", url: "https://t.me/ivan_p" }],
       [{ text: "Пропустить", callback_data: `v1:aq:q:${cursor}` }],
       [{ text: "‹ Управление", callback_data: "v1:manage:menu" }],
     ]);
@@ -63,7 +63,7 @@ describe("application card", () => {
     );
 
     expect(screen.keyboard.inline_keyboard).toContainEqual([
-      { text: "Профиль ↗", url: "https://t.me/ivan_p" },
+      { text: "Профиль", url: "https://t.me/ivan_p" },
     ]);
     expect(JSON.stringify(screen.keyboard)).not.toContain("tg://user");
   });

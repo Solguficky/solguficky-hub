@@ -15,6 +15,7 @@ const empty: MeetupSnapshot = {
   lifecycle: "planned",
   visibility: "hidden",
   author: "0192f0a0-0000-7000-8000-00000000a001",
+  organizers: [],
   version: 1,
   materials: [],
 };
@@ -57,6 +58,18 @@ function harness({ existing = true }: { existing?: boolean } = {}) {
       snapshot = { ...snapshot, lifecycle: "held" };
       return { kind: "ok" as const, meetup: snapshot };
     }),
+    appointOrganizer: vi.fn(async () => ({
+      kind: "ok" as const,
+      meetup: snapshot,
+    })),
+    dismissOrganizer: vi.fn(async () => ({
+      kind: "ok" as const,
+      meetup: snapshot,
+    })),
+    leaveOrganizers: vi.fn(async () => ({
+      kind: "ok" as const,
+      meetup: snapshot,
+    })),
     schedulePublication: vi.fn(async (_person, meetup, moment) => {
       snapshot = { ...meetup, publishAt: moment };
       return { kind: "ok" as const, meetup: snapshot };
@@ -414,6 +427,35 @@ describe("meetup creation form", () => {
       field: "schedule",
       error: rejectedValueText,
       rejected: cause,
+    });
+  });
+
+  it("preserves spans of unchanged fields and clears stale spans on plain replacement", async () => {
+    const { dispatcher } = harness();
+    const request = {
+      identity,
+      intent: "update-meetup-field" as const,
+      meetupId: empty.id,
+    };
+    const entities = [
+      {
+        type: "custom_emoji" as const,
+        offset: 0,
+        length: 2,
+        custom_emoji_id: "123",
+      },
+    ];
+    for (const field of ["title", "description"] as const)
+      await dispatcher.execute({ ...request, field, value: "🎲", entities });
+    expect(
+      await dispatcher.execute({ ...request, field: "venue", value: "Зал" }),
+    ).toMatchObject({
+      meetup: { titleEntities: entities, descriptionEntities: entities },
+    });
+    expect(
+      await dispatcher.execute({ ...request, field: "title", value: "Зима" }),
+    ).toMatchObject({
+      meetup: { titleEntities: [], descriptionEntities: entities },
     });
   });
 

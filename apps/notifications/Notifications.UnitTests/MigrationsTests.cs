@@ -94,6 +94,9 @@ public class MigrationsTests
             "step_window_terms",
             "auction_final_audience",
             "invoice_payment_clock",
+            "organizer_roster",
+            "meetup_unsubscription",
+            "organizer_roster_notice",
         ]);
 
         var main = names.IndexOf("orleans_main");

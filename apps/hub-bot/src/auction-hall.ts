@@ -11,10 +11,10 @@ export type HallLinksResult =
   | { ok: true; links: HallLinks }
   | { ok: false; error: string };
 
-const linkSign = " ↗";
-
-export const hallScreenLabel = `Экран финала${linkSign}`;
-export const hallStreamLabel = `Стрим финала${linkSign}`;
+// Ручной знак «↗» не ставится (PER-938): системный индикатор ссылки рисует
+// клиент, и вторая стрелка на телефоне читалась как лишняя.
+export const hallScreenLabel = "Экран финала";
+export const hallStreamLabel = "Стрим финала";
 
 const URL_LIMIT = 2048;
 // К базе дописывается идентификатор аукциона (UUID с чертой и запасом): адрес
@@ -90,7 +90,7 @@ export function readHallLinks(
 
 export type HallButton = { text: string; url: string };
 
-// Кнопки-URL ряда: «Стрим финала ↗» и «Экран финала ↗» адресом аукциона — в
+// Кнопки-URL ряда: «Стрим финала» и «Экран финала» адресом аукциона — в
 // этом порядке, одним рядом. Без настройки кнопки нет.
 export function hallButtons(
   links: HallLinks | undefined,

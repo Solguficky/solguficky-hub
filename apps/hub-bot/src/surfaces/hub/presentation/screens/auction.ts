@@ -631,7 +631,7 @@ function rootScreen(
   if (view.canManage === true) {
     nextRow(keyboard).text(consoleLabel, consoleViewData(token));
   }
-  // «Стрим финала ↗» и «Экран финала ↗» (PER-832) — одним рядом над
+  // «Стрим финала» и «Экран финала» (PER-832) — одним рядом над
   // возвратом; без адресов кнопок нет.
   const links = hallButtons(view.hall, root.auctionId);
   if (links.length > 0) {

@@ -1,4 +1,5 @@
 using Notifications.Facts;
+using Notifications.Infrastructure;
 
 namespace Notifications.Replica;
 
@@ -38,6 +39,16 @@ public abstract record ReplicaEvent(Guid EventId, Guid AggregateId, long Version
 /// сохраняют прежнее поведение. На возврате после снятия поле не бывает:
 /// повод тогда не <see cref="MeetupOccasion.FirstPublication" />.
 /// </param>
+/// <param name="OrganizerId">
+/// Человек, чей состав изменился, у поводов <see cref="MeetupOccasion.OrganizerAppointed" />
+/// и <see cref="MeetupOccasion.OrganizerDismissed" />; у остальных поводов <c>null</c>.
+/// </param>
+/// <param name="Organizers">
+/// Состав организаторов из снимка события, по порядку вступления, — те, кто
+/// остался, если повод назвал ушедшего. Реплика состава не хранит, а весть
+/// оставшимся (PER-930, ADR-076, дополнение 2026-11-22) адресуется именно ему, и
+/// её число считается по этим записям.
+/// </param>
 public sealed record MeetupFact(
     Guid EventId,
     Guid MeetupId,
@@ -45,11 +56,13 @@ public sealed record MeetupFact(
     DateTimeOffset OccurredAt,
     MeetupReplicaState State,
     Notifications.V1.MeetupCard Card,
+    IReadOnlyList<Guid> Organizers,
     MeetupOccasion Occasion = MeetupOccasion.Other,
     string? RequestId = null,
     AttachedMaterial? Material = null,
     Guid? PerformedBy = null,
-    bool Silent = false) : ReplicaEvent(EventId, MeetupId, Version, OccurredAt)
+    bool Silent = false,
+    Guid? OrganizerId = null) : ReplicaEvent(EventId, MeetupId, Version, OccurredAt)
 {
     public override string Source => ReplicaFeeds.MeetupsSource;
 }
@@ -58,14 +71,22 @@ public sealed record MeetupFact(
 /// Повод события Meetups, сведённый к тому, что различает адресные факты.
 /// </summary>
 /// <remarks>
-/// Своего типа факта удостоены три повода. Остальные — правка, отмена,
+/// Своего типа факта удостоены пять поводов, два из них — состав организаторов
+/// (PER-746, ADR-076). Остальные — правка, отмена,
 /// проведение, возврат в публикацию, отложенная публикация, пустой oneof —
 /// одинаковы: их факт, если он есть, вычисляется сравнением снимка с репликой,
 /// а не выводится из повода (ADR-031).
+///
+/// <see cref="Created" /> факта не даёт и поводом уведомления не является: он
+/// различает вход в состав — автор, заведя сходку, становится её первым
+/// организатором и подписывается на неё (PER-909, ADR-076, п. 5).
 /// </remarks>
 public enum MeetupOccasion
 {
     Other,
+
+    /// <summary><c>meetup_created</c>: сходку завели, и автор вошёл в её состав.</summary>
+    Created,
 
     /// <summary><c>meetup_published</c>: сходка стала видна впервые.</summary>
     FirstPublication,
@@ -75,6 +96,15 @@ public enum MeetupOccasion
 
     /// <summary><c>meetup_material_attached</c>: у сходки появился материал.</summary>
     MaterialAttached,
+
+    /// <summary><c>meetup_organizer_appointed</c>: человека добавили в состав организаторов.</summary>
+    OrganizerAppointed,
+
+    /// <summary>
+    /// <c>meetup_organizer_dismissed</c>: человек покинул состав — снят другим или
+    /// вышел сам; различает их <see cref="MeetupFact.PerformedBy" />.
+    /// </summary>
+    OrganizerDismissed,
 }
 
 /// <summary>Материал из коллекции снимка, названный поводом его появления.</summary>
@@ -214,10 +244,20 @@ public abstract record Decoded
 
 /// <summary>Итог применения одного события: реплика и порождённые им факты.</summary>
 /// <param name="Facts">Разворот повода; <c>null</c>, если событие поводом не было.</param>
-public sealed record ReplicaApplication(ReplicaOutcome Outcome, ProducedFacts? Facts)
+/// <param name="Entry">
+/// Вход в состав организаторов и что он сделал с подпиской; <c>null</c>, если
+/// событие в состав никого не вводило.
+/// </param>
+public sealed record ReplicaApplication(ReplicaOutcome Outcome, ProducedFacts? Facts, OrganizerEntry? Entry = null)
 {
     public static readonly ReplicaApplication Duplicate = new(ReplicaOutcome.Duplicate, null);
 }
+
+/// <summary>
+/// Человек, вошедший в состав организаторов этим событием, и итог его
+/// автоподписки (PER-909, PER-936).
+/// </summary>
+public sealed record OrganizerEntry(Guid IdentityId, OrganizerSubscription Subscription);
 
 /// <summary>Что применение сделало с репликой.</summary>
 public enum ReplicaOutcome

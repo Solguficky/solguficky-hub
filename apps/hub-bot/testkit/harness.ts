@@ -14,6 +14,10 @@ import type {
   ApplicationModerator,
   CommunityAdministrator,
   IdentityResolver,
+  MeetupAttendeeSearcher,
+  MeetupAttendeeUsernameResolver,
+  OrganizerCandidateFinder,
+  OrganizerResolver,
   SourceChannelAdministrator,
 } from "../src/surfaces/hub/identity/port.js";
 import {
@@ -225,6 +229,9 @@ export type HarnessOptions = Partial<
     | "proxyExplainer"
     | "live"
     | "mediaChat"
+    | "communityChat"
+    | "announcementPostsRegistry"
+    | "now"
   >
 > & {
   respond?: Respond;
@@ -282,7 +289,11 @@ export function createHarness(
     Partial<ApplicationAdministrator> &
     Partial<SourceChannelAdministrator> &
     Partial<ApplicationModerator> &
-    Partial<AdministratorManager>,
+    Partial<AdministratorManager> &
+    Partial<OrganizerResolver> &
+    Partial<OrganizerCandidateFinder> &
+    Partial<MeetupAttendeeSearcher> &
+    Partial<MeetupAttendeeUsernameResolver>,
   dispatcher: Dispatcher = createDispatcher(),
   calls: RecordedCall[] = [],
   tracing: Tracing = noopTracing(),

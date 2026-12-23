@@ -68,6 +68,7 @@ function meetup(materials = 0): MeetupSnapshot {
     lifecycle: "planned",
     visibility: "visible",
     author: "0192f0a0-0000-7000-8000-00000000a001",
+    organizers: [],
     version: 1,
     materials: Array.from({ length: materials }, (_, index) => ({
       id: `0192f0a0-0000-7000-8000-0000000000b${index}`,
@@ -142,6 +143,9 @@ function fakeMeetups(snapshot = meetup(), down = false): Meetups {
     unpublish: notUsed,
     cancel: notUsed,
     markHeld: notUsed,
+    appointOrganizer: notUsed,
+    dismissOrganizer: notUsed,
+    leaveOrganizers: notUsed,
     schedulePublication: notUsed,
     cancelPublication: notUsed,
     attachMaterial: notUsed,
@@ -636,10 +640,10 @@ describe("meetup extensions menu", () => {
     );
   });
 
-  // Включение — право вести аукцион (ADR-070, PER-654), а не вести сходки:
-  // помощник с одной записью run_auctions его видит, держатель одного права
-  // вести сходки — нет, и его подделанная кнопка не доходит до Auction.
-  it("offers enabling to a holder of the right to run auctions alone", async () => {
+  // Модель прав M2 (PER-937): включение — право вести аукцион **и** ведение
+  // этой сходки. Держатель одной записи `run_auctions` без состава получает
+  // объяснение, а не кнопку.
+  it("explains the meetup to a holder of run_auctions outside its organizers", async () => {
     const auction = fakeAuction();
     const { bot, calls } = harness("member", auction, {
       rights: ["access-hub", "place-bids", "run-auctions"],
@@ -647,10 +651,43 @@ describe("meetup extensions menu", () => {
     await bot.init();
     await bot.handleUpdate(press(extensionsData));
 
-    expect(labels(lastScreen(calls))).toEqual([
-      ["🛠 Включить аукцион"],
-      ["‹ Сходка"],
-    ]);
+    const menu = lastScreen(calls);
+    expect(labels(menu)).toEqual([["‹ Сходка"]]);
+    expect(menu.text).toContain(
+      "Включать аукцион может только организатор этой сходки или администратор.",
+    );
+  });
+
+  it("offers enabling to the organizer holding run_auctions", async () => {
+    const auction = fakeAuction();
+    const { bot, calls } = harness("member", auction, {
+      rights: ["access-hub", "place-bids", "organize-meetups", "run-auctions"],
+      snapshot: { ...meetup(), organizers: [identityId] },
+    });
+    await bot.init();
+    await bot.handleUpdate(press(extensionsData));
+
+    const menu = lastScreen(calls);
+    expect(labels(menu)).toEqual([["🛠 Включить аукцион"], ["‹ Сходка"]]);
+    expect(data(menu, "🛠 Включить аукцион")).toBe(
+      `v1:manage:auction:${meetupToken}`,
+    );
+  });
+
+  it("explains the right to the organizer without run_auctions", async () => {
+    const auction = fakeAuction();
+    const { bot, calls } = harness("member", auction, {
+      rights: ["access-hub", "place-bids", "organize-meetups"],
+      snapshot: { ...meetup(), organizers: [identityId] },
+    });
+    await bot.init();
+    await bot.handleUpdate(press(extensionsData));
+
+    const menu = lastScreen(calls);
+    expect(labels(menu)).toEqual([["‹ Сходка"]]);
+    expect(menu.text).toContain(
+      "Включать и вести аукцион может только держатель права вести аукцион",
+    );
   });
 
   it("refuses enabling to a holder of the right to manage meetups alone before Auction", async () => {
@@ -1100,7 +1137,7 @@ describe("auction root and the way back", () => {
     await bot.init();
     await bot.handleUpdate(press(rootData));
     expect(labels(lastScreen(calls)).slice(-2)).toEqual([
-      ["Стрим финала ↗", "Экран финала ↗"],
+      ["Стрим финала", "Экран финала"],
       ["‹ Сходки"],
     ]);
     await bot.handleUpdate(press(lotData));
@@ -1109,7 +1146,7 @@ describe("auction root and the way back", () => {
     const menu = lastScreen(calls);
     expect(labels(menu)).toEqual([
       ["🏷️ Аукцион"],
-      ["Стрим финала ↗", "Экран финала ↗"],
+      ["Стрим финала", "Экран финала"],
       ["‹ Сходка"],
     ]);
   });
@@ -2891,7 +2928,7 @@ describe("events of the hub", () => {
     await bot.handleUpdate(press(menuData));
     const menu = lastScreen(calls);
     expect(labels(menu)).toEqual([
-      ["Сходки", "Ближайшая сходка"],
+      ["Сходки", "Ближайшая"],
       ["События"],
       ["Настройки", "Помощь"],
     ]);
@@ -3029,7 +3066,7 @@ describe("events of the hub", () => {
     await bot.init();
     await bot.handleUpdate(press(menuData));
     expect(labels(lastScreen(calls))).toEqual([
-      ["Сходки", "Ближайшая сходка"],
+      ["Сходки", "Ближайшая"],
       ["Настройки", "Помощь"],
     ]);
   });
@@ -3059,7 +3096,7 @@ describe("events of the hub", () => {
     await bot.handleUpdate(press(menuData));
     const menu = lastScreen(calls);
     expect(labels(menu)).toEqual([
-      ["Сходки", "Ближайшая сходка"],
+      ["Сходки", "Ближайшая"],
       ["Настройки", "Помощь"],
     ]);
     expect(menu.text).not.toContain("Идут события");
@@ -3083,7 +3120,7 @@ describe("events of the hub", () => {
     await bot.init();
     await bot.handleUpdate(press(menuData));
     expect(labels(lastScreen(calls))).toEqual([
-      ["Сходки", "Ближайшая сходка"],
+      ["Сходки", "Ближайшая"],
       ["Настройки", "Помощь"],
       ["🛠 Управление"],
     ]);

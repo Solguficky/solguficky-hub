@@ -146,7 +146,7 @@ export function applicationCardScreen(
     .text(admitLabel, `${domain}:qa:${data}`)
     .text(declineLabel, `${domain}:qd:${data}`);
   if (application.telegramUsername !== undefined) {
-    rows.row().url("Профиль ↗", `https://t.me/${application.telegramUsername}`);
+    rows.row().url("Профиль", `https://t.me/${application.telegramUsername}`);
   }
   rows.row().text("Пропустить", `${domain}:q:${data}`);
   const keyboard = withNav(rows, parent);

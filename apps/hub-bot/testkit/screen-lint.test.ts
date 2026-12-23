@@ -46,6 +46,13 @@ const catalog: Record<string, ScreenEntry> = {
     maxRows: 5,
   },
   status: { class: "screen", nav: "tree", title: "Статус", parent: "card" },
+  floor: {
+    class: "screen",
+    nav: "tree",
+    title: "Ставки зала",
+    parent: "meetups",
+    pairedContent: true,
+  },
   community: {
     class: "screen",
     nav: "tree",
@@ -68,6 +75,13 @@ const catalog: Record<string, ScreenEntry> = {
     title: "Архив",
     parent: "meetups",
     legacy: true,
+  },
+  // Шёпот `/attach` (PER-957): номерные кнопки выбора идут компактным рядом.
+  attach: {
+    class: "screen",
+    nav: "whisper",
+    title: "Прикрепить материал",
+    numberedChoices: true,
   },
 };
 
@@ -227,7 +241,7 @@ describe("inspectCall", () => {
     expect(confirm([[key("✔️ Да, отменить сходку"), key("✖️ Нет")]])).toEqual([]);
     expect(
       confirm([
-        [{ text: "Открыть источник ↗", url: "https://t.me/c/1/2" }],
+        [{ text: "Открыть источник", url: "https://t.me/c/1/2" }],
         [key("✔️ Да, прикрепить"), key("✖️ Нет")],
       ]),
     ).toEqual([]);
@@ -284,7 +298,7 @@ describe("inspectCall", () => {
       });
 
     expect(tree([[key("Место"), key("Описание")]])).toEqual(["rows"]);
-    expect(tree([[key("🛠 Изменить"), key("🛠 Статус")]])).toEqual([]);
+    expect(tree([[key("Название"), key("Описание")]])).toEqual([]);
     // Кнопка управления не делит ряд с кнопкой участника (PER-669), даже в
     // паре, которую дизайн-код называет.
     expect(tree([[key("🛠 Пульт"), key("Розыгрыш")]])).toEqual(["rows", "rows"]);
@@ -296,21 +310,93 @@ describe("inspectCall", () => {
       "rows",
       "vocabulary",
     ]);
-    expect(tree([[key("Программа вечера"), key("🗑 Убрать")]])).toEqual([]);
+    expect(tree([[key("Программа вечера"), key("🗑")]])).toEqual([]);
     expect(
-      tree([[key("Программа вечера"), key("↓"), key("🗑 Убрать")]]),
+      tree([[key("Программа вечера"), key("↑"), key("↓"), key("🗑")]]),
     ).toEqual([]);
-    expect(
-      tree([[key("Программа вечера"), key("↑"), key("↓"), key("🗑 Убрать")]]),
-    ).toEqual([]);
-    expect(
-      tree([[key("Программа вечера"), key("Место"), key("🗑 Убрать")]]),
-    ).toEqual(["rows"]);
+    expect(tree([[key("Программа вечера"), key("↑"), key("🗑")]])).toEqual([
+      "rows",
+    ]);
+    expect(tree([[key("М1"), key("↑"), key("🗑")]])).toEqual(["rows"]);
+    expect(tree([[key("Программа вечера"), key("Место"), key("🗑")]])).toEqual([
+      "rows",
+    ]);
     expect(tree([[key("✔️ Допустить"), key("✖️ Отказать")]])).toEqual([]);
     expect(tree([[key("✔️ Допустить"), key("Закрыть")]])).toEqual(["rows"]);
     expect(tree([[key("• Участники"), key("Гости")]])).toEqual([]);
     expect(tree([[key("Модераторы"), key("Разрешённые ники")]])).toEqual([]);
     expect(tree([[key("←"), key("→")]])).toEqual([]);
+    // PER-957: пары смысловых пиктограмм админки сходки названы поимённо.
+    expect(tree([[key("✏️ Изменить"), key("📌 Статус")]])).toEqual([]);
+    expect(tree([[key("📣 Анонсы"), key("✉️ Рассылка")]])).toEqual([]);
+    expect(tree([[key("🌐 Опубликовать"), key("⏰ Отложить")]])).toEqual([]);
+    expect(tree([[key("🏁 Состоялась"), key("🚫 Отменить")]])).toEqual([]);
+    // Номерной ряд шёпота `/attach`: до пяти кнопок-чисел в одном ряду.
+    const attach = (rows: Key[][]) =>
+      rulesOf(
+        "sendMessage",
+        screen("attach", "<b>Прикрепить материал</b>", [
+          ...rows,
+          [{ text: "Сходки в боте", url: "https://t.me/x_bot" }],
+        ]),
+      );
+    expect(
+      attach([[key("1"), key("2"), key("3"), key("4"), key("5")]]),
+    ).toEqual([]);
+    expect(
+      attach([[key("1"), key("2"), key("3"), key("4"), key("5"), key("6")]]),
+    ).toEqual(["nav", "rows"]);
+    expect(attach([[key("1"), key("2")]])).toEqual([]);
+  });
+
+  // Предел подписи в ряду из двух (PER-907): выведен из двух подписей прогона
+  // 20.11, которые обрезались на телефоне, — «Создать сходку» и «Ближайшая
+  // сходка» по 16 знаков. Пара, названная дизайн-кодом поимённо, и содержимое
+  // парами решают ширину своим экраном, и предел на них не действует.
+  it("flags a caption longer than the pair limit on a tree screen", () => {
+    const root = (rows: unknown[][]) =>
+      rulesOf("editMessageText", {
+        text: "<b>Сходки</b>\n\nРазделы бота.",
+        parse_mode: "HTML",
+        reply_markup: { inline_keyboard: rows },
+        [screenTag]: "meetups",
+      });
+
+    expect(root([[key("Сходки"), key("Ближайшая сходка")]])).toEqual(["rows"]);
+    // В своём ряду та же подпись проходит: ряд из одной кнопки шириной не
+    // делится.
+    expect(root([[key("Сходки")], [key("Ближайшая сходка")]])).toEqual([]);
+    // Знак с селектором начертания считается за один: пятнадцать видимых
+    // знаков проходят, хотя кодовых точек в подписи шестнадцать.
+    expect(root([[key("🗂 Архив за день"), key("Ещё")]])).toEqual([]);
+    // Пара, названная поимённо, держит подписи сама: у карточки текст широкий.
+    expect(
+      rulesOf("editMessageText", {
+        text: "<b>Архив</b>",
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [key("🔕 Отписаться"), key("⚙️ Уведомления сходки")],
+            [key("‹ Сходки")],
+          ],
+        },
+        [screenTag]: "archive",
+      }),
+    ).toEqual([]);
+    // Содержимое парами — тоже решение экрана: люди зала стоят по два в ряд.
+    expect(
+      rulesOf("editMessageText", {
+        text: "<b>Ставки зала</b>\n\nЛюди зала.",
+        parse_mode: "HTML",
+        reply_markup: {
+          inline_keyboard: [
+            [key("Гость 01 — 1 300 ₽"), key("Гость 02 — 1 300 ₽")],
+            [key("‹ Сходки")],
+          ],
+        },
+        [screenTag]: "floor",
+      }),
+    ).toEqual([]);
   });
 
   it("holds a question to the reply mode and a cancel button", () => {
@@ -453,7 +539,7 @@ describe("inspectCall", () => {
     ).toEqual(["nav"]);
   });
 
-  it("requires links marked with ↗ and only them under a no-access frame with a way out", () => {
+  it("requires links without the manual sign under a no-access frame with a way out", () => {
     const link = (text: string): Key => ({ text, url: "https://t.me/x_bot" });
     const linked = (rows: Key[][]) =>
       rulesOf(
@@ -461,18 +547,18 @@ describe("inspectCall", () => {
         screen("no-access-link", "<b>Заявка ждёт проверки</b>", rows),
       );
 
-    expect(linked([[link("Бот аукциона ↗")]])).toEqual([]);
+    expect(linked([[link("Бот аукциона")]])).toEqual([]);
     // Кадр со ссылкой, потерявший её, не проходит за кадр без выхода.
     expect(linked([])).toEqual(["nav"]);
-    expect(linked([[link("Бот аукциона")]])).toEqual(["nav"]);
-    expect(linked([[link("Бот аукциона ↗")], [key("‹ Сходки")]])).toEqual([
+    expect(linked([[link("Бот аукциона ↗")]])).toEqual(["nav"]);
+    expect(linked([[link("Бот аукциона")], [key("‹ Сходки")]])).toEqual([
       "nav",
     ]);
     // Под кадром без выхода ссылка по-прежнему нарушение.
     expect(
       rulesOf(
         "sendMessage",
-        screen("no-access", "<b>Доступ закрыт</b>", [[link("Бот аукциона ↗")]]),
+        screen("no-access", "<b>Доступ закрыт</b>", [[link("Бот аукциона")]]),
       ),
     ).toEqual(["nav"]);
   });
@@ -489,12 +575,12 @@ describe("inspectCall", () => {
         [screenTag]: "card",
       });
 
-    expect(rows([[key("🛠 Изменить"), key("🛠 Статус")]])).toEqual([]);
+    expect(rows([[key("Название"), key("Описание")]])).toEqual([]);
     expect(
       rows([[key("18:00"), key("19:00"), key("20:00"), key("21:00")]]),
     ).toEqual([]);
     expect(
-      rows([[key("🛠 Изменить"), key("🛠 Статус"), key("Материалы")]]),
+      rows([[key("Название"), key("Описание"), key("Материалы")]]),
     ).toEqual(["rows"]);
     expect(
       rows([[key("1")], [key("2")], [key("3")], [key("4")], [key("5")]]),

@@ -12,11 +12,16 @@ import type {
 } from "../../../core/notifications/outbid.js";
 import type { CommunityDay } from "../community-time.js";
 import type {
+  AddMeetupAttendeeTarget,
   ArchivedMeetupSummary,
+  MeetupAttendanceViewerState,
+  MeetupAttendeesSnapshot,
   MeetupMaterial,
   MeetupSchedule,
   MeetupSnapshot,
   MeetupSummary,
+  PendingAttendanceClaim,
+  RemoveMeetupAttendeeTarget,
 } from "../meetups/port.js";
 import type {
   CategoryState,
@@ -36,13 +41,45 @@ export type Person = {
   identityId: string;
   rights: readonly AccessRight[];
 };
-// Как карточка называет автора (PER-404): самому автору — «вы», остальным —
-// ник, который Identity отдаёт только для действующего администратора.
-// Отсутствие поля в результате — строки автора нет: ника нет, Identity
-// отказал или не ответил.
-export type MeetupAuthor =
+// Как карточка называет автора и организатора (PER-404, ADR-076, п. 10): самого
+// смотрящего — «ты», остальных — ником, который Identity отдаёт по
+// подтверждению Meetups. Человека, которого назвать нечем — ника нет, Identity
+// отказал или не ответил, — карточка не называет вовсе.
+export type MeetupContact =
   | { kind: "self" }
-  | { kind: "organizer"; telegramUsername: string };
+  | { kind: "username"; telegramUsername: string };
+
+// Люди карточки: автор отдельной строкой и организаторы из состава в порядке
+// вступления (ADR-076, п. 10). Нет `author` — строки автора нет; в
+// `organizers` только те, кого есть чем назвать.
+export type MeetupPeople = {
+  author?: MeetupContact;
+  organizers: readonly MeetupContact[];
+  // Весь состав в порядке вступления, с идентификатором у каждого, — для экрана
+  // «Организаторы» (PER-749): там у человека без ника своя строка и «Снять».
+  // Нет `contact` — Identity человека не назвала.
+  roster?: readonly RosterEntry[];
+};
+
+export type RosterEntry = { identityId: string; contact?: MeetupContact };
+
+// Отношение смотрящего к сходке для экрана (ADR-076, п. 4): `manages` —
+// держит `manage-meetups` либо стоит в составе и держит `organize-meetups`;
+// `administrator` — держит `manage-meetups`, и у него есть «Скрытые сходки»
+// в «Управлении». Решает бот по снимку и своим правам, без вызова: сервис
+// всё равно проверит отношение на команде.
+export type MeetupViewer = {
+  manages: boolean;
+  administrator: boolean;
+};
+
+// Сводка состава пришедших на карточке сходки (решение D-4 эпика PER-898):
+// на карточке только число и состояние смотрящего (для показа кнопки «Пришедшие»
+// при `declined` даже на пустом списке); батч Identity на карточке не зовётся.
+export type MeetupAttendeesSummary = {
+  count: number;
+  viewerState: MeetupAttendanceViewerState;
+};
 // Аукцион сходки в её меню «Расширения» (PER-605) и строке карточки
 // (PER-594). `none` — ответ Auction «аукциона нет», а не отказ: только тогда
 // администратор видит «Включить». `unavailable` — Auction не ответил: меню
@@ -64,6 +101,11 @@ export type AuctionCancelConsequence =
 export type DeepLink =
   | { kind: "meetup"; payload: string }
   | { kind: "source"; code: string }
+  // Раздел «Сходки» (PER-683): вход из шёпота чата сообщества «Все сходки в
+  // боте» открывает список, а не пустой чат с ботом.
+  | { kind: "meetups" }
+  // Раздел «События» (PER-884): вход из шёпота `/events` «Все события в боте».
+  | { kind: "events" }
   | { kind: "unclassified"; payload: string };
 export type FormField = "title" | "schedule" | "venue" | "description";
 
@@ -234,6 +276,14 @@ export type LotRefusal =
   | "photo-limit";
 // `unschedule` снимает назначенную публикацию: это не ось видимости, но
 // механика та же — отдельное действие с подтверждением и повтором по версии.
+// Изменение состава организаторов (ADR-076, п. 6): назначить человека по
+// `identityId`, который бот нашёл у Identity по нику, снять другого или выйти
+// самому.
+export type OrganizerChange =
+  | { kind: "appoint"; identityId: string }
+  | { kind: "dismiss"; identityId: string }
+  | { kind: "leave" };
+
 export type MeetupStateAction = "unpublish" | "cancel" | "hold" | "unschedule";
 // Почему вопрос о моменте публикации задан снова: ввод не разобран (E-02),
 // момент уже прошёл (E-02 с отдельным текстом) или сходку успели изменить.
@@ -244,6 +294,16 @@ export type ExecuteRequest =
   | {
       identity: Person;
       intent: "list-visible-meetups";
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  // Подписка на каждую из названных сходок (PER-686): шёпот `/meetups` рисует
+  // переключатель у каждой сходки, которую называет.
+  | {
+      identity: Person;
+      intent: "read-meetup-subscriptions";
+      meetupIds: readonly string[];
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -262,6 +322,17 @@ export type ExecuteRequest =
       // Подтверждение отмены сходки называет последствие для её аукциона
       // (ADR-064, дополнение 2026-10-12): только оно платит за чтение лотов.
       withCancelConsequence?: true;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      // Только снимок сходки, без соседей (PER-885): шёпот прикрепления
+      // решает по нему отношение и версию в 15-секундном окне, и чтения
+      // аукциона и подписки ему не нужны.
+      identity: Person;
+      intent: "read-meetup";
+      meetupId: string;
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -291,6 +362,7 @@ export type ExecuteRequest =
       intent: "set-meetup-field";
       field: FormField;
       value: string;
+      entities?: MeetupSnapshot["titleEntities"];
       meetupId: string;
       // Название новой сходки с кнопки «Создать сходку»: сходку рождает этот
       // ответ (прогон 14.10, №14).
@@ -307,6 +379,7 @@ export type ExecuteRequest =
       intent: "update-meetup-field";
       field: FormField;
       value: string;
+      entities?: MeetupSnapshot["titleEntities"];
       meetupId: string;
       confirmedPast?: true;
       requestId?: string;
@@ -381,6 +454,73 @@ export type ExecuteRequest =
       materialId: string;
       direction: "up" | "down";
       expectedVersion: number;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "change-meetup-organizers";
+      meetupId: string;
+      change: OrganizerChange;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "view-meetup-attendees";
+      meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "add-meetup-attendee";
+      meetupId: string;
+      target: AddMeetupAttendeeTarget;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "remove-meetup-attendee";
+      meetupId: string;
+      target: RemoveMeetupAttendeeTarget;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "decline-own-attendance";
+      meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "return-own-attendance";
+      meetupId: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "claim-pending-attendance";
+      normalizedUsername: string;
+      requestId?: string;
+      useCase?: string;
+      deadlineAt?: number;
+    }
+  | {
+      identity: Person;
+      intent: "acknowledge-claimed-attendance";
+      claims: readonly PendingAttendanceClaim[];
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -1765,6 +1905,12 @@ export type NotificationRequest =
       intent: "set-meetup-subscription";
       meetupId: string;
       subscribed: boolean;
+      /**
+       * Вызывающий собирается показать карточку и правит её на месте
+       * (PER-938): тогда диспетчер дочитывает аукцион для её строки
+       * состояния. Шёпот карточку не показывает и лишнего чтения не делает.
+       */
+      withCard?: boolean;
       requestId?: string;
       useCase?: string;
       deadlineAt?: number;
@@ -1804,12 +1950,16 @@ export type ExecuteResult =
   // Объявление аукциона в пульте (PER-765): шаги и исходы.
   | AuctionAnnouncementResult
   | { kind: "meetup-list"; meetups: readonly MeetupSummary[] }
+  // Сходки без ответа Notifications в записи нет: состояние подписки тогда не
+  // показывается, по тому же правилу, что у карточки.
+  | {
+      kind: "meetup-subscriptions";
+      subscribed: Readonly<Record<string, boolean>>;
+    }
   | { kind: "archived-meetup-list"; meetups: readonly ArchivedMeetupSummary[] }
   // `subscribed` отсутствует, когда Notifications не ответил или не настроен:
   // состояние подписки тогда не показывается вовсе, а не подставляется
-  // устаревшим или выдуманным значением. `categories` — действующие значения
-  // категорий сходки, их несёт только ответ на подписку: по ним карточка
-  // называет, что будет приходить (PER-402).
+  // устаревшим или выдуманным значением.
   // `auction` отсутствует, когда Auction не ответил или не настроен: тогда ни
   // входа в аукцион, ни кнопки включения на карточке нет — по тому же правилу,
   // что у подписки.
@@ -1817,11 +1967,23 @@ export type ExecuteResult =
       kind: "meetup-card";
       meetup: MeetupSnapshot;
       subscribed?: boolean;
-      categories?: readonly CategoryState<MeetupCategory>[];
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
       cancelConsequence?: AuctionCancelConsequence;
+      attendees?: MeetupAttendeesSummary;
     }
+  | {
+      kind: "meetup-attendees";
+      // При успехе мутации последующее чтение сходки может не ответить;
+      // тогда `meetup` не приходит, но сама запись остаётся успешной.
+      meetup?: MeetupSnapshot;
+      attendees: MeetupAttendeesSnapshot;
+    }
+  // Автопривязка отметок по нику при входе (ADR-088, п. 6; PER-963): итог
+  // `ClaimPendingAttendance` и пустой исход подтверждения показа.
+  | { kind: "attendance-claims"; claims: readonly PendingAttendanceClaim[] }
+  | { kind: "attendance-claims-acknowledged" }
   // Аукцион включён. `alreadyExisted` — аукцион у сходки уже был, и второго
   // не родилось.
   | {
@@ -2397,7 +2559,12 @@ export type ExecuteResult =
   // выбирает, какое поле заполнить, и публикует с того же экрана. Если сходку
   // успели опубликовать, пока вопрос висел, бот показывает её карточкой, и
   // диспетчер дописывает `auction` только в этом случае.
-  | { kind: "draft"; meetup: MeetupSnapshot; auction?: MeetupAuctionView }
+  | {
+      kind: "draft";
+      meetup: MeetupSnapshot;
+      auction?: MeetupAuctionView;
+      viewer?: MeetupViewer;
+    }
   // Введённая дата раньше сегодняшнего дня сообщества: сходка с ней сразу
   // уйдёт в архив. Команда в Meetups не отправлена и ждёт подтверждения.
   | {
@@ -2414,8 +2581,10 @@ export type ExecuteResult =
       meetup: MeetupSnapshot;
       repeated?: true;
       archived?: true;
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
+      attendees?: MeetupAttendeesSummary;
     }
   | {
       kind: "ask-publish-moment";
@@ -2425,7 +2594,8 @@ export type ExecuteResult =
   | {
       kind: "publication-scheduled";
       meetup: MeetupSnapshot;
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
     }
   // Назначить публикацию нельзя в текущем состоянии сходки: она уже
@@ -2434,7 +2604,8 @@ export type ExecuteResult =
   | {
       kind: "publication-unavailable";
       meetup: MeetupSnapshot;
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
     }
   | {
@@ -2444,15 +2615,18 @@ export type ExecuteResult =
       // 14.10, №56). Нет у ответа формы, пришедшего после публикации.
       field?: FormField;
       archived?: true;
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
     }
   | {
       kind: "meetup-state-changed";
       action: MeetupStateAction;
       meetup: MeetupSnapshot;
-      author?: MeetupAuthor;
+      people?: MeetupPeople;
+      viewer?: MeetupViewer;
       auction?: MeetupAuctionView;
+      attendees?: MeetupAttendeesSummary;
     }
   | {
       kind: "meetup-state-unchanged";
@@ -2473,6 +2647,16 @@ export type ExecuteResult =
     }
   | { kind: "material-attached"; meetup: MeetupSnapshot }
   | { kind: "material-removed"; meetup: MeetupSnapshot }
+  // Состав изменён или уже был таким: команды состава заданы целевым
+  // состоянием, и повтор — тот же успех.
+  | {
+      kind: "organizers-changed";
+      meetup: MeetupSnapshot;
+      change: OrganizerChange["kind"];
+      // `false` — состав уже был таким до команды: событие не записано, и
+      // сообщения человеку не будет.
+      changed: boolean;
+    }
   | { kind: "materials-reordered"; meetup: MeetupSnapshot }
   | {
       kind: "edit-unavailable";

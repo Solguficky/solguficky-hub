@@ -8,8 +8,14 @@ import {
   MeetupLifecycle,
   MeetupMaterialFileKind,
   MeetupVisibility,
+  type Schedule,
+  TextEntityKind,
+  type TextEntity as WireEntity,
 } from "../../../../gen/meetups/v1/meetups_pb.js";
-import { MeetupsService } from "../../../../gen/meetups/v1/meetups_service_pb.js";
+import {
+  MeetupsService,
+  MeetupAttendanceViewerState as WireAttendanceViewerState,
+} from "../../../../gen/meetups/v1/meetups_service_pb.js";
 import { wireViewer } from "../../../core/identity/access.js";
 import {
   callHeaders,
@@ -23,6 +29,12 @@ import { communityLocalTime } from "../community-time.js";
 import type {
   ArchivedMeetupListResult,
   ArchivedMeetupSummary,
+  MeetupAttendanceViewerState,
+  MeetupAttendeesPort,
+  MeetupAttendeesResult,
+  MeetupAttendeesSnapshot,
+  MeetupCalendarDate,
+  MeetupFailure,
   MeetupListResult,
   MeetupMaterial,
   MeetupMaterialSource,
@@ -30,7 +42,9 @@ import type {
   MeetupSnapshot,
   MeetupSummary,
   Meetups,
+  PendingAttendanceClaim,
 } from "./port.js";
+import { formatting, type TextEntity } from "./text.js";
 
 type MeetupsRpc = Pick<
   Client<typeof MeetupsService>,
@@ -44,14 +58,24 @@ type MeetupsRpc = Pick<
   | "removeMaterial"
   | "reorderMaterials"
   | "markMeetupHeld"
+  | "appointMeetupOrganizer"
+  | "dismissMeetupOrganizer"
+  | "leaveMeetupOrganizers"
   | "scheduleMeetupPublication"
   | "cancelMeetupPublication"
   | "getMeetup"
   | "listVisibleMeetups"
   | "listArchivedMeetups"
+  | "getMeetupAttendees"
+  | "addMeetupAttendee"
+  | "removeMeetupAttendee"
+  | "declineOwnAttendance"
+  | "returnOwnAttendance"
+  | "claimPendingAttendance"
+  | "acknowledgeClaimedAttendance"
 >;
 
-export type MeetupsClient = Meetups & { close(): void };
+export type MeetupsClient = Meetups & MeetupAttendeesPort & { close(): void };
 
 export function createMeetupsClient(
   baseUrl: string,
@@ -83,7 +107,7 @@ export function createMeetupsAdapter(
   rpc: MeetupsRpc,
   timeoutMs = 3_000,
   communityTimeZone = "UTC",
-): Meetups {
+): Meetups & MeetupAttendeesPort {
   const snapshot = (value: Parameters<typeof toSnapshot>[0]) =>
     toSnapshot(value, communityTimeZone);
   const call = async (
@@ -120,6 +144,77 @@ export function createMeetupsAdapter(
       // команда собрана верно, но показанный снимок устарел (PER-78).
       if (cause instanceof ConnectError && cause.code === Code.Aborted) {
         return { kind: "conflict" };
+      }
+      return { kind: "unavailable", cause };
+    }
+  };
+  // Отказы привязки и подтверждения показа: те же коды, что у состава, кроме
+  // `NOT_FOUND` — его у этих методов нет.
+  const callAttendanceRpc = async <T>(
+    operation: () => Promise<T>,
+  ): Promise<{ kind: "ok"; value: T } | MeetupFailure> => {
+    try {
+      return { kind: "ok", value: await operation() };
+    } catch (cause) {
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.DeadlineExceeded
+      ) {
+        return { kind: "timeout", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.PermissionDenied
+      ) {
+        return { kind: "forbidden" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.InvalidArgument
+      ) {
+        return { kind: "invalid", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.FailedPrecondition
+      ) {
+        return { kind: "invalid", cause, precondition: true };
+      }
+      return { kind: "unavailable", cause };
+    }
+  };
+  const callAttendees = async (
+    operation: () => Promise<MeetupAttendeesSnapshot>,
+  ): Promise<MeetupAttendeesResult> => {
+    try {
+      return { kind: "ok", attendees: await operation() };
+    } catch (cause) {
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.DeadlineExceeded
+      ) {
+        return { kind: "timeout", cause };
+      }
+      if (cause instanceof ConnectError && cause.code === Code.NotFound) {
+        return { kind: "not-found" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.PermissionDenied
+      ) {
+        return { kind: "forbidden" };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.InvalidArgument
+      ) {
+        return { kind: "invalid", cause };
+      }
+      if (
+        cause instanceof ConnectError &&
+        cause.code === Code.FailedPrecondition
+      ) {
+        return { kind: "invalid", cause, precondition: true };
       }
       return { kind: "unavailable", cause };
     }
@@ -239,6 +334,10 @@ export function createMeetupsAdapter(
               expectedVersion: BigInt(meetup.version),
               title: meetup.title,
               description: meetup.description,
+              titleEntities: (meetup.titleEntities ?? []).map(wireEntity),
+              descriptionEntities: (meetup.descriptionEntities ?? []).map(
+                wireEntity,
+              ),
               venue: meetup.venue,
               kind: "",
               calendarLink: "",
@@ -334,6 +433,50 @@ export function createMeetupsAdapter(
           ),
         ),
       ),
+    // Команды состава (ADR-076, п. 6) заданы целевым состоянием: повтор —
+    // успех без события. FAILED_PRECONDITION у них — инвариант состава или
+    // право назначаемого, и кадр выбирает экран по команде.
+    appointOrganizer: (person, meetup, identityId, meta) =>
+      call(async () =>
+        snapshot(
+          await rpc.appointMeetupOrganizer(
+            {
+              viewer: viewer(person),
+              id: meetup.id,
+              identityId,
+              expectedVersion: BigInt(meetup.version),
+            },
+            options(meta),
+          ),
+        ),
+      ),
+    dismissOrganizer: (person, meetup, identityId, meta) =>
+      call(async () =>
+        snapshot(
+          await rpc.dismissMeetupOrganizer(
+            {
+              viewer: viewer(person),
+              id: meetup.id,
+              identityId,
+              expectedVersion: BigInt(meetup.version),
+            },
+            options(meta),
+          ),
+        ),
+      ),
+    leaveOrganizers: (person, meetup, meta) =>
+      call(async () =>
+        snapshot(
+          await rpc.leaveMeetupOrganizers(
+            {
+              viewer: viewer(person),
+              id: meetup.id,
+              expectedVersion: BigInt(meetup.version),
+            },
+            options(meta),
+          ),
+        ),
+      ),
     schedulePublication: (person, meetup, moment, meta) =>
       call(async () =>
         snapshot(
@@ -418,6 +561,120 @@ export function createMeetupsAdapter(
           ),
         ),
       ),
+    getAttendees: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.getMeetupAttendees(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
+    addAttendee: (person, meetupId, target, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.addMeetupAttendee(
+            target.kind === "bound"
+              ? {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: target.identityId,
+                  normalizedUsername: "",
+                  currentNormalizedUsername:
+                    target.currentNormalizedUsername ?? "",
+                }
+              : {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: "",
+                  normalizedUsername: target.normalizedUsername,
+                  currentNormalizedUsername: "",
+                },
+            options(meta),
+          ),
+        ),
+      ),
+    removeAttendee: (person, meetupId, target, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.removeMeetupAttendee(
+            target.kind === "bound"
+              ? {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: target.identityId,
+                  normalizedUsername: "",
+                }
+              : {
+                  viewer: viewer(person),
+                  meetupId,
+                  identityId: "",
+                  normalizedUsername: target.normalizedUsername,
+                },
+            options(meta),
+          ),
+        ),
+      ),
+    declineOwnAttendance: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.declineOwnAttendance(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
+    returnOwnAttendance: (person, meetupId, meta) =>
+      callAttendees(async () =>
+        toAttendees(
+          await rpc.returnOwnAttendance(
+            { viewer: viewer(person), meetupId },
+            options(meta),
+          ),
+        ),
+      ),
+    claimPendingAttendance: async (person, normalizedUsername, meta) => {
+      const result = await callAttendanceRpc(() =>
+        rpc.claimPendingAttendance(
+          { viewer: viewer(person), normalizedUsername },
+          options(meta),
+        ),
+      );
+      return result.kind === "ok"
+        ? { kind: "ok", claims: toPendingClaims(result.value.claims) }
+        : result;
+    },
+    acknowledgeClaimedAttendance: async (person, claims, meta) => {
+      const result = await callAttendanceRpc(() =>
+        rpc.acknowledgeClaimedAttendance(
+          {
+            viewer: viewer(person),
+            claims: claims.map(toWirePendingClaim),
+          },
+          options(meta),
+        ),
+      );
+      return result.kind === "ok" ? { kind: "ok" } : result;
+    },
+  };
+}
+
+function toPendingClaims(
+  claims: readonly {
+    readonly meetupId: string;
+    readonly claimToken: string;
+  }[],
+): PendingAttendanceClaim[] {
+  return claims.map((claim) => ({
+    meetupId: claim.meetupId,
+    claimToken: claim.claimToken,
+  }));
+}
+
+function toWirePendingClaim(claim: PendingAttendanceClaim) {
+  return {
+    meetupId: claim.meetupId,
+    claimToken: claim.claimToken,
   };
 }
 
@@ -433,6 +690,41 @@ function fromMaterialSource(source: MeetupMaterialSource) {
       };
 }
 
+const kinds = {
+  bold: TextEntityKind.BOLD,
+  italic: TextEntityKind.ITALIC,
+  underline: TextEntityKind.UNDERLINE,
+  strikethrough: TextEntityKind.STRIKETHROUGH,
+  spoiler: TextEntityKind.SPOILER,
+  code: TextEntityKind.CODE,
+  pre: TextEntityKind.PRE,
+  blockquote: TextEntityKind.BLOCKQUOTE,
+  expandable_blockquote: TextEntityKind.EXPANDABLE_BLOCKQUOTE,
+  text_link: TextEntityKind.TEXT_LINK,
+  custom_emoji: TextEntityKind.CUSTOM_EMOJI,
+} satisfies Record<TextEntity["type"], TextEntityKind>;
+
+function wireEntity(entity: TextEntity) {
+  return {
+    kind: kinds[entity.type],
+    offset: entity.offset,
+    length: entity.length,
+    url: entity.type === "text_link" ? entity.url : "",
+    language: entity.type === "pre" ? (entity.language ?? "") : "",
+    customEmojiId: entity.type === "custom_emoji" ? entity.custom_emoji_id : "",
+  };
+}
+
+function spans(entities: readonly WireEntity[] = []) {
+  return formatting(
+    entities.map((entity) => ({
+      ...entity,
+      type: TextEntityKind[entity.kind]?.toLowerCase(),
+      custom_emoji_id: entity.customEmojiId,
+    })),
+  );
+}
+
 function toSummary(
   value: Awaited<
     ReturnType<MeetupsRpc["listVisibleMeetups"]>
@@ -441,6 +733,9 @@ function toSummary(
   const summary: MeetupSummary = {
     id: value.id,
     title: value.title,
+    ...(value.titleEntities?.length
+      ? { titleEntities: spans(value.titleEntities) }
+      : {}),
     visibility: toVisibility(value.visibility),
   };
   const date = scheduleDate(value.schedule);
@@ -466,10 +761,8 @@ function toArchivedSummary(
 }
 
 function scheduleDate(
-  schedule: Awaited<
-    ReturnType<MeetupsRpc["listVisibleMeetups"]>
-  >["meetups"][number]["schedule"],
-): MeetupSummary["schedule"] {
+  schedule: Schedule | undefined,
+): MeetupCalendarDate | undefined {
   const form = schedule?.form;
   if (form?.case !== "fixed" && form?.case !== "tentative") {
     return undefined;
@@ -491,11 +784,7 @@ function scheduleDate(
   return undefined;
 }
 
-function calendarDate(value: {
-  year: number;
-  month: number;
-  day: number;
-}): NonNullable<MeetupSummary["schedule"]> {
+function calendarDate(value: MeetupCalendarDate): MeetupCalendarDate {
   return { year: value.year, month: value.month, day: value.day };
 }
 
@@ -513,13 +802,24 @@ function toSnapshot(
     id: value.id,
     author: value.author,
     title: value.title,
+    ...(value.titleEntities?.length
+      ? { titleEntities: spans(value.titleEntities) }
+      : {}),
     description: value.description,
+    ...(value.descriptionEntities?.length
+      ? { descriptionEntities: spans(value.descriptionEntities) }
+      : {}),
     venue: value.venue,
     lifecycle: toLifecycle(value.lifecycle),
     visibility: toVisibility(value.visibility),
     version: Number(value.version),
     materials: value.materials.map(toMaterial),
+    organizers: [...value.organizers],
   };
+  const scheduleDay = scheduleDate(value.schedule);
+  if (scheduleDay !== undefined) {
+    snapshot.scheduleDate = scheduleDay;
+  }
   const fixed =
     value.schedule?.form.case === "fixed"
       ? value.schedule.form.value.precision
@@ -594,5 +894,32 @@ function toVisibility(
       return "visible";
     default:
       throw new Error(`Meetups returned unsupported visibility ${value}`);
+  }
+}
+
+function toAttendees(
+  value: Awaited<ReturnType<MeetupsRpc["getMeetupAttendees"]>>,
+): MeetupAttendeesSnapshot {
+  return {
+    identityIds: [...value.identityIds],
+    normalizedUsernames: [...value.normalizedUsernames],
+    viewerState: toAttendanceViewerState(value.viewerState),
+  };
+}
+
+function toAttendanceViewerState(
+  value: WireAttendanceViewerState,
+): MeetupAttendanceViewerState {
+  switch (value) {
+    case WireAttendanceViewerState.NONE:
+      return "none";
+    case WireAttendanceViewerState.ATTENDING:
+      return "attending";
+    case WireAttendanceViewerState.DECLINED:
+      return "declined";
+    default:
+      throw new Error(
+        `Meetups returned unsupported attendance viewer state ${value}`,
+      );
   }
 }

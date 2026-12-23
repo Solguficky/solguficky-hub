@@ -4,6 +4,9 @@ using Grpc.Net.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Notifications.Auction;
 using Notifications.Broadcasts;
+using Notifications.Infrastructure;
+using Notifications.Replica;
+using Notifications.TestKit;
 using Notifications.V1;
 using Npgsql;
 using Shouldly;
@@ -46,6 +49,49 @@ public sealed class StubAuthority : IBroadcastAuthority
         Asked.Enqueue(("meetups:auction", authorId, meetupId, forwarded.RequestId));
         return Task.FromResult(Meetups);
     }
+}
+
+/// <summary>
+/// Meetups и Identity, подставленные на уровне вызова владельца (PER-746): над
+/// ними работает настоящий <see cref="OwnerAuthority" />, поэтому проверяется
+/// то, какие отношения рассылка принимает, а не заданный вердикт. Meetups
+/// отвечает так, как отвечает владелец сходки: администратор подходит всякому
+/// отношению <c>COMMUNITY_ADMINISTRATOR</c>, человек из состава — отношению
+/// <c>ORGANIZER</c> только своей сходки, остальные получают отказ.
+/// </summary>
+public sealed class RosterOwners
+{
+    private readonly HashSet<(Guid Person, Guid Meetup)> roster = [];
+
+    public HashSet<Guid> Administrators { get; } = [];
+
+    public void Appoint(Guid person, Guid meetup) => roster.Add((person, meetup));
+
+    public IBroadcastAuthority Authority { get; }
+
+    public RosterOwners() =>
+        Authority = new OwnerAuthority(
+            (request, _, _, _) =>
+            {
+                var person = Guid.Parse(request.IdentityId);
+                var meetup = Guid.Parse(request.Id);
+                var accepted = request.AcceptedRelations.ToHashSet();
+
+                var granted =
+                    (accepted.Contains(Meetups.V1.MeetupRelation.CommunityAdministrator) && Administrators.Contains(person))
+                    || (accepted.Contains(Meetups.V1.MeetupRelation.Organizer) && roster.Contains((person, meetup)));
+
+                return granted
+                    ? Task.FromResult(new Meetups.V1.MeetupAuthority())
+                    : throw new Grpc.Core.RpcException(new Grpc.Core.Status(Grpc.Core.StatusCode.PermissionDenied, "stub"));
+            },
+            (request, _, _, _) => Task.FromResult(new Identity.V1.CheckAccessRightResponse
+            {
+                Granted = request.Right == Identity.V1.AccessRight.ManageMeetups
+                    && Administrators.Contains(Guid.Parse(request.IdentityId)),
+            }),
+            "notifications-token",
+            TimeProvider.System);
 }
 
 /// <summary>
@@ -150,7 +196,17 @@ public sealed class BroadcastsUnderTest : IAsyncDisposable
     /// </summary>
     public static Task<BroadcastsUnderTest> StartWithoutAuction() => Launch(new StubAuthority(), auction: null);
 
-    private static async Task<BroadcastsUnderTest> Launch(StubAuthority? owners, StubEngagement? auction)
+    /// <summary>
+    /// Стенд, где над подставленными Meetups и Identity работает настоящий
+    /// <see cref="OwnerAuthority" /> (PER-746).
+    /// </summary>
+    public static Task<BroadcastsUnderTest> StartWithRoster(RosterOwners roster) =>
+        Launch(new StubAuthority(), new StubEngagement(), roster.Authority);
+
+    private static async Task<BroadcastsUnderTest> Launch(
+        StubAuthority? owners,
+        StubEngagement? auction,
+        IBroadcastAuthority? authority = null)
     {
         var database = new IsolatedDatabase();
         SiloUnderTest? silo = null;
@@ -164,7 +220,7 @@ public sealed class BroadcastsUnderTest : IAsyncDisposable
                     database.ConnectionString,
                     services =>
                     {
-                        services.AddSingleton<IBroadcastAuthority>(owners);
+                        services.AddSingleton(authority ?? owners);
                         if (auction is not null)
                         {
                             services.AddSingleton<IAuctionEngagement>(auction);
@@ -235,6 +291,25 @@ public sealed class BroadcastsUnderTest : IAsyncDisposable
         };
 
         application.Outcome.ShouldNotBe(AuctionOutcome.Duplicate);
+    }
+
+    /// <summary>
+    /// Применяет факт сходки так же, как потребитель <c>MEETUPS_EVENTS</c>: разбор
+    /// и хранилище реплики те же, шины нет. Нужен автоподписке организатора
+    /// (PER-909), от которой зависит разворот рассылки.
+    /// </summary>
+    public async Task ApplyMeetupFact(Meetups.V1.MeetupEvent fact)
+    {
+        var decoded = ReplicaMapping.Meetup(EventFactory.Bytes(fact));
+
+        var meetup = decoded is Decoded.Fact { Event: MeetupFact value }
+            ? value
+            : throw new InvalidOperationException($"meetup fact is not a fact: {decoded}");
+
+        var application = await silo.Service<ReplicaStore>()
+            .Apply(meetup, DateTimeOffset.UtcNow, TestContext.Current.CancellationToken);
+
+        application.Outcome.ShouldNotBe(ReplicaOutcome.Duplicate);
     }
 
     /// <summary>Строки фактов рассылки со снятием и выносом.</summary>

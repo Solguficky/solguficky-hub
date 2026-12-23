@@ -1,6 +1,8 @@
 package auction.screen
 
 import auction.AuctionNode
+import auction.access.AccessRight
+import auction.access.Viewer
 import auction.aggregate.*
 import auction.aggregate.AuctionFixtures.configInput
 import auction.catalog.LotId
@@ -75,7 +77,12 @@ trait ScreenNodes { self: Suite & Matchers & ScalaFutures & Eventually & Postgre
   private val person: ParticipantId = participant(1)
 
   private object Granted extends MeetupAuthority {
-    def check(meetup: MeetupId, person: ParticipantId, correlation: Correlation): Future[Authority] =
+    def check(
+        meetup: MeetupId,
+        person: ParticipantId,
+        scope: MeetupAuthorityScope,
+        correlation: Correlation
+    ): Future[Authority] =
       Future.successful(Authority.Granted(Standings.published))
   }
 
@@ -175,7 +182,7 @@ trait ScreenNodes { self: Suite & Matchers & ScalaFutures & Eventually & Postgre
   /** Аукцион-черновик: экран показывает его как предстоящий с финалом. */
   protected def drafted(node: Node): AuctionId =
     node.commands
-      .draft(MeetupId(newId()), newOp(), person)
+      .draft(MeetupId(newId()), newOp(), person, Viewer(Set(AccessRight.RunAuctions)))
       .futureValue
       .fold(denial => fail(s"the auction was not drafted: $denial"), _.auctionId)
 

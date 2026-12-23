@@ -74,7 +74,7 @@ let ``The generated service lives under the meetups v1 package`` () =
     test <@ MeetupsService.Descriptor.FullName = "meetups.v1.MeetupsService" @>
 
 [<Fact>]
-let ``Service exposes exactly the eighteen slice operations`` () =
+let ``Service exposes exactly the thirty slice operations`` () =
     let actual =
         MeetupsService.Descriptor.Methods
         |> Seq.map (fun m -> m.Name)
@@ -94,21 +94,34 @@ let ``Service exposes exactly the eighteen slice operations`` () =
             "RemoveMaterial"
             "ReorderMaterials"
             "MarkMeetupHeld"
+            "AppointMeetupOrganizer"
+            "DismissMeetupOrganizer"
+            "LeaveMeetupOrganizers"
             "ListVisibleMeetups"
             "ListArchivedMeetups"
             "GetMeetup"
             "ListMeetupStates"
             "CheckMeetupAuthority"
             "GetMeetupStanding"
+            "ConfirmMeetupContact"
+            "GetMeetupAttendees"
+            "AddMeetupAttendee"
+            "RemoveMeetupAttendee"
+            "DeclineOwnAttendance"
+            "ReturnOwnAttendance"
+            "ClaimPendingAttendance"
+            "AcknowledgeClaimedAttendance"
+            "ConfirmMeetupAttendees"
         ]
         |> set
 
     test <@ actual = expected @>
 
-/// Служебное перечисление состояния смотрящего не принимает намеренно (PER-211),
-/// а проверка права другими сервисами — тоже (ADR-051): права ей приносит не
-/// вызывающий, их спрашивает Meetups. Поэтому обе исключены здесь по имени, а их
-/// собственную форму проверяют тесты ниже: молчаливый пропуск был бы неотличим от
+/// Служебные операции без `viewer` перечислены здесь по имени: `ListMeetupStates` не
+/// принимает смотрящего намеренно (PER-211), а `CheckMeetupAuthority`,
+/// `GetMeetupStanding`, `ConfirmMeetupContact` и `ConfirmMeetupAttendees` — вопросы
+/// другого сервиса, и прав он не приносит ([ADR-051], [ADR-088], п. 4). Собственную
+/// форму каждого проверяют тесты ниже: молчаливый пропуск был бы неотличим от
 /// забытого поля.
 [<Fact>]
 let ``Every human operation carries the viewer as field one`` () =
@@ -118,6 +131,8 @@ let ``Every human operation carries the viewer as field one`` () =
                 "ListMeetupStatesRequest"
                 "CheckMeetupAuthorityRequest"
                 "GetMeetupStandingRequest"
+                "ConfirmMeetupContactRequest"
+                "ConfirmMeetupAttendeesRequest"
             ]
 
     let requests =
@@ -199,6 +214,92 @@ let ``The standing read takes only the meetup id and answers with the meetup sta
             && response = set [ "lifecycle"; "visibility" ]
         @>
 
+/// Вопрос Identity «человек — автор или организатор сходки, видимой смотрящему»
+/// (ADR-076, п. 10): три идентификатора в запросе, смотрящий — отдельным полем, а не
+/// `viewer` с правами, и пустое тело ответа: весь ответ — статус. Батч состава
+/// пришедших (ADR-088, п. 4) так же не несёт `viewer` и передаёт identities списком.
+[<Fact>]
+let ``The contact confirmation and attendance batch name the meetup, the viewer and the people and do not carry viewer rights``
+    ()
+    =
+    let request = fieldNames ConfirmMeetupContactRequest.Descriptor
+    let response = fieldNames MeetupContactConfirmation.Descriptor
+
+    let batch = fieldNames ConfirmMeetupAttendeesRequest.Descriptor
+
+    let batchRepeated =
+        ConfirmMeetupAttendeesRequest.Descriptor.FindFieldByName("identity_ids").IsRepeated
+
+    let confirmation = fieldNames MeetupAttendeesConfirmation.Descriptor
+
+    test
+        <@
+            request = set
+                [
+                    "id"
+                    "viewer_identity_id"
+                    "identity_id"
+                ]
+            && response = Set.empty
+            && batch = set
+                [
+                    "meetup_id"
+                    "viewer_identity_id"
+                    "identity_ids"
+                ]
+            && batchRepeated
+            && confirmation = set [ "identity_ids" ]
+        @>
+
+/// Три команды состава несут показанную версию, как и остальные команды изменения;
+/// назначение и снятие называют человека, выход — нет: выходит смотрящий (ADR-076, п. 6).
+[<Fact>]
+let ``The roster commands carry the expected version and only appoint and dismiss name a person`` () =
+    let shape =
+        [
+            AppointMeetupOrganizerRequest.Descriptor
+            DismissMeetupOrganizerRequest.Descriptor
+            LeaveMeetupOrganizersRequest.Descriptor
+        ]
+        |> List.map (fun message -> message.Name, fieldNames message)
+
+    test
+        <@
+            shape = [
+                "AppointMeetupOrganizerRequest",
+                set
+                    [
+                        "viewer"
+                        "id"
+                        "identity_id"
+                        "expected_version"
+                    ]
+                "DismissMeetupOrganizerRequest",
+                set
+                    [
+                        "viewer"
+                        "id"
+                        "identity_id"
+                        "expected_version"
+                    ]
+                "LeaveMeetupOrganizersRequest", set [ "viewer"; "id"; "expected_version" ]
+            ]
+        @>
+
+/// Состав едет полем снимка под номером 15 в обоих определениях, как и остальные
+/// поля, номера которых совпадают (см. MeetupState); автор остаётся полем 2.
+[<Fact>]
+let ``The organizer roster is field fifteen of both the snapshot and the event state`` () =
+    let number (message: MessageDescriptor) =
+        let field = message.FindFieldByName "organizers"
+        field.FieldNumber, field.IsRepeated, field.FieldType
+
+    test
+        <@
+            number MeetupSnapshot.Descriptor = (15, true, FieldType.String)
+            && number MeetupState.Descriptor = (15, true, FieldType.String)
+        @>
+
 /// Запрос сверяется целиком, а не «содержит page_token»: равенство множеств и
 /// есть утверждение о том, что viewer в служебной операции не появился.
 [<Fact>]
@@ -238,15 +339,31 @@ let ``Change attributes sends every informational field as target state`` () =
     // write predicate's input (PER-78).
     let expected =
         [
-            "title"
-            "description"
-            "venue"
-            "kind"
-            "calendar_link"
+            "title", "String", false
+            "description", "String", false
+            "venue", "String", false
+            "kind", "String", false
+            "calendar_link", "String", false
+            "title_entities", "Message", false
+            "description_entities", "Message", false
         ]
-        |> List.map (fun name -> name, "String", false)
 
     test <@ actual = expected @>
+
+[<Fact>]
+let ``The text entity collections occupy the same field numbers in the snapshot and the event state`` () =
+    let shape (message: MessageDescriptor) (name: string) =
+        let field = message.FindFieldByName name
+        field.FieldNumber, field.IsRepeated, field.FieldType, field.MessageType.Name
+
+    test
+        <@
+            shape MeetupSnapshot.Descriptor "title_entities" = (16, true, FieldType.Message, "TextEntity")
+            && shape MeetupSnapshot.Descriptor "description_entities" = (17, true, FieldType.Message, "TextEntity")
+            && shape MeetupState.Descriptor "title_entities" = (16, true, FieldType.Message, "TextEntity")
+            && shape MeetupState.Descriptor "description_entities" = (17, true, FieldType.Message, "TextEntity")
+            && shape MeetupSummary.Descriptor "title_entities" = (7, true, FieldType.Message, "TextEntity")
+        @>
 
 /// Показанная версия есть в каждой команде изменения и перехода и везде скаляром:
 /// у int64 presence нет, поэтому отсутствие поля и ноль — одни и те же байты, и
@@ -298,6 +415,7 @@ let ``The value types live apart from the service schema`` () =
             "LocalInterval"
             "MeetupMaterial"
             "MeetupMaterialSource"
+            "TextEntity"
         ]
         |> set
 
@@ -308,7 +426,7 @@ let ``The value types live apart from the service schema`` () =
         @>
 
 [<Fact>]
-let ``Schema declares only the lifecycle, visibility, relation and file kind enums`` () =
+let ``Schema declares only the expected domain enums`` () =
     let actual = enums |> List.map (fun e -> e.Name) |> Set.ofList
 
     let expected =
@@ -317,6 +435,8 @@ let ``Schema declares only the lifecycle, visibility, relation and file kind enu
             "MeetupVisibility"
             "MeetupRelation"
             "MeetupMaterialFileKind"
+            "MeetupAttendanceViewerState"
+            "TextEntityKind"
         ]
         |> set
 
@@ -587,6 +707,8 @@ let ``The name of each occasion on the wire is the name the journal writes`` () 
             Meetups.Domain.MeetupMaterialRemoved Sample.materialId
             Meetups.Domain.MaterialsReordered [ Sample.materialId ]
             Meetups.Domain.MeetupHeld
+            Meetups.Domain.MeetupOrganizerAppointed Sample.coOrganizerId
+            Meetups.Domain.MeetupOrganizerDismissed Sample.coOrganizerId
         ]
         |> List.map MeetupEventPayload.eventType
         |> Set.ofList

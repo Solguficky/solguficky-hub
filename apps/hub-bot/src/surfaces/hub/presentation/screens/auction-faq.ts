@@ -11,10 +11,10 @@ export function auctionFaqScreen(
 ): ShownScreen {
   const keyboard = new InlineKeyboard();
   if (faq.detailsUrl !== undefined) {
-    keyboard.url("Прочитать подробнее ↗", faq.detailsUrl).row();
+    keyboard.url("Прочитать подробнее", faq.detailsUrl).row();
   }
   if (faq.questionUrl !== undefined) {
-    keyboard.url("Задать вопрос ↗", faq.questionUrl).row();
+    keyboard.url("Задать вопрос", faq.questionUrl).row();
   }
   // Правила живут в корне аукциона (PER-605): возврат туда, со входом из
   // «Событий», если корень открыт оттуда (PER-669).
