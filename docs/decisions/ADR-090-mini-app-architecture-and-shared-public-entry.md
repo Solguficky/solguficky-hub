@@ -17,7 +17,7 @@
 - **Приватность и секреты среды:** SOPS в средах ещё не введён (отложен до [PER-675](https://linear.app/anticnvm/issue/per-675) / [PER-383](https://linear.app/anticnvm/issue/per-383)); секреты среды живут на хосте в `~/.config/solguficky/<env>.env` с правами `0600` под пользователем `ops` ([stage.md](../development/stage.md#секреты)). По [ADR-088](ADR-088-meetup-attendance.md) и [RFC-009](../rfcs/RFC-009-identity-access-data-retention.md) Telegram-ник не уникален, переиспользуется и не может служить ключом доступа к чужим посещениям, а стирание по запросу субъекта исполняется без исключений.
 - **Фронтенд-тулинг:** в репозитории нет React, Preact, Vue, Svelte и Vite; пакеты TypeScript собираются `tsc`, `biome` и `vitest`, а единственная веб-поверхность кластера (экран зала `apps/auction/src/main/resources/screen/`) написана на чистом HTML/CSS/ES modules с локальными шрифтами `Manrope` и `Unbounded`.
 
-Владелец утвердил все пять архитектурных развилок `A-1..A-5` 24 декабря 2026 года с учётом 2-го мнения в плане эпика [PER-894](https://linear.app/anticnvm/issue/per-894).
+Владелец утвердил все пять архитектурных развилок `A-1..A-5` (`PER-950`) и базовый нейминг входа (`🎁 Распаковка 2026`, команда `/rewind`, маршрут `/app/rewind/` для [PER-952](https://linear.app/anticnvm/issue/per-952)) 24 декабря 2026 года с учётом 2-го мнения в плане эпика [PER-894](https://linear.app/anticnvm/issue/per-894). Продуктовый состав слайдов, категории, формулы метрик, типажи, конкретный перечень полей карточки 9:16 и визуальный дизайн Rewind 2026 этим решением не фиксируются и остаются открытыми в [PER-951](https://linear.app/anticnvm/issue/per-951) до отдельного продуктового брейншторма владельца.
 
 ## Варианты
 
@@ -50,7 +50,7 @@
 - [ADR-071](ADR-071-public-entry-through-cloudflare-tunnel.md) переводится в статус `Superseded` и заменяется этим решением. Инвариант «снаружи хоста открыт только SSH» ([ADR-055](ADR-055-k3s-runtime-from-aspire-chart.md)) и локальное управление туннелем (`cloudflared tunnel create`) сохраняются.
 - Правила `cloudflared-ingress` задаются **точными парами `hostname + path`** из values среды:
   - `<screen-hostname>` + `^/screen/` → `http://auction-service:<http-port>`;
-  - `<app-hostname>` + `^/app/` → `http://mini-app-service:<http-port>` (включается флагом `app` / `enabled.mini_app`);
+  - `<app-hostname>` + `^/app/` → `http://mini-app-service:<http-port>` (включается флагом `app` / `enabled.mini_app`; первый маршрут Mini App — `/app/rewind/`, точка входа из `hub-bot` — кнопка `🎁 Распаковка 2026` и команда `/rewind` в [PER-952](https://linear.app/anticnvm/issue/per-952));
   - всё остальное — перекрёстные пары (`screen.*` + `/app/`, `app.*` + `/screen/`), `/health`, `/healthz`, gRPC и любые прочие пути — отвечает `http_status:404` на уровне самого `cloudflared`.
 - API Mini App живёт на том же origin (`https://<app-hostname>/app/api/...`), без CORS и без общих cookies между поверхностями.
 - Ответы оболочки Mini App выставляют явный `Content-Security-Policy` с разрешением официального Telegram WebApp SDK (`https://telegram.org`), запретом посторонних скриптов и без inline-секретов.
@@ -83,7 +83,7 @@
 
 ### 4. Замороженный снимок года — внешний файловый `Secret` без SOPS (`A4`)
 
-- **Формат:** версионированный JSON (`schema_version: 1`) со структурой `{ schema_version, year, generated_at, community, personal_by_identity_id }` (каноническая схема — [rewind-2026.md](../product/future/rewind-2026.md#json-схема-снимка-v1)). Ключа `personal_by_username` в схеме нет.
+- **Формат (оболочечный JSON-конверт v1):** версионированный JSON (`schema_version: 1`) со структурой верхнего уровня `{ schema_version: 1, year, generated_at, community, personal_by_identity_id }`. Ключа `personal_by_username` в схеме нет. Для walking skeleton ([PER-976](https://linear.app/anticnvm/issue/per-976)) достаточно этого оболочечного JSON-конверта v1 с минимальной синтетической фикстурой; конкретный продуктовый состав полей внутри `community` и `personal` утверждается отдельно в [PER-951](https://linear.app/anticnvm/issue/per-951).
 - **Хранение на `prod`:** отдельный JSON-файл на хосте с правами `0600` под пользователем `ops` рядом с `~/.config/solguficky/prod.env` — без SOPS до его введения в [PER-675](https://linear.app/anticnvm/issue/per-675), и без попадания в Git-репозиторий кода, Docker-образ, Helm values, историю релизов Helm, `hostPath` или NATS KV.
 - **Выкладка и обновление в `deploy.sh`:**
   - скрипт выкладки проверяет валидность JSON-схемы и размер файла **`< 1 MiB`** (лимит etcd/Secret);
@@ -97,7 +97,8 @@
 
 - **Стек клиента:** чистый TypeScript (компилируется текущим `tsc`, проверяется `biome` и `vitest` в `apps/hub-bot` без нового бандлера и без React/Preact/Vue/Vite), нативные CSS-анимации / Web Animations API, `requestAnimationFrame` для счётчиков, `Telegram.WebApp.HapticFeedback` и `<canvas>` 2D для рендера итоговой карточки `9:16` с локальными шрифтами `.woff2`.
 - **Локальный экспорт карточки `9:16`:**
-  - на финальном слайде пользователь видит **предпросмотр** сгенерированной на `<canvas>` карточки (состав строго по allowlist полей в [rewind-2026.md](../product/future/rewind-2026.md#приватность-и-allowlist-карточки-916), без сумм покупок, имён и дат) и сохраняет/делится ею локально (Web Share API / сохранение изображения; фактическое поведение на iOS, Android и Desktop проверяется на stage, с учётом того что нативный `Telegram.WebApp.downloadFile` требует HTTPS URL);
+  - на итоговом кадре пользователь видит **предпросмотр** сгенерированной на `<canvas>` карточки и сохраняет/делится ею локально (Web Share API / сохранение изображения; фактическое поведение на iOS, Android и Desktop проверяется на stage, с учётом того что нативный `Telegram.WebApp.downloadFile` требует HTTPS URL);
+  - на уровне политики безопасности и минимизации данных ([RFC-009](../rfcs/RFC-009-identity-access-data-retention.md)) экспортируемая карточка не раскрывает чужие имена, пересечения и чувствительные суммы; конкретный продуктовый состав её полей утверждается в [PER-951](https://linear.app/anticnvm/issue/per-951);
   - серверной отправки через `sendPhoto` и публичных URL личных картинок для `Telegram.WebApp.shareToStory` в этом решении нет.
 - **Отсутствие сырого `HUB_BOT_TOKEN` в `mini-app`:** поскольку `mini-app` не вызывает Bot API, сырой `HUB_BOT_TOKEN` процессу не передаётся и egress к `api.telegram.org` не открывается. На этапе walking skeleton ([PER-976](https://linear.app/anticnvm/issue/per-976)) для проверки `initData` применяется один из двух равноценно безопасных способов без сырого токена:
   - **Ed25519 с фиксированным `bot_id` среды** (проверка поля `signature` официальным публичным ключом Telegram для продакшн-среды — нулевой секрет на стороне `mini-app`, если подтверждается на всех опорных клиентах при проверке [PER-976](https://linear.app/anticnvm/issue/per-976));
@@ -109,7 +110,7 @@
 - **Точные пары `host + path` (`A2-Б`)** исключают перекрёстные маршруты между экраном зала и Mini App на самом рубеже `cloudflared`, обеспечивают полную изоляцию origin (cookies, CSP, хранилище браузера) и масштабируются на будущие публичные поверхности кластера.
 - **Узкий read-only RPC Identity (`A3-А`) без `personal_by_username`** — единственный способ одновременно защититься от неявной регистрации посторонних (`ResolveIdentity`), проверять отзыв права и блокировку в реальном времени (fail-closed) и исключить уязвимость подмены истории при смене или переиспользовании Telegram-ника.
 - **Внешний файловый `Secret` без SOPS (`A4`)** соответствует текущему устройству секретов хоста (`stage.md`), не вводит преждевременной зависимости от SOPS ([PER-675](https://linear.app/anticnvm/issue/per-675)), удерживает ПДн прода вне Git/GHCR/истории релизов Helm и делает стирание по RFC-009 необратимым даже при откате чарта.
-- **Чистый TypeScript + локальный `<canvas>` без сырого `HUB_BOT_TOKEN` (`A5-А1` + Вариант А)** убирает секрет бота и сетевой egress к Telegram из публично достижимого пода, не вводит новую фронтенд-инфраструктуру ради одного сезонного сценария из 6–8 слайдов и не выставляет личные картинки по публичным URL.
+- **Чистый TypeScript + локальный `<canvas>` без сырого `HUB_BOT_TOKEN` (`A5-А1` + Вариант А)** убирает секрет бота и сетевой egress к Telegram из публично достижимого пода, не вводит новую фронтенд-инфраструктуру ради одного сезонного сценария и не выставляет личные картинки по публичным URL.
 
 ## Последствия
 
@@ -142,10 +143,9 @@
 
 ## Связанные документы
 
-- Продуктовая спецификация Rewind 2026: [product/future/rewind-2026.md](../product/future/rewind-2026.md)
 - Бриф сервиса: [services/mini-app.md](../services/mini-app.md), [services/hub-bot.md](../services/hub-bot.md), [services/identity.md](../services/identity.md)
 - Заменяемый ADR: [ADR-071](ADR-071-public-entry-through-cloudflare-tunnel.md) (`Superseded`)
 - Связанные ADR и RFC: [ADR-030](ADR-030-telegram-bot.md), [ADR-040](ADR-040-auction-screen-sse.md), [ADR-055](ADR-055-k3s-runtime-from-aspire-chart.md), [ADR-056](ADR-056-service-calls-per-caller-token-and-closed-network.md), [ADR-088](ADR-088-meetup-attendance.md), [RFC-009](../rfcs/RFC-009-identity-access-data-retention.md)
 - Среда и инфраструктура: [development/stage.md](../development/stage.md), [architecture/integration.md](../architecture/integration.md)
-- Задачи: [PER-894](https://linear.app/anticnvm/issue/per-894), [PER-950](https://linear.app/anticnvm/issue/per-950), [PER-951](https://linear.app/anticnvm/issue/per-951), [PER-952](https://linear.app/anticnvm/issue/per-952), [PER-974](https://linear.app/anticnvm/issue/per-974), [PER-975](https://linear.app/anticnvm/issue/per-975), [PER-976](https://linear.app/anticnvm/issue/per-976), [PER-977](https://linear.app/anticnvm/issue/per-977), [PER-978](https://linear.app/anticnvm/issue/per-978), [PER-979](https://linear.app/anticnvm/issue/per-979), [PER-980](https://linear.app/anticnvm/issue/per-980), [PER-380](https://linear.app/anticnvm/issue/per-380), [PER-675](https://linear.app/anticnvm/issue/per-675)
+- Задачи: [PER-894](https://linear.app/anticnvm/issue/per-894), [PER-950](https://linear.app/anticnvm/issue/per-950), [PER-951](https://linear.app/anticnvm/issue/per-951) (продуктовый состав и дизайн — открыты), [PER-952](https://linear.app/anticnvm/issue/per-952), [PER-974](https://linear.app/anticnvm/issue/per-974), [PER-975](https://linear.app/anticnvm/issue/per-975), [PER-976](https://linear.app/anticnvm/issue/per-976), [PER-977](https://linear.app/anticnvm/issue/per-977), [PER-978](https://linear.app/anticnvm/issue/per-978), [PER-979](https://linear.app/anticnvm/issue/per-979), [PER-980](https://linear.app/anticnvm/issue/per-980), [PER-380](https://linear.app/anticnvm/issue/per-380), [PER-675](https://linear.app/anticnvm/issue/per-675)
 - Первоисточник Telegram Mini Apps: [Validating data received via the Mini App](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app)

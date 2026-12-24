@@ -7,8 +7,7 @@
 - [ideas.md](ideas.md) — непринятые и неприоритизированные идеи;
 - [future/auction.md](future/auction.md) — сохранённая спецификация будущего аукциона;
 - [future/playlist.md](future/playlist.md) — сценарий плейлиста сходки, первого модуля;
-- [future/achievements.md](future/achievements.md) — продуктовая модель ачивок;
-- [future/achievements-auction.md](future/achievements-auction.md) — первый набор ачивок аукциона и их критерии;
-- [future/rewind-2026.md](future/rewind-2026.md) — продуктовая спецификация Rewind 2026 («Распаковка 2026»).
+- [future/achievements.md](future/achievements.md) — продуктовая модель ачивок.
+- [future/achievements-auction.md](future/achievements-auction.md) — первый набор ачивок аукциона и их критерии.
 
 Milestones, порядок исполнения и прогресс ведутся в Linear.
