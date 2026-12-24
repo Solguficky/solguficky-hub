@@ -619,7 +619,7 @@ import {
   materialsConfirmAttachData,
   materialsConfirmRemoveData,
   materialsDeclineData,
-  materialsListData,
+  materialsOrderData,
   materialsRenameData,
 } from "./screens/materials-data.js";
 import {
@@ -629,6 +629,7 @@ import {
   descriptionMessage,
   draftScreen,
   hiddenScreen,
+  materialsOrderScreen,
   materialsScreen,
   materialTitle,
   meetupAnnouncementScreen,
@@ -5911,7 +5912,9 @@ async function handleCallback(
         const index = result.meetup.materials.findIndex(
           (material) => material.id === tokenToUuid(action.materialToken),
         );
-        await renderMaterialManagement(
+        // После сдвига остаёмся в режиме «Материалы · порядок» на странице
+        // переставленного материала (PER-972).
+        await renderMaterialOrder(
           ctx,
           result.meetup,
           true,
@@ -5933,6 +5936,17 @@ async function handleCallback(
     if (action.kind === "confirm-remove-material") {
       const meetupId = tokenToUuid(action.token);
       const materialId = tokenToUuid(action.materialToken);
+      // После отзыва права старая кнопка подтверждения не удаляет материал
+      // (PER-972): отказ до Meetups, а окончательно право проверяет Meetups.
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
       const result =
         action.version === undefined
           ? await unversionedConfirmation(
@@ -5977,7 +5991,15 @@ async function handleCallback(
           format: "HTML",
         });
       } else {
-        await renderMaterialResult(ctx, result, action.token, action.origin);
+        await renderMaterialResult(
+          ctx,
+          result,
+          action.token,
+          action.origin,
+          undefined,
+          "order",
+          materialOrderPageFromConfirmation(ctx, action.token, action.origin),
+        );
       }
       outcome = screenBoundary(result, {
         ok: ["material-removed"],
@@ -5990,6 +6012,7 @@ async function handleCallback(
     }
     if (
       action.kind === "manage-materials" ||
+      action.kind === "manage-material-order" ||
       action.kind === "decline-attach-material" ||
       action.kind === "begin-attach-material" ||
       action.kind === "remove-material"
@@ -6023,6 +6046,7 @@ async function handleCallback(
       const canManageMaterials = current.viewer?.manages ?? false;
       if (
         action.kind !== "manage-materials" &&
+        action.kind !== "manage-material-order" &&
         action.kind !== "decline-attach-material" &&
         !canManageMaterials
       ) {
@@ -6037,6 +6061,7 @@ async function handleCallback(
       if (
         current.meetup.lifecycle === "cancelled" &&
         action.kind !== "manage-materials" &&
+        action.kind !== "manage-material-order" &&
         action.kind !== "decline-attach-material"
       ) {
         await showRefusal(
@@ -6044,16 +6069,36 @@ async function handleCallback(
           "Сходка уже отменена. Изменять её материалы больше нельзя.",
           exitToMaterials(action.token, action.origin),
         );
-      } else if (action.kind === "manage-materials") {
+      } else if (
+        action.kind === "manage-materials" ||
+        action.kind === "manage-material-order"
+      ) {
         // «‹ Черновик» — только тому, кто ведёт сходку: подделанная кнопка
         // домена `md` участнику открывает список с обычным возвратом на карточку.
-        await renderMaterialManagement(
-          ctx,
-          current.meetup,
-          canManageMaterials,
-          action.page ?? 0,
-          action.origin === "draft" && canManageMaterials ? "draft" : "card",
-        );
+        const origin =
+          action.origin === "draft" && canManageMaterials ? "draft" : "card";
+        if (
+          action.kind === "manage-material-order" &&
+          canManageMaterials &&
+          current.meetup.lifecycle !== "cancelled" &&
+          current.meetup.materials.length > 0
+        ) {
+          await renderMaterialOrder(
+            ctx,
+            current.meetup,
+            true,
+            action.page ?? 0,
+            origin,
+          );
+        } else {
+          await renderMaterialManagement(
+            ctx,
+            current.meetup,
+            canManageMaterials,
+            action.page ?? 0,
+            origin,
+          );
+        }
       } else if (action.kind === "decline-attach-material") {
         const buttons =
           ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ??
@@ -6139,6 +6184,7 @@ async function handleCallback(
               materialToken: action.materialToken,
               version: current.meetup.version,
               title: materialTitle(material, 1),
+              ...(action.page === undefined ? {} : { page: action.page }),
             }),
           );
         }
@@ -9266,6 +9312,7 @@ function removeConfirmScreen(confirm: {
   materialToken: string;
   version: number;
   title: string;
+  page?: number;
 }): ShownScreen {
   return {
     id: "material-remove-confirm",
@@ -9282,7 +9329,9 @@ function removeConfirmScreen(confirm: {
         confirm.materialToken,
         confirm.version,
       ),
-      noData: materialsListData(confirm.origin, confirm.token),
+      // «Нет» возвращает в экран, с которого открыто подтверждение (PER-972):
+      // в «Материалы · порядок» той же страницы.
+      noData: materialsOrderData(confirm.origin, confirm.token, confirm.page),
       irreversible: true,
     }),
     format: "HTML",
@@ -9364,12 +9413,58 @@ async function renderMaterialManagement(
   });
 }
 
+/** Режим «Материалы · порядок» (PER-972): тот же источник и та же отмена. */
+async function renderMaterialOrder(
+  ctx: UpdateContext,
+  meetup: MeetupSnapshot,
+  canManage = true,
+  requestedPage = 0,
+  origin: MaterialsOrigin,
+): Promise<void> {
+  await showScreen(ctx, {
+    ...materialsOrderScreen(
+      meetup,
+      canManage,
+      requestedPage,
+      materialsEntryOrigin(meetup, origin),
+    ),
+  });
+}
+
+// Страница «Материалов · порядок» едет кнопкой «Нет» в подтверждении удаления
+// (PER-972): `cr` с девятизначной версией уже занимает 64 байта, поэтому
+// страницу читаем из соседней кнопки, только если её домен, сходка и источник
+// совпали с нажатием.
+function materialOrderPageFromConfirmation(
+  ctx: UpdateContext,
+  token: string,
+  origin: MaterialsOrigin,
+): number {
+  const buttons =
+    ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ?? [];
+  for (const button of buttons) {
+    const candidate = parseCallback(
+      "callback_data" in button ? button.callback_data : undefined,
+    );
+    if (
+      candidate.kind === "manage-material-order" &&
+      candidate.token === token &&
+      candidate.origin === origin
+    ) {
+      return candidate.page ?? 0;
+    }
+  }
+  return 0;
+}
+
 async function renderMaterialResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
   meetupToken: string,
   origin: MaterialsOrigin,
   fileTrace?: string,
+  afterRemove: "list" | "order" = "list",
+  orderPage = 0,
 ): Promise<void> {
   if (result.kind === "material-attached") {
     await renderMaterialManagement(
@@ -9383,7 +9478,11 @@ async function renderMaterialResult(
     return;
   }
   if (result.kind === "material-removed") {
-    await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
+    if (afterRemove === "order" && result.meetup.materials.length > 0) {
+      await renderMaterialOrder(ctx, result.meetup, true, orderPage, origin);
+    } else {
+      await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
+    }
     return;
   }
   const text =
@@ -21813,6 +21912,7 @@ function callbackUseCase(
     | "manage-type-schedule"
     | "manage-retry-past-schedule"
     | "manage-materials"
+    | "manage-material-order"
     | "material-edge"
     | "move-material"
     | "begin-attach-material"
@@ -21887,6 +21987,7 @@ function callbackUseCase(
     case "manage-pick-schedule":
     case "manage-type-schedule":
     case "manage-materials":
+    case "manage-material-order":
     case "material-edge":
     case "move-material":
     case "begin-attach-material":

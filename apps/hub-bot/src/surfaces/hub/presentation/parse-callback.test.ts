@@ -441,6 +441,8 @@ describe("callback parser", () => {
     const material = "AZnA3gAAAAAAAABfP4Lqmw";
     const cases = [
       [`v1:mm:list:${meetup}`, "manage-materials"],
+      [`v1:mm:ord:${meetup}`, "manage-material-order"],
+      [`v1:mm:ord:${meetup}:3`, "manage-material-order"],
       [`v1:mm:add:${meetup}`, "begin-attach-material"],
       [`v1:mm:e:${meetup}`, "material-edge"],
       [`v1:mm:ca:${meetup}:${material}:999999999`, "confirm-attach-material"],
@@ -570,6 +572,35 @@ describe("callback parser", () => {
       token,
       origin: "draft",
       page: 3,
+    });
+  });
+
+  it("parses the material order screen and removal page", () => {
+    const token = "AZLzpLXGfY6fChssPU5fYA";
+    const material = "AZnA3gAAAAAAAABfP4Lqmw";
+    expect(parseCallback(`v1:mm:ord:${token}`)).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "card",
+    });
+    expect(parseCallback(`v1:md:ord:${token}:3`)).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "draft",
+      page: 3,
+    });
+    expect(parseCallback(`v1:mm:ord:${token}:x`)).toEqual({
+      kind: "malformed",
+    });
+    expect(parseCallback(`v1:mm:rm:${token}:${material}:2`)).toEqual({
+      kind: "remove-material",
+      token,
+      origin: "card",
+      materialToken: material,
+      page: 2,
+    });
+    expect(parseCallback(`v1:mm:rm:${token}:${material}:x`)).toEqual({
+      kind: "malformed",
     });
   });
 

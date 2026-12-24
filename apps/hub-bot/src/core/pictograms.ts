@@ -24,6 +24,11 @@ export const pictogram = {
   where: "📍",
   /** Заголовок списка материалов на карточке сходки. */
   materials: "📎",
+  /**
+   * Вход в «Материалы · порядок» из списка материалов (PER-972): пара
+   * организатора `[📎 Прикрепить] [↕️ Порядок]` под списком.
+   */
+  order: "↕️",
   /** Вход в расширения: на карточке сходки и в «Настройках» (PER-605). */
   extensions: "🧩",
   /**
@@ -133,7 +138,8 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   [pictogram.off]: ["Выкл · ", "Отписаться"],
   [pictogram.when]: ["Когда: ", "Дата и время"],
   [pictogram.where]: ["Где: ", "Место"],
-  [pictogram.materials]: ["Материалы"],
+  [pictogram.materials]: ["Материалы", "Прикрепить"],
+  [pictogram.order]: ["Порядок"],
   [pictogram.extensions]: ["Расширения"],
   [pictogram.auction]: ["Аукцион", "Лоты"],
   [pictogram.admin]: [

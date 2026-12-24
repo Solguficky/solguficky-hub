@@ -7,6 +7,7 @@ import {
   meetupIdFromStartLink,
   openBotWire,
   openDirectClients,
+  type Person,
   readContourEnvironment,
 } from "../../../apps/hub-bot/testkit/index.js";
 import { fillsMeetupForm, organizerAtStart, titleFor } from "./steps.js";
@@ -27,6 +28,16 @@ afterAll(() => {
   wire.close();
   direct.close();
 });
+
+function buttonOf(person: Person, label: string) {
+  const button = person
+    .history()
+    .at(-1)
+    ?.rows.flat()
+    .find((candidate) => candidate.text === label);
+  if (button === undefined) throw new Error(`кнопки «${label}» нет`);
+  return button;
+}
 
 /**
  * Опубликованная сходка, у которой администратор открыл материалы и дошёл до
@@ -49,7 +60,7 @@ async function organizerConfirmingMaterial(scenario: string) {
 
   await organizer.opensLink(meetupId);
   await organizer.presses("📎 Материалы (0)");
-  await organizer.presses("Прикрепить материал");
+  await organizer.presses("📎 Прикрепить");
   await organizer.forwardsChannelPost("solguficky_contour", 77);
   await organizer.says("Программа вечера");
   expect(organizer.sees()).toContain("Прикрепить материал?");
@@ -64,14 +75,42 @@ describe("материалы сходки", () => {
     await organizer.presses("✔️ Да, прикрепить");
 
     expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    // Ссылка — URL-кнопка: её нет в `buttons()`, а клавиатура последнего
+    // экрана хранит подпись, вид и адрес.
+    expect(buttonOf(organizer, "1 · 🔗 Программа вечера")).toEqual({
+      text: "1 · 🔗 Программа вечера",
+      kind: "url",
+      target: "https://t.me/solguficky_contour/77",
+    });
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining(["📎 Прикрепить", "↕️ Порядок", "‹ Сходка"]),
+    );
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);
 
+    await organizer.presses("↕️ Порядок");
+    expect(organizer.sees()).toContain("Материалы · порядок");
+    expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    expect(buttonOf(organizer, "1")).toEqual({
+      text: "1",
+      kind: "url",
+      target: "https://t.me/solguficky_contour/77",
+    });
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining(["↑", "↓", "🗑", "‹ Материалы"]),
+    );
+
     await organizer.presses("🗑");
+    expect(organizer.sees()).toContain("Убрать материал?");
+    expect(organizer.sees()).toContain(
+      "Оригинал в Telegram останется на месте",
+    );
     await organizer.presses("✔️ Да, убрать материал");
 
     expect(organizer.sees()).toContain("Пока ничего не прикреплено.");
+    expect(organizer.buttons()).toContain("📎 Прикрепить");
+    expect(organizer.buttons()).not.toContain("↕️ Порядок");
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([]);
   });
 
@@ -88,13 +127,21 @@ describe("материалы сходки", () => {
     await organizer.presses("Опубликовать и оповестить");
     await organizer.opensLink(meetupIdFromStartLink(organizer.sees()));
     await organizer.presses("📎 Материалы (0)");
-    await organizer.presses("Прикрепить материал");
+    await organizer.presses("📎 Прикрепить");
     await organizer.sendsPhoto("jpeg", "Афиша");
     // Подпись стала названием: подтверждение пришло без вопроса о названии.
     expect(organizer.sees()).toContain("Прикрепить материал?");
     expect(organizer.sees()).toContain("Название: Афиша");
     await organizer.presses("✔️ Да, прикрепить");
     expect(organizer.sees()).toContain("1. 🖼 Афиша");
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining([
+        "1 · 🖼 Афиша",
+        "📎 Прикрепить",
+        "↕️ Порядок",
+        "‹ Сходка",
+      ]),
+    );
 
     await organizer.presses("‹ Сходка");
 
@@ -116,6 +163,14 @@ describe("материалы сходки", () => {
     await organizer.presses("✔️ Да, прикрепить");
 
     expect(organizer.sees()).toContain("1. 🔗 Программа вечера");
+    expect(buttonOf(organizer, "1 · 🔗 Программа вечера")).toEqual({
+      text: "1 · 🔗 Программа вечера",
+      kind: "url",
+      target: "https://t.me/solguficky_contour/77",
+    });
+    expect(organizer.buttons()).toEqual(
+      expect.arrayContaining(["📎 Прикрепить", "↕️ Порядок", "‹ Сходка"]),
+    );
     expect(await direct.materialsAsAdmin(adminId, meetupId)).toEqual([
       "Программа вечера",
     ]);

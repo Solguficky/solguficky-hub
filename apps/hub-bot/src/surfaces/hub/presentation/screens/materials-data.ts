@@ -45,6 +45,18 @@ export function materialsListData(
   );
 }
 
+export function materialsOrderData(
+  origin: MaterialsOrigin,
+  token: string,
+  page?: number,
+): string {
+  return materialsData(
+    origin,
+    "ord",
+    ...(page === undefined ? [token] : [token, String(page)]),
+  );
+}
+
 export function materialsAddData(
   origin: MaterialsOrigin,
   token: string,
@@ -79,8 +91,15 @@ export function materialsRemoveData(
   origin: MaterialsOrigin,
   token: string,
   materialToken: string,
+  page?: number,
 ): string {
-  return materialsData(origin, "rm", token, materialToken);
+  return materialsData(
+    origin,
+    "rm",
+    token,
+    materialToken,
+    ...(page === undefined ? [] : [String(page)]),
+  );
 }
 
 export function materialsDeclineData(
