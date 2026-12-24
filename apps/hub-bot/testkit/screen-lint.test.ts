@@ -23,6 +23,7 @@ const catalog: Record<string, ScreenEntry> = {
     nav: "root",
     title: "Меню",
     backName: "Меню",
+    maxRows: 5,
   },
   meetups: {
     class: "screen",
@@ -95,6 +96,7 @@ type Key = {
   text: string;
   callback_data?: string;
   url?: string;
+  web_app?: { url: string };
   style?: string;
 };
 
@@ -243,6 +245,43 @@ describe("inspectCall", () => {
       rulesOf(
         "sendMessage",
         screen("menu", "<b>Меню</b>\n\nГости", [[key("📅 7 гостей")]]),
+      ),
+    ).toEqual(["emoji"]);
+  });
+
+  // PER-952: «🎁» перед «Распаковка» — словарь Rewind; знак вне словаря и
+  // подпись Mini App-кнопки с `web_app` проходят линтер экрана меню.
+  it("allows the gift sign and a web_app button for the Rewind entry in the menu", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const rows = [
+      [{ text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } }],
+      [key("Сходки"), key("Ближайшая")],
+      [key("События")],
+      [key("Настройки"), key("Помощь")],
+      [key("🛠 Управление")],
+    ];
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen(
+          "menu",
+          "<b>Меню</b>\n\n<b>🎁 Распаковка 2026</b>\nИтоги года: собрали главное.",
+          rows,
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\n🎁 Итоги года", [
+          [key("Сходки"), key("Ближайшая")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("archive", "<b>Архив</b>\n\n🎁 Другое", [[key("‹ Сходки")]]),
       ),
     ).toEqual(["emoji"]);
   });

@@ -16,9 +16,10 @@ import {
   marked,
   pictogram,
 } from "../../../../core/pictograms.js";
+import { rewindIntro, rewindLabel } from "../../../../rewind.js";
 import type { CommunityDay } from "../../community-time.js";
 import type { MeetupSummary } from "../../meetups/port.js";
-import { botCommands, managerCommands } from "../commands.js";
+import { hubCommands } from "../commands.js";
 import type { CurrentEvents } from "../current-events.js";
 import { uuidToToken } from "../meetup-deep-link.js";
 import { type DatedMeetup, nextMeetupOf } from "../next-meetup.js";
@@ -90,9 +91,23 @@ export function canOpenManagement(person: Viewer): boolean {
   return manageGroups(person).length > 0;
 }
 
-/** Команды кнопки меню клиента этого человека: `/manage` — праву управления. */
-export function commandsFor(person: Viewer): readonly BotCommand[] {
-  return canOpenManagement(person) ? managerCommands : botCommands;
+/** Сезонный вход в Rewind 2026 (PER-952) — только держателю права хаба. */
+export function canOpenRewind(person: Viewer): boolean {
+  return person.rights.includes("access-hub");
+}
+
+/**
+ * Команды кнопки меню клиента этого человека: `/manage` — праву управления,
+ * `/rewind` — пока адрес Mini App задан конфигурацией (PER-952).
+ */
+export function commandsFor(
+  person: Viewer,
+  rewind = false,
+): readonly BotCommand[] {
+  return hubCommands({
+    manage: canOpenManagement(person),
+    rewind: rewind && canOpenRewind(person),
+  });
 }
 
 /** Список видимых сходок для меню: отказ источника — отдельное состояние. */
@@ -108,6 +123,8 @@ export type MenuState = {
   today: CommunityDay;
   // Часы строки состояния аукциона (PER-767). Нет — часы процесса.
   now?: Date;
+  // Полный адрес Mini App Rewind 2026 (PER-952). Нет — сезонного входа нет.
+  rewindUrl?: string;
 };
 
 const meetupsUnavailableText =
@@ -133,12 +150,20 @@ const quietMenuHint =
  *
  * Пара «Сходки» и «Ближайшая» — решение владельца 09.12.2026 (PER-937):
  * подпись сокращена до «Ближайшая», чтобы пара не обрезалась на телефоне;
- * прежнее «своим рядом» из PER-907 отменено. Верхний акцент R-1 (сезонный
- * блок и кнопка Mini App, PER-952) встанет первым абзацем текста и первым
- * рядом клавиатуры — над этой парой; в PER-970 слот пуст.
+ * прежнее «своим рядом» из PER-907 отменено. Верхний акцент R-1 — сезонный
+ * блок и кнопка Mini App Rewind (PER-952) — стоит первым абзацем текста и
+ * первым рядом клавиатуры над этой парой, пока адрес Rewind задан
+ * конфигурацией; выключенный Rewind исчезает целиком.
  */
 export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
   const paragraphs: string[] = [];
+  const rewindUrl =
+    canOpenRewind(person) && current.rewindUrl !== undefined
+      ? current.rewindUrl
+      : undefined;
+  if (rewindUrl !== undefined) {
+    paragraphs.push(`${heading(rewindLabel)}\n${escapeHtml(rewindIntro)}`);
+  }
   let hasMeetupSummary = false;
   let visibleDateless = 0;
   let nearest: DatedMeetup | undefined;
@@ -211,7 +236,11 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
     nearest === undefined
       ? "v1:nav:next"
       : toCard(uuidToToken(nearest.id)).data;
-  const keyboard = new InlineKeyboard()
+  const keyboard = new InlineKeyboard();
+  if (rewindUrl !== undefined) {
+    nextRow(keyboard).webApp(rewindLabel, rewindUrl);
+  }
+  nextRow(keyboard)
     .text("Сходки", toMeetups.data)
     .text("Ближайшая", nearestButton);
   if (eventTexts.length > 0) {
@@ -225,6 +254,23 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
     id: "menu",
     text: screenText(menuTitle, ...paragraphs),
     keyboard,
+    format: "HTML",
+  };
+}
+
+/**
+ * Экран команды `/rewind` (PER-952): тот же сезонный блок и та же кнопка
+ * Mini App, что в меню, — Telegram не открывает Mini App из команды сам, её
+ * открывает кнопка `web_app`. Возврат — «‹ Меню».
+ */
+export function rewindScreen(rewindUrl: string): ShownScreen {
+  return {
+    id: "rewind",
+    text: screenText(rewindLabel, escapeHtml(rewindIntro)),
+    keyboard: withNav(
+      new InlineKeyboard().webApp(rewindLabel, rewindUrl),
+      toMenu,
+    ),
     format: "HTML",
   };
 }
@@ -483,9 +529,9 @@ export function versionLine(build: BuildInfo): string {
 export function helpScreen(
   person: Viewer,
   welcome: string,
-  options: { build: BuildInfo; supportBotUsername?: string },
+  options: { build: BuildInfo; supportBotUsername?: string; rewind?: boolean },
 ): ShownScreen {
-  const { build, supportBotUsername } = options;
+  const { build, supportBotUsername, rewind } = options;
   const keyboard = new InlineKeyboard().text("Что нового", "v1:wn").row();
   if (supportBotUsername !== undefined) {
     keyboard.url(supportLabel, supportBotLink(supportBotUsername, "hub")).row();
@@ -498,7 +544,7 @@ export function helpScreen(
       escapeHtml(extensionsHelp),
       [
         "Команды — в кнопке меню рядом с полем ввода:",
-        ...commandsFor(person).map((entry) =>
+        ...commandsFor(person, rewind === true).map((entry) =>
           bullet(`/${entry.command} — ${entry.description}`),
         ),
       ].join("\n"),

@@ -53,6 +53,10 @@ Stage — хаб с аукционом и три бота в namespace `stage` k
 
 Id группы — отрицательное число: у обычной группы минус и номер, у супергруппы `-100` и номер; в Telegram Web K адрес группы кончается на `#-<число>`. Перевод группы в супергруппу меняет id: бот тогда пишет `warn` `community chat migrated` с новым id в поле `community_chat_id`. До рестарта бот помнит новый id: из чата не выходит, но и команд в нём не обрабатывает. values нужно обновить и выкатить. Рестарт или выкладка на старом значении выведет бота из чата.
 
+## Вход в Rewind 2026
+
+Сезонный вход в Mini App Rewind 2026 ([PER-952](https://linear.app/anticnvm/issue/per-952), [ADR-090](../decisions/ADR-090-mini-app-architecture-and-shared-public-entry.md)) включается необязательным значением `config.hub_bot.bot_rewind_url` — полным HTTPS-адресом маршрута `/app/rewind/` (например, `https://<app-hostname>/app/rewind/`), без credentials, query и fragment. Пока значение задано, участник с `access_hub` видит в «Меню» сезонный блок и кнопку Mini App `🎁 Распаковка 2026` первым рядом, экран команды `/rewind` и пункт «Распаковка 2026» в списке команд после `/menu`. Пустое значение или отсутствие ключа выключает вход целиком — блок, кнопку и команду в списке, — а `/rewind` отвечает безопасным кадром отказа; правка кода не нужна.
+
 ## Публичный вход
 
 Экран зала выходит в интернет через Cloudflare Tunnel, workload `cloudflared` чарта ([ADR-071](../decisions/ADR-071-public-entry-through-cloudflare-tunnel.md), [PER-661](https://linear.app/anticnvm/issue/per-661)). Устройство в чарте — [local-development.md](local-development.md#публикация-чарта-прода). Что нужно среде:

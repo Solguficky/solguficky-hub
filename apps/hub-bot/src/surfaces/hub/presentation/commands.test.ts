@@ -6,7 +6,7 @@ import {
   registerChatCommands,
   registerCommands,
 } from "../../../core/menu-commands.js";
-import { botCommands, managerCommands } from "./commands.js";
+import { botCommands, hubCommands, managerCommands } from "./commands.js";
 
 type LogRecord = { level: keyof Logger; message: string; fields: LogFields };
 
@@ -88,6 +88,36 @@ describe("bot command menu", () => {
       "manage",
       "help",
     ]);
+  });
+
+  it("puts /rewind after /menu only when Rewind is configured", () => {
+    expect(hubCommands().map((entry) => entry.command)).toEqual([
+      "menu",
+      "meetups",
+      "next",
+      "events",
+      "settings",
+      "help",
+    ]);
+    expect(hubCommands({ rewind: true }).map((entry) => entry.command)).toEqual(
+      ["menu", "rewind", "meetups", "next", "events", "settings", "help"],
+    );
+    expect(
+      hubCommands({ manage: true, rewind: true }).map((entry) => entry.command),
+    ).toEqual([
+      "menu",
+      "rewind",
+      "meetups",
+      "next",
+      "events",
+      "settings",
+      "manage",
+      "help",
+    ]);
+    expect(hubCommands({ rewind: true })[1]).toEqual({
+      command: "rewind",
+      description: "Распаковка 2026",
+    });
   });
 
   it("sets and removes the list of one chat", async () => {

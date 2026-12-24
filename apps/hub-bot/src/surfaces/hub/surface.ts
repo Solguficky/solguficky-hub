@@ -262,6 +262,7 @@ export const hubSurface: SurfaceDefinition = ({
     ...(hub.supportBotUsername === undefined
       ? {}
       : { supportBotUsername: hub.supportBotUsername }),
+    ...(hub.rewindUrl === undefined ? {} : { rewindUrl: hub.rewindUrl }),
     communityTimeZone,
     ...(auction === undefined
       ? {}
@@ -426,6 +427,8 @@ export const hubSurface: SurfaceDefinition = ({
     ok: true,
     config: {
       bot,
+      // `/rewind` не входит в глобальный список: его получает только личный чат
+      // держателя access_hub, когда адрес задан (PER-952).
       commands: botCommands,
       ...(communityChat === undefined
         ? {}

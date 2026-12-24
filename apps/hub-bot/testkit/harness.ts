@@ -222,6 +222,7 @@ export type HarnessOptions = Partial<
     | "communityTimeZone"
     | "auctionBotUsername"
     | "supportBotUsername"
+    | "rewindUrl"
     | "hall"
     | "build"
     | "files"

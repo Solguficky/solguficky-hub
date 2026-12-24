@@ -283,6 +283,9 @@ type PlainAction =
   | { kind: "next" }
   // «События» (PER-669): идущие события расширений сходок.
   | { kind: "events" }
+  // Сезонный вход в Rewind 2026 (PER-952): повтор после сбоя команды и
+  // `/rewind`; при выключенном адресе отвечает подсказкой.
+  | { kind: "rewind" }
   // Списки листаются: страница едет в кнопке листания, без неё — первая.
   | { kind: "hub"; page?: number }
   | { kind: "archive"; page?: number }
@@ -2638,6 +2641,7 @@ export function parseCallback(raw: unknown): CallbackAction {
   if (parts[1] === "wn") return parseReleaseNotes(parts);
   if (parsed.data === "v1:nav:next") return { kind: "next" };
   if (parsed.data === "v1:nav:events") return { kind: "events" };
+  if (parsed.data === "v1:nav:rewind") return { kind: "rewind" };
   if (parts.length === 4 && parts[1] === "manage" && parts[2] === "g") {
     const group = manageGroupOf(parts[3] ?? "");
     return group === undefined

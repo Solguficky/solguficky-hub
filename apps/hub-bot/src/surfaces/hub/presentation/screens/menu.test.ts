@@ -5,7 +5,7 @@ import type {
 } from "../../../../auction-ui/index.js";
 import type { MeetupSummary } from "../../meetups/port.js";
 import { uuidToToken } from "../meetup-deep-link.js";
-import { type MenuState, menuScreen } from "./menu.js";
+import { type MenuState, menuScreen, rewindScreen } from "./menu.js";
 
 const uuid = (n: number) =>
   `0198f2a4-7c1e-7d3a-9b21-4f8e12ab34${n.toString(16).padStart(2, "0")}`;
@@ -72,11 +72,15 @@ function state(overrides: Partial<MenuState> = {}): MenuState {
 function rows(screen: ReturnType<typeof menuScreen>): {
   text: string;
   data?: string;
+  webApp?: string;
 }[][] {
   return screen.keyboard.inline_keyboard.map((row) =>
     row.map((button) => ({
       text: button.text,
       ...("callback_data" in button ? { data: button.callback_data } : {}),
+      ...("web_app" in button && button.web_app !== undefined
+        ? { webApp: button.web_app.url }
+        : {}),
     })),
   );
 }
@@ -396,6 +400,91 @@ describe("menuScreen", () => {
         { text: "Помощь", data: "v1:nav:help" },
       ],
       [{ text: "🛠 Управление", data: "v1:manage:menu" }],
+    ]);
+  });
+
+  // PER-952: сезонный блок и кнопка Mini App — верхний акцент R-1; кнопка
+  // открывает Telegram WebView по полному адресу из конфигурации.
+  it("puts the Rewind block and Mini App button above the sections when configured", () => {
+    const url = "https://app.example.org/app/rewind/";
+    const withEvents = state({
+      rewindUrl: url,
+      events: { kind: "ok", events: [event("prebidding")] },
+    });
+    const memberScreen = menuScreen(member, withEvents);
+    expect(memberScreen.text).toMatch(
+      /^<b>Меню<\/b>\n\n<b>🎁 Распаковка 2026<\/b>\nИтоги года: собрали главное за 2026 год сообщества/,
+    );
+    expect(rows(memberScreen)).toEqual([
+      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [
+        { text: "Сходки", data: "v1:nav:hub" },
+        { text: "Ближайшая", data: "v1:nav:next" },
+      ],
+      [{ text: "События", data: "v1:nav:events" }],
+      [
+        { text: "Настройки", data: "v1:nav:settings" },
+        { text: "Помощь", data: "v1:nav:help" },
+      ],
+    ]);
+    expect(rows(menuScreen(admin, withEvents))).toEqual([
+      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [
+        { text: "Сходки", data: "v1:nav:hub" },
+        { text: "Ближайшая", data: "v1:nav:next" },
+      ],
+      [{ text: "События", data: "v1:nav:events" }],
+      [
+        { text: "Настройки", data: "v1:nav:settings" },
+        { text: "Помощь", data: "v1:nav:help" },
+      ],
+      [{ text: "🛠 Управление", data: "v1:manage:menu" }],
+    ]);
+  });
+
+  // PER-952: сезонный вход видят только держатели права access_hub.
+  it("hides the Rewind entry from a person without access_hub", () => {
+    const forGuest = menuScreen(
+      { rights: [] },
+      state({ rewindUrl: "https://app.example.org/app/rewind/" }),
+    );
+    expect(forGuest.text).not.toContain("Распаковка");
+    expect(forGuest.text).not.toContain("Итоги года");
+    expect(rows(forGuest)).toEqual([
+      [
+        { text: "Сходки", data: "v1:nav:hub" },
+        { text: "Ближайшая", data: "v1:nav:next" },
+      ],
+      [
+        { text: "Настройки", data: "v1:nav:settings" },
+        { text: "Помощь", data: "v1:nav:help" },
+      ],
+    ]);
+  });
+
+  // PER-952: при выключенном адресе в конфигурации исчезают и блок, и кнопка.
+  it("omits the Rewind entry entirely when the URL is not configured", () => {
+    const screen = menuScreen(member, state());
+    expect(screen.text).not.toContain("Распаковка");
+    expect(screen.text).not.toContain("Итоги года");
+    expect(JSON.stringify(rows(screen))).not.toContain("webApp");
+    expect(rows(screen)[0]).toEqual([
+      { text: "Сходки", data: "v1:nav:hub" },
+      { text: "Ближайшая", data: "v1:nav:next" },
+    ]);
+  });
+
+  it("renders the /rewind screen with the same seasonal block and Mini App button", () => {
+    const url = "https://app.example.org/app/rewind/";
+    const screen = rewindScreen(url);
+    expect(screen.id).toBe("rewind");
+    expect(screen.format).toBe("HTML");
+    expect(screen.text).toBe(
+      "<b>🎁 Распаковка 2026</b>\n\nИтоги года: собрали главное за 2026 год сообщества — твои сходки, аукцион и рекорды.",
+    );
+    expect(rows(screen)).toEqual([
+      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [{ text: "‹ Меню", data: "v1:nav:start" }],
     ]);
   });
 });
