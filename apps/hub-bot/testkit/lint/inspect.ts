@@ -53,6 +53,8 @@ type Button = {
   text: string;
   callback_data?: string;
   url?: string;
+  // Кнопка Mini App открывает Telegram WebView на клиенте; адрес полный.
+  web_app?: { url: string };
   style?: string;
 };
 

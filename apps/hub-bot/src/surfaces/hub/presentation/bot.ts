@@ -75,7 +75,10 @@ import {
 import { countFailure, type FailureCategory } from "../../../core/failures.js";
 import type { LogFields, Logger } from "../../../core/logging.js";
 import type { MediaChat } from "../../../core/media-chat.js";
-import { createChatCommandsSync } from "../../../core/menu-commands.js";
+import {
+  type ChatCommandsSync,
+  createChatCommandsSync,
+} from "../../../core/menu-commands.js";
 import {
   createAnnouncementPhotos,
   logMissingAnnouncementPhoto,
@@ -88,6 +91,7 @@ import {
 import type { RpcMetadata } from "../../../core/rpc-metadata.js";
 import type { Tracing } from "../../../core/tracing.js";
 import { createUuidV7, uuidV7Of } from "../../../core/uuid-v7.js";
+import { rewindUnavailableText } from "../../../rewind.js";
 import type {
   AnnouncementAudience,
   AnnouncementTemplate,
@@ -703,6 +707,7 @@ import {
   canManageMeetups,
   canManageMembers,
   canOpenManagement,
+  canOpenRewind,
   canRunAuctions,
   commandsFor,
   helpScreen,
@@ -712,6 +717,7 @@ import {
   manageItemParent,
   manageScreen,
   menuScreen,
+  rewindScreen,
   settingsScreen,
 } from "./screens/menu.js";
 import {
@@ -796,6 +802,13 @@ export type BotRuntime = {
   // Имя бота поддержки без «@»: «Помощь» и кадр ожидания допуска несут
   // ссылку «Написать в поддержку» (PER-625). Нет — ни ряда, ни кнопки.
   supportBotUsername?: string;
+  // Полный адрес Mini App Rewind 2026 (PER-950, PER-952). Нет — сезонного
+  // блока и кнопки нет, `/rewind` отвечает подсказкой.
+  rewindUrl?: string;
+  // Общая память записанных списков команд чата (PER-952): уведомление о
+  // назначении администратором пишет через неё, и следующее действие
+  // администратора возвращает `/rewind`. Нет — бот заводит свою.
+  chatCommandsSync?: ChatCommandsSync;
   // Данные сборки образа (PER-736): строку версии «Помощь» показывает
   // мейнтейнеру. Нет — версия называется локальной сборкой.
   build?: BuildInfo;
@@ -1545,6 +1558,8 @@ type UpdateContext = ShellContext & {
   // Личность, разрешённая на этом update: по её правам после ответа
   // сверяется список команд чата (PER-592).
   commandsPerson?: Person;
+  // Личность заблокирована: список команд чата с `/rewind` ей не ставится.
+  commandsBlocked?: boolean;
   // Открытые карточки финала (PER-336) и отметка, что этот update показал
   // карточку заново: без неё нажатие под карточкой её из реестра снимает.
   liveCards?: LiveCards;
@@ -1655,7 +1670,8 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
   const albums = createSeenAlbums();
   const posts = createPublishedPosts();
   const hintedAlbums = createHintedAlbums();
-  const syncCommands = createChatCommandsSync(runtime.logger);
+  const syncCommands =
+    runtime.chatCommandsSync ?? createChatCommandsSync(runtime.logger);
   const liveCards =
     runtime.live === undefined
       ? undefined
@@ -1821,11 +1837,15 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
     const chatId = ctx.chat?.id;
     if (person === undefined || chatId === undefined) return;
     if (ctx.chat?.type !== "private") return;
-    await syncCommands(
-      ctx.api,
-      chatId,
-      canOpenManagement(person) ? commandsFor(person) : undefined,
-    );
+    const commands =
+      ctx.commandsBlocked === true
+        ? undefined
+        : canOpenManagement(person)
+          ? commandsFor(person, runtime.rewindUrl !== undefined)
+          : runtime.rewindUrl !== undefined && canOpenRewind(person)
+            ? commandsFor(person, true)
+            : undefined;
+    await syncCommands(ctx.api, chatId, commands);
   });
   // «Не следить» под сообщением трансляции прежней выкладки (PER-826): у
   // сообщения нечем ходить в поток, и оно говорит, куда слежение переехало.
@@ -4776,6 +4796,7 @@ async function handleMessage(
       blocked: resolved.blocked,
     };
     ctx.commandsPerson = identity.person;
+    ctx.commandsBlocked = identity.blocked;
     const denied = await denyHubAccessIfNeeded(
       ctx,
       runtime,
@@ -6826,6 +6847,10 @@ async function handleCallback(
     }
     if (action.kind === "events") {
       outcome = await openEvents(ctx, runtime, person, useCase);
+      return;
+    }
+    if (action.kind === "rewind") {
+      outcome = await openRewind(ctx, runtime, person, useCase);
       return;
     }
     // «‹ Меню» и прежние кнопки «Меню» открывают корневое меню (PER-592).
@@ -12979,6 +13004,7 @@ async function openNavScreen(
 
 const commandUseCase: Record<SectionCommand, ProductUseCase> = {
   menu: "find_meetup",
+  rewind: "find_meetup",
   meetups: "find_meetup",
   next: "view_meetup",
   events: "view_auction",
@@ -12991,6 +13017,7 @@ const commandUseCase: Record<SectionCommand, ProductUseCase> = {
 // команду нажатием.
 const commandRetry: Record<SectionCommand, string> = {
   menu: toMenu.data,
+  rewind: "v1:nav:rewind",
   meetups: "v1:nav:hub",
   next: "v1:nav:next",
   events: toEvents.data,
@@ -13030,6 +13057,8 @@ async function handleSectionCommand(
   switch (command) {
     case "menu":
       return openMenu(ctx, runtime, person, useCase);
+    case "rewind":
+      return openRewind(ctx, runtime, person, useCase);
     case "meetups":
       return openNavScreen(ctx, runtime, person, "hub", useCase);
     case "next":
@@ -13100,11 +13129,49 @@ async function openMenu(
       events,
       timeZone: runtime.communityTimeZone ?? "UTC",
       today: communityToday(ctx),
+      ...(runtime.rewindUrl === undefined
+        ? {}
+        : { rewindUrl: runtime.rewindUrl }),
     }),
   );
   return {
     level: "info",
     message: menuSentMessage(meetups, events),
+    result: "ok",
+    use_case: useCase,
+  };
+}
+
+/**
+ * Команда `/rewind` и повтор после её сбоя (PER-952): при заданном адресе
+ * открывает экран с сезонным блоком и кнопкой Mini App; при выключенном входе
+ * отвечает безопасной подсказкой с «‹ Меню», без ссылки. Допуск уже проверен
+ * вызывающим: человек без `access_hub` получает свой кадр и сюда не доходит.
+ */
+async function openRewind(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  _person: Person,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  if (runtime.rewindUrl === undefined) {
+    await showScreen(ctx, {
+      id: "hint",
+      text: refusalText(rewindUnavailableText),
+      keyboard: withNav(new InlineKeyboard(), toMenu),
+      format: "HTML",
+    });
+    return {
+      level: "info",
+      message: "rewind unavailable",
+      result: "ok",
+      use_case: useCase,
+    };
+  }
+  await showScreen(ctx, rewindScreen(runtime.rewindUrl));
+  return {
+    level: "info",
+    message: "rewind sent",
     result: "ok",
     use_case: useCase,
   };
@@ -13738,6 +13805,7 @@ async function applyForHub(
     });
   }
   ctx.commandsPerson = entry.person;
+  ctx.commandsBlocked = entry.access !== "admitted";
   if (entry.access !== "admitted") {
     // Код канала нужен кадру закрытой очереди: его кнопка — та же «Подать
     // заявку».
@@ -13818,6 +13886,7 @@ async function openHelp(
       ...(runtime.supportBotUsername === undefined
         ? {}
         : { supportBotUsername: runtime.supportBotUsername }),
+      rewind: runtime.rewindUrl !== undefined,
     }),
   );
   return {
@@ -19943,6 +20012,7 @@ async function resolvePerson(
     rights: resolved.rights,
   };
   ctx.commandsPerson = person;
+  ctx.commandsBlocked = resolved.blocked;
   return { kind: "resolved", person, blocked: resolved.blocked };
 }
 
@@ -21722,6 +21792,7 @@ function callbackUseCase(
     | "settings-auction"
     | "meetup-extensions"
     | "help"
+    | "rewind"
     | "release-notes"
     | "next"
     | "events"
@@ -22204,6 +22275,7 @@ function callbackUseCase(
     case "home":
     case "apply":
     case "help":
+    case "rewind":
       return "find_meetup";
     case "release-notes":
       return "view_release_notes";

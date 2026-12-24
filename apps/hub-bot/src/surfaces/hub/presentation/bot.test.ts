@@ -18,6 +18,7 @@ import {
 import type { TelegramEnvironment } from "../../../core/config.js";
 import { strayHintText } from "../../../core/entry.js";
 import * as failures from "../../../core/failures.js";
+import { createChatCommandsSync } from "../../../core/menu-commands.js";
 import { noopTracing } from "../../../core/tracing.js";
 import type { Dispatcher } from "../application/dispatcher.js";
 import { createDispatcher } from "../application/dispatcher.js";
@@ -49,8 +50,9 @@ import type {
 import type { MeetupSnapshot, Meetups } from "../meetups/port.js";
 import type { Notifications } from "../notifications/port.js";
 import { createBot } from "./bot.js";
-import { managerCommands } from "./commands.js";
+import { hubCommands, managerCommands } from "./commands.js";
 import { tokenToUuid, uuidToToken } from "./meetup-deep-link.js";
+import { createNotificationSender } from "./notification-message.js";
 import { auctionFaqData } from "./parse-callback.js";
 import { escapeHtml, refusalText, screenText } from "./screens/kit.js";
 
@@ -7429,6 +7431,218 @@ describe("presentation adapter", () => {
       await bot.handleUpdate(messageUpdate("/settings"));
       expect(sendMessageText(calls[0])).toBe(welcomeText);
       expect(execute).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Rewind entry (PER-952)", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const withRewind = (holder: Holder = "member") =>
+      createHarness(
+        resolvedIdentity(holder),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+
+    it("shows the seasonal block, Mini App button and /rewind when configured", async () => {
+      const { bot, calls, commands } = withRewind();
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/menu"));
+      expect(
+        commands.findLast((call) => call.method === "setMyCommands")?.payload,
+      ).toMatchObject({ commands: hubCommands({ rewind: true }) });
+      const menuCall = calls.findLast((call) => call.method === "sendMessage");
+      const menuRows =
+        (
+          menuCall?.payload as
+            | {
+                reply_markup?: {
+                  inline_keyboard?: {
+                    text: string;
+                    web_app?: { url: string };
+                  }[][];
+                };
+              }
+            | undefined
+        )?.reply_markup?.inline_keyboard ?? [];
+      expect(sendMessageText(menuCall)).toContain("<b>🎁 Распаковка 2026</b>");
+      expect(sendMessageText(menuCall)).toContain("Итоги года:");
+      expect(buttonLabels(menuCall)[0]).toBe("🎁 Распаковка 2026");
+      expect(menuRows[0]).toEqual([
+        { text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } },
+      ]);
+
+      await bot.handleUpdate(messageUpdate("/rewind"));
+      const rewindCall = calls.findLast(
+        (call) => call.method === "sendMessage",
+      );
+      const rewindRows =
+        (
+          rewindCall?.payload as
+            | {
+                reply_markup?: {
+                  inline_keyboard?: {
+                    text: string;
+                    web_app?: { url: string };
+                  }[][];
+                };
+              }
+            | undefined
+        )?.reply_markup?.inline_keyboard ?? [];
+      expect(sendMessageText(rewindCall)).toBe(
+        "<b>🎁 Распаковка 2026</b>\n\nИтоги года: собрали главное за 2026 год сообщества — твои сходки, аукцион и рекорды.",
+      );
+      expect(rewindRows).toEqual([
+        [{ text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } }],
+        [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
+      ]);
+    });
+
+    it("lists /rewind in help and in the chat commands of an access_hub holder only when configured", async () => {
+      const member = withRewind("member");
+      await member.bot.init();
+      await member.bot.handleUpdate(messageUpdate("/help"));
+      expect(sendMessageText(member.calls.at(-1))).toContain(
+        "• /rewind — Распаковка 2026",
+      );
+
+      const admin = withRewind("admin");
+      await admin.bot.init();
+      await admin.bot.handleUpdate(messageUpdate("/start"));
+      expect(
+        admin.commands.findLast((call) => call.method === "setMyCommands")
+          ?.payload,
+      ).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
+
+      const disabled = createHarness(resolvedIdentity("member"), listing());
+      await disabled.bot.init();
+      await disabled.bot.handleUpdate(messageUpdate("/help"));
+      expect(sendMessageText(disabled.calls.at(-1))).not.toContain("/rewind");
+    });
+
+    it("hides Rewind and answers /rewind with a safe hint when disabled", async () => {
+      const { bot, calls, records } = createHarness(
+        resolvedIdentity("member"),
+        listing(),
+      );
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/menu"));
+      const menuCall = calls.findLast((call) => call.method === "sendMessage");
+      expect(sendMessageText(menuCall)).not.toContain("Распаковка");
+      expect(JSON.stringify(menuCall?.payload)).not.toContain("web_app");
+
+      await bot.handleUpdate(messageUpdate("/rewind"));
+      const hint = calls.findLast((call) => call.method === "sendMessage");
+      expect(sendMessageText(hint)).toBe(
+        "<b>Распаковка 2026 сейчас недоступна.</b> Загляни в меню — там разделы бота.",
+      );
+      expect(JSON.stringify(hint?.payload)).not.toContain("https://");
+      expect(hint?.payload).toMatchObject({
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
+          ],
+        },
+      });
+      expect(
+        records.findLast((record) => record.fields.result !== undefined)?.fields
+          .result,
+      ).toBe("ok");
+    });
+
+    it("does not show or open Rewind without access_hub or when blocked", async () => {
+      const withoutRight = createHarness(
+        resolvedIdentity("none", false, ["place-bids"]),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+      await withoutRight.bot.init();
+      await withoutRight.bot.handleUpdate(messageUpdate("/rewind"));
+      expect(sendMessageText(withoutRight.calls.at(-1))).toBe(welcomeText);
+      expect(JSON.stringify(withoutRight.calls)).not.toContain(rewindUrl);
+      expect(JSON.stringify(withoutRight.calls)).not.toContain("Распаковка");
+      expect(withoutRight.commands).toEqual([]);
+
+      const blocked = createHarness(
+        resolvedIdentity("member", true),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+      await blocked.bot.init();
+      await blocked.bot.handleUpdate(messageUpdate("/rewind"));
+      expect(screen(blocked.calls.at(-1)).text).toBe(
+        refusalText(blockedHubAccessText),
+      );
+      expect(JSON.stringify(blocked.calls)).not.toContain(rewindUrl);
+      expect(JSON.stringify(blocked.calls)).not.toContain("Распаковка");
+      expect(blocked.commands).toEqual([]);
+    });
+
+    it("restores /rewind after a preset-granted notice writes through the shared chat command cache", async () => {
+      const chatCommandsSync = createChatCommandsSync();
+      const { bot, commands } = createHarness(
+        resolvedIdentity("admin"),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl, chatCommandsSync },
+      );
+      const sender = createNotificationSender(
+        bot.api as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        chatCommandsSync,
+      );
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/start"));
+      const afterAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
+
+      await expect(
+        sender.send({
+          telegramUserId: 42n,
+          message: { kind: "preset-granted", preset: "admin" },
+        }),
+      ).resolves.toEqual({ kind: "sent" });
+      const afterNotice = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNotice.length).toBe(afterAction.length + 1);
+      const noticePayload = afterNotice.at(-1)?.payload as
+        | { commands?: readonly { command: string }[] }
+        | undefined;
+      expect(noticePayload?.commands).toEqual(managerCommands);
+
+      await bot.handleUpdate(messageUpdate("/help"));
+      const afterNextAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNextAction.length).toBe(afterNotice.length + 1);
+      expect(afterNextAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
     });
   });
 

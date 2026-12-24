@@ -117,4 +117,55 @@ describe("readHubConfig", () => {
       });
     }
   });
+
+  // PER-952: полный адрес Mini App Rewind задаётся конфигурацией процесса;
+  // пустое значение равно отсутствующему и выключает вход целиком.
+  it("reads the optional Rewind URL and treats empty as off", () => {
+    for (const env of [{}, { BOT_REWIND_URL: "" }, { BOT_REWIND_URL: "   " }]) {
+      const result = readHubConfig(env);
+      expect(result.ok && "rewindUrl" in result.config).toBe(false);
+    }
+    expect(
+      readHubConfig({
+        BOT_REWIND_URL: " https://app.example.org/app/rewind/ ",
+      }),
+    ).toEqual({
+      ok: true,
+      config: expect.objectContaining({
+        rewindUrl: "https://app.example.org/app/rewind/",
+      }),
+    });
+  });
+
+  it("refuses a Rewind URL outside HTTPS or /app/rewind/", () => {
+    for (const raw of [
+      "http://app.example.org/app/rewind/",
+      "https://user:pass@app.example.org/app/rewind/",
+      "https://app.example.org/app/",
+      "https://app.example.org/app/rewind",
+      "https://app.example.org/app/rewind/?utm=1",
+      "https://app.example.org/app/rewind/#start",
+      "https://127.0.0.1/app/rewind/",
+      "https://localhost/app/rewind/",
+      "not a url",
+    ]) {
+      const result = readHubConfig({ BOT_REWIND_URL: raw });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("BOT_REWIND_URL");
+    }
+  });
+
+  it("refuses a Rewind URL with malformed DNS labels or a local name", () => {
+    for (const raw of [
+      "https://app..example.org/app/rewind/",
+      "https://./app/rewind/",
+      "https://.example.org/app/rewind/",
+      "https://app.localhost/app/rewind/",
+      "https://app.local/app/rewind/",
+    ]) {
+      const result = readHubConfig({ BOT_REWIND_URL: raw });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("BOT_REWIND_URL");
+    }
+  });
 });

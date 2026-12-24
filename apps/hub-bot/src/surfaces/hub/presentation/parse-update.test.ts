@@ -168,8 +168,10 @@ describe("parseUpdate", () => {
   it("reads the section commands", () => {
     for (const command of [
       "menu",
+      "rewind",
       "meetups",
       "next",
+      "events",
       "settings",
       "manage",
       "help",
@@ -183,6 +185,11 @@ describe("parseUpdate", () => {
     expect(messageText("/SETTINGS@Stub_Bot")).toEqual({
       kind: "command",
       command: "settings",
+      telegramUserId: 42n,
+    });
+    expect(messageText("/rewind m_AZLzpLXGfY6fChssPU5fYA")).toEqual({
+      kind: "command",
+      command: "rewind",
       telegramUserId: 42n,
     });
   });
