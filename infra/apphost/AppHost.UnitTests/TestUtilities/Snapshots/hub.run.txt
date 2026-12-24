@@ -66,6 +66,7 @@ identity: ExecutableResource
   env: IDENTITY_CALLER_TOKEN_AUCTION_BOT={auction-bot-service-token.value}
   env: IDENTITY_CALLER_TOKEN_HUB_BOT={hub-bot-service-token.value}
   env: IDENTITY_CALLER_TOKEN_MEETUPS={meetups-service-token.value}
+  env: IDENTITY_CALLER_TOKEN_MINI_APP={mini-app-service-token.value}
   env: IDENTITY_CALLER_TOKEN_NOTIFICATIONS={notifications-service-token.value}
   env: IDENTITY_CALLER_TOKEN_SUPPORT_BOT={support-bot-service-token.value}
   env: IDENTITY_DATABASE_URL=postgresql://postgres:{postgres-password.value}@{postgres.bindings.tcp.host}:{postgres.bindings.tcp.port}/identity?sslmode=disable
@@ -86,6 +87,7 @@ identity: ExecutableResource
   relationship: Reference identity-service-token
   relationship: Reference meetups
   relationship: Reference meetups-service-token
+  relationship: Reference mini-app-service-token
   relationship: Reference nats
   relationship: Reference nats-password
   relationship: Reference notifications-service-token
@@ -158,6 +160,8 @@ meetups-rebuilder: ProjectRebuilderResource
   arg: build
   arg: <repo>/apps/meetups/Meetups/Meetups.fsproj
 meetups-service-token: ParameterResource
+  secret: True
+mini-app-service-token: ParameterResource
   secret: True
 nats: NatsServerResource
   image: docker.io/library/nats:2.10-alpine

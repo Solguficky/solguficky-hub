@@ -20,6 +20,10 @@ service IdentityService {
   // apart from them. Identity does not know which surface asks or what it
   // guards.
   rpc CheckAccessRight(CheckAccessRightRequest) returns (CheckAccessRightResponse);
+  // Answers whether the person with this Telegram user id currently holds
+  // access_hub, on behalf of the mini-app. Reads only: no profile is created
+  // and nothing is written.
+  rpc CheckHubAccess(CheckHubAccessRequest) returns (CheckHubAccessResponse);
   // Resolves the Telegram username of the author or an organizer of a meetup for
   // the meetup card.
   rpc ResolveOrganizerUsername(ResolveOrganizerUsernameRequest) returns (ResolveOrganizerUsernameResponse);
@@ -564,6 +568,21 @@ message CheckAccessRightResponse {
   // True only when the identity holds the right right now. A blocked profile
   // holds no right.
   bool granted = 1;
+}
+
+message CheckHubAccessRequest {
+  // Telegram user id taken from verified Telegram initData. A real id is always
+  // positive.
+  int64 telegram_user_id = 1;
+}
+
+message CheckHubAccessResponse {
+  // True only when the person is not blocked and holds access_hub now.
+  bool granted = 1;
+
+  // Canonical lowercase UUIDv7 string with hyphens of the person. Empty when
+  // granted is false. The response deliberately carries no Telegram username.
+  string identity_id = 2;
 }
 
 message ResolveOrganizerUsernameRequest {

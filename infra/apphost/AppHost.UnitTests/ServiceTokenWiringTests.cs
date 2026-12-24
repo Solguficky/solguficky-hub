@@ -25,11 +25,13 @@ public class ServiceTokenWiringTests
     private const string Auction = AppHostNames.Resources.Auction;
     private const string AuctionBot = AppHostNames.Resources.AuctionBot;
     private const string SupportBot = AppHostNames.Resources.SupportBot;
+    // Узла mini-app будет в PER-976; Identity требует его токен уже сейчас.
+    private const string MiniApp = "mini-app";
 
     /// <summary>Колонка Caller в integration.md: вызываемый — его вызывающие.</summary>
     private static readonly Dictionary<string, string[]> Callers = new()
     {
-        [Identity] = [HubBot, AuctionBot, SupportBot, Meetups, Notifications],
+        [Identity] = [HubBot, AuctionBot, SupportBot, Meetups, Notifications, MiniApp],
         [Meetups] = [HubBot, Notifications, Auction, Identity],
         [Notifications] = [HubBot, AuctionBot],
     };
@@ -46,11 +48,12 @@ public class ServiceTokenWiringTests
 
         foreach (var (callee, callers) in Callers)
         {
-            // Бота аукциона и Auction hub не поднимает: пару бота проверяет
-            // AuctionBotWiringTests на профиле auction-bot, свой токен Auction —
-            // тест профиля auction ниже. Исключения названы по имени, чтобы
-            // выпавший из hub вызывающий падал здесь.
-            foreach (var caller in callers.Where(caller => caller != AuctionBot && caller != Auction))
+            // Бота аукциона, Auction и mini-app hub не поднимает: пару бота
+            // проверяет AuctionBotWiringTests на профиле auction-bot, свой токен
+            // Auction — тест профиля auction ниже, узел mini-app придёт в PER-976.
+            // Исключения названы по имени, чтобы выпавший из hub вызывающий
+            // падал здесь.
+            foreach (var caller in callers.Where(caller => caller != AuctionBot && caller != Auction && caller != MiniApp))
             {
                 var callerSide = tokens[caller][CallerVariable(caller)];
                 var calleeSide = tokens[callee][$"{Env(callee)}_CALLER_TOKEN_{Env(caller)}"];
@@ -91,7 +94,7 @@ public class ServiceTokenWiringTests
         {
             // Identity — ещё и вызывающий Meetups: свой токен он предъявляет, а
             // Meetups принимает его строкой IDENTITY (ConfirmMeetupContact).
-            [Identity] = ["IDENTITY_CALLER_TOKEN_AUCTION", "IDENTITY_CALLER_TOKEN_AUCTION_BOT", "IDENTITY_CALLER_TOKEN_HUB_BOT", "IDENTITY_CALLER_TOKEN_MEETUPS", "IDENTITY_CALLER_TOKEN_NOTIFICATIONS", "IDENTITY_CALLER_TOKEN_SUPPORT_BOT", "IDENTITY_SERVICE_TOKEN"],
+            [Identity] = ["IDENTITY_CALLER_TOKEN_AUCTION", "IDENTITY_CALLER_TOKEN_AUCTION_BOT", "IDENTITY_CALLER_TOKEN_HUB_BOT", "IDENTITY_CALLER_TOKEN_MEETUPS", "IDENTITY_CALLER_TOKEN_MINI_APP", "IDENTITY_CALLER_TOKEN_NOTIFICATIONS", "IDENTITY_CALLER_TOKEN_SUPPORT_BOT", "IDENTITY_SERVICE_TOKEN"],
             [Meetups] = ["MEETUPS_CALLER_TOKEN_AUCTION", "MEETUPS_CALLER_TOKEN_HUB_BOT", "MEETUPS_CALLER_TOKEN_IDENTITY", "MEETUPS_CALLER_TOKEN_NOTIFICATIONS", "MEETUPS_SERVICE_TOKEN"],
             [Notifications] = ["NOTIFICATIONS_CALLER_TOKEN_AUCTION_BOT", "NOTIFICATIONS_CALLER_TOKEN_HUB_BOT", "NOTIFICATIONS_SERVICE_TOKEN"],
             [HubBot] = ["BOT_SERVICE_TOKEN"],
@@ -108,6 +111,9 @@ public class ServiceTokenWiringTests
         // Узла Auction в hub нет, но таблица Meetups полна: строка Auction —
         // тот же параметр, что Auction предъявляет своим AUCTION_SERVICE_TOKEN.
         tokens[Meetups]["MEETUPS_CALLER_TOKEN_AUCTION"].Name.ShouldBe("auction-service-token");
+        // Узла mini-app в hub ещё нет (PER-976), но его строка уже указывает на
+        // будущий параметр токена вызывающего.
+        tokens[Identity]["IDENTITY_CALLER_TOKEN_MINI_APP"].Name.ShouldBe("mini-app-service-token");
     }
 
     /// <summary>
@@ -148,7 +154,7 @@ public class ServiceTokenWiringTests
 
         // Пустой реестр прошёл бы цикл без единой проверки.
         parameters.Select(parameter => parameter.Name).Order(StringComparer.Ordinal).ToArray().ShouldBe(
-            ["auction-bot-service-token", "auction-service-token", "hub-bot-service-token", "identity-service-token", "meetups-service-token", "notifications-service-token", "support-bot-service-token"]);
+            ["auction-bot-service-token", "auction-service-token", "hub-bot-service-token", "identity-service-token", "meetups-service-token", "mini-app-service-token", "notifications-service-token", "support-bot-service-token"]);
         foreach (var parameter in parameters)
         {
             parameter.Secret.ShouldBeTrue(parameter.Name);
@@ -167,6 +173,7 @@ public class ServiceTokenWiringTests
 
         tokens.ShouldNotContainKey(HubBot);
         tokens[Identity].ShouldContainKey("IDENTITY_CALLER_TOKEN_HUB_BOT");
+        tokens[Identity].ShouldContainKey("IDENTITY_CALLER_TOKEN_MINI_APP");
         tokens[Meetups].ShouldContainKey("MEETUPS_CALLER_TOKEN_HUB_BOT");
         tokens[Meetups]["MEETUPS_CALLER_TOKEN_HUB_BOT"]
             .ShouldBeSameAs(tokens[Identity]["IDENTITY_CALLER_TOKEN_HUB_BOT"]);
