@@ -58,6 +58,8 @@ func call(ctx context.Context, conn *grpc.ClientConn, method string) error {
 		return conn.Invoke(ctx, method, &identityv1.ResolveIdentityRequest{}, &identityv1.ResolveIdentityResponse{})
 	case identityv1.IdentityService_RequestAccess_FullMethodName:
 		return conn.Invoke(ctx, method, &identityv1.RequestAccessRequest{}, &identityv1.RequestAccessResponse{})
+	case identityv1.IdentityService_CheckHubAccess_FullMethodName:
+		return conn.Invoke(ctx, method, &identityv1.CheckHubAccessRequest{}, &identityv1.CheckHubAccessResponse{})
 	}
 	return conn.Invoke(ctx, method, &identityv1.CheckAccessRightRequest{}, &identityv1.CheckAccessRightResponse{})
 }
@@ -94,6 +96,7 @@ func TestCallerGateRefusesWithUnauthenticated(t *testing.T) {
 	dismiss := identityv1.IdentityService_DismissAdministrator_FullMethodName
 	listAdmins := identityv1.IdentityService_ListAdministrators_FullMethodName
 	findOrganizer := identityv1.IdentityService_FindOrganizerCandidate_FullMethodName
+	checkHubAccess := identityv1.IdentityService_CheckHubAccess_FullMethodName
 	tests := []struct {
 		name          string
 		method        string
@@ -123,6 +126,14 @@ func TestCallerGateRefusesWithUnauthenticated(t *testing.T) {
 		// Поиск по нику для назначения организатора (PER-749) — только бот хаба.
 		{name: "auction bot on find organizer", method: findOrganizer, authorization: []string{bearer(CallerAuctionBot)}, refusal: refusalNotDeclared, caller: CallerAuctionBot},
 		{name: "meetups on find organizer", method: findOrganizer, authorization: []string{bearer(CallerMeetups)}, refusal: refusalNotDeclared, caller: CallerMeetups},
+		// Read-only проверка access_hub по Telegram id (PER-975) — только mini-app.
+		{name: "no header on check hub access", method: checkHubAccess, refusal: refusalMissingToken},
+		{name: "hub bot on check hub access", method: checkHubAccess, authorization: []string{bearer(CallerHubBot)}, refusal: refusalNotDeclared, caller: CallerHubBot},
+		{name: "meetups on check hub access", method: checkHubAccess, authorization: []string{bearer(CallerMeetups)}, refusal: refusalNotDeclared, caller: CallerMeetups},
+		{name: "mini-app on resolve", method: resolve, authorization: []string{bearer(CallerMiniApp)}, refusal: refusalNotDeclared, caller: CallerMiniApp},
+		{name: "mini-app on request access", method: requestAccess, authorization: []string{bearer(CallerMiniApp)}, refusal: refusalNotDeclared, caller: CallerMiniApp},
+		{name: "mini-app on check right", method: checkRight, authorization: []string{bearer(CallerMiniApp)}, refusal: refusalNotDeclared, caller: CallerMiniApp},
+		{name: "mini-app on appoint", method: appoint, authorization: []string{bearer(CallerMiniApp)}, refusal: refusalNotDeclared, caller: CallerMiniApp},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,6 +199,8 @@ func TestCallerGateAdmitsDeclaredCaller(t *testing.T) {
 		{identityv1.IdentityService_CheckAccessRight_FullMethodName, CallerHubBot},
 		// Закрытие регистрации в розыгрыше (PER-499): право place_bids кандидатов.
 		{identityv1.IdentityService_CheckAccessRight_FullMethodName, CallerAuction},
+		// Read-only проверка access_hub по Telegram id (PER-975).
+		{identityv1.IdentityService_CheckHubAccess_FullMethodName, CallerMiniApp},
 	}
 	for _, tc := range tests {
 		t.Run(string(tc.caller)+tc.method, func(t *testing.T) {
@@ -316,6 +329,23 @@ func TestMethodAccessCoversServiceDescriptor(t *testing.T) {
 	}
 }
 
+// mini-app допущен только к read-only проверке access_hub: ни один другой
+// метод таблица ему не открывает (ADR-090, п. 3; ADR-056).
+func TestMiniAppIsDeclaredOnlyForCheckHubAccess(t *testing.T) {
+	t.Parallel()
+
+	wantMethod := identityv1.IdentityService_CheckHubAccess_FullMethodName
+	for method, callers := range methodAccess {
+		declared := slices.Contains(callers, CallerMiniApp)
+		if want := method == wantMethod; declared != want {
+			t.Errorf("%s: mini-app declared=%t want %t", method, declared, want)
+		}
+	}
+	if !slices.Contains(methodAccess[wantMethod], CallerMiniApp) {
+		t.Fatalf("%s does not declare mini-app", wantMethod)
+	}
+}
+
 func TestLoadCallersRefusesAmbiguousOrIncompleteTable(t *testing.T) {
 	t.Parallel()
 
@@ -346,6 +376,13 @@ func TestLoadCallersRefusesAmbiguousOrIncompleteTable(t *testing.T) {
 			name:   "support bot without variable",
 			change: func(env map[string]string) { delete(env, "IDENTITY_CALLER_TOKEN_SUPPORT_BOT") },
 			want:   "IDENTITY_CALLER_TOKEN_SUPPORT_BOT is not set",
+		},
+		{
+			// mini-app нужен только новому read-only методу, но токен обязателен
+			// на старте, даже когда Mini App выключен (ADR-090, п. 3).
+			name:   "mini-app without variable",
+			change: func(env map[string]string) { delete(env, "IDENTITY_CALLER_TOKEN_MINI_APP") },
+			want:   "IDENTITY_CALLER_TOKEN_MINI_APP is not set",
 		},
 		{
 			name: "two callers share a value",

@@ -296,8 +296,8 @@ func logRPC(ctx context.Context, log *slog.Logger, method string, start time.Tim
 	log.Log(ctx, level, "rpc failed", attrs...)
 }
 
-// loggedIdentityID называет человека в записи границы. У ResolveIdentity
-// идентификатор есть только в ответе. У ResolveTelegramUserId он приходит в
+// loggedIdentityID называет человека в записи границы. У ResolveIdentity и
+// CheckHubAccess идентификатор есть только в ответе. У ResolveTelegramUserId он приходит в
 // запросе, а ответ несёт Telegram user id, которому в логе не место; запрос
 // читается и на отказе, чтобы NOT_FOUND и FAILED_PRECONDITION связывались с
 // профилем. CheckAccessRight читается так же: его отказ NOT_FOUND должен
@@ -309,6 +309,9 @@ func logRPC(ctx context.Context, log *slog.Logger, method string, start time.Tim
 func loggedIdentityID(req, resp any) string {
 	if resolved, ok := resp.(*identityv1.ResolveIdentityResponse); ok {
 		return resolved.GetIdentityId()
+	}
+	if access, ok := resp.(*identityv1.CheckHubAccessResponse); ok {
+		return access.GetIdentityId()
 	}
 	var raw string
 	switch lookup := req.(type) {
