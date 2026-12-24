@@ -105,10 +105,10 @@ internal static class IdentitySetup
                 AppHostNames.Resources.Meetups,
                 AppHostNames.Resources.Notifications,
                 AppHostNames.Resources.Auction,
-                // Узла mini-app в этом листе ещё нет (PER-976), но токен
-                // вызывающего обязателен на старте Identity даже при
-                // выключенной Mini App (ADR-090, п. 3).
-                "mini-app")
+                // Минимальный вызывающий HTTP-границы Mini App (ADR-090): его
+                // токен обязателен на старте Identity даже при выключенном
+                // workload mini-app, и метод у него только CheckHubAccess.
+                AppHostNames.Resources.MiniApp)
             // Проект .NET получает OTLP-переменные сам, исполняемый файл — только
             // так. Без них логи Identity не попадают в Structured logs, и фильтр
             // по request_id теряет звено цепочки.

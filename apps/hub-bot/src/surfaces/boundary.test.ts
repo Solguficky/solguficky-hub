@@ -23,6 +23,7 @@ const testkit = path.join(app, "testkit");
 type Zone =
   | "core"
   | "tree"
+  | "mini-app"
   | "hub"
   | "auction"
   | "support"
@@ -37,6 +38,7 @@ const zoneOf = (file: string): Zone => {
   if (file === path.join(src, "main.ts")) return "main";
   if (inside(file, path.join(src, "auction-ui"))) return "tree";
   if (inside(file, path.join(src, "core"))) return "core";
+  if (inside(file, path.join(src, "mini-app"))) return "mini-app";
   if (inside(file, path.join(testkit, "lint"))) return "core";
   if (file === path.join(testkit, "imports.ts")) return "core";
   if (file === path.join(testkit, "tracing.ts")) return "core";
@@ -53,6 +55,9 @@ const allowed: Record<Zone, readonly Zone[]> = {
   // дерево; дерево общего кода не знает (его `boundary.test.ts`).
   core: ["core", "tree", "gen", "outside"],
   tree: ["tree", "gen", "outside"],
+  // Mini App — отдельный процесс, не поверхность бота: он берёт только общий
+  // код и сгенерированный контракт, без grammY-поверхностей и тестового kit.
+  "mini-app": ["mini-app", "core", "gen", "outside"],
   // Тесты поверхности берут kit; kit знает обе, но поверхность через него
   // другую не импортирует: прямых импортов между ними тест не пропускает.
   hub: ["hub", "core", "tree", "kit", "gen", "outside"],
@@ -120,5 +125,15 @@ describe("package layout", () => {
 
   it("sees the support surface importing the core", () => {
     expect(importsOf("support")).toContain("core");
+  });
+
+  it("keeps Mini App on the shared core and generated contract", () => {
+    const zones = new Set(
+      scanned
+        .filter((file) => zoneOf(file) === "mini-app")
+        .flatMap(relativeImports)
+        .map(({ target }) => zoneOf(target)),
+    );
+    expect([...zones].sort()).toEqual(["core", "gen", "mini-app"]);
   });
 });

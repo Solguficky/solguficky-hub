@@ -18,6 +18,8 @@ achievements: ContainerResource
   health: achievements-grpc
 achievements-db: ConnectionStringParameterResource
   secret: True
+app-hostname: ParameterResource
+  secret: False
 auction: ContainerResource
   image: /placeholder:latest
   build: <repo>/apps/auction/Containerfile context=<repo>
@@ -122,9 +124,13 @@ cloudflared: ContainerResource
   arg: --config
   arg: /etc/cloudflared/config.yml
   arg: run
+  env: CLOUDFLARED_APP_HOSTNAME={app-hostname.value}
+  env: CLOUDFLARED_SCREEN_HOSTNAME={screen-hostname.value}
   env: TUNNEL_METRICS=0.0.0.0:2000
   env: TUNNEL_TOKEN={cloudflared-tunnel-token.value}
+  relationship: Reference app-hostname
   relationship: Reference cloudflared-tunnel-token
+  relationship: Reference screen-hostname
 cloudflared-tunnel-token: ParameterResource
   secret: True
 community-chat-id: ParameterResource
@@ -263,6 +269,21 @@ meetups-db: ConnectionStringParameterResource
   secret: True
 meetups-service-token: ParameterResource
   secret: True
+mini-app: ContainerResource
+  image: /hub-bot:latest
+  arg: dist/src/mini-app/main.js
+  endpoint: http http port= target=8080 proxied=True external=False
+  env: IDENTITY_GRPC_URL={identity.bindings.grpc.url}
+  env: MINI_APP_SERVICE_TOKEN={mini-app-service-token.value}
+  env: REWIND_INIT_DATA_KEY={rewind-init-data-key.value}
+  env: REWIND_SNAPSHOT_PATH=/etc/mini-app/rewind/snapshot.json
+  env: REWIND_SNAPSHOT_REVISION={rewind-snapshot-revision.value}
+  waits: identity WaitUntilHealthy
+  relationship: Reference identity
+  relationship: Reference mini-app-service-token
+  relationship: Reference rewind-init-data-key
+  relationship: Reference rewind-snapshot-revision
+  relationship: WaitFor identity
 mini-app-service-token: ParameterResource
   secret: True
 nats: ConnectionStringParameterResource
@@ -317,6 +338,12 @@ notifications-service-id: ParameterResource
   secret: False
 notifications-service-token: ParameterResource
   secret: True
+rewind-init-data-key: ParameterResource
+  secret: True
+rewind-snapshot-revision: ParameterResource
+  secret: False
+screen-hostname: ParameterResource
+  secret: False
 support-bot: ContainerResource
   image: /hub-bot:latest
   env: BOT_COMMUNITY_TIME_ZONE=Europe/Moscow

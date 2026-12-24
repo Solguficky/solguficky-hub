@@ -25,7 +25,8 @@ public class ServiceTokenWiringTests
     private const string Auction = AppHostNames.Resources.Auction;
     private const string AuctionBot = AppHostNames.Resources.AuctionBot;
     private const string SupportBot = AppHostNames.Resources.SupportBot;
-    // Узла mini-app будет в PER-976; Identity требует его токен уже сейчас.
+    // Узел mini-app живёт в профиле mini-app и в чарте; Identity требует его
+    // токен и без узла.
     private const string MiniApp = "mini-app";
 
     /// <summary>Колонка Caller в integration.md: вызываемый — его вызывающие.</summary>
@@ -50,9 +51,9 @@ public class ServiceTokenWiringTests
         {
             // Бота аукциона, Auction и mini-app hub не поднимает: пару бота
             // проверяет AuctionBotWiringTests на профиле auction-bot, свой токен
-            // Auction — тест профиля auction ниже, узел mini-app придёт в PER-976.
-            // Исключения названы по имени, чтобы выпавший из hub вызывающий
-            // падал здесь.
+            // Auction — тест профиля auction ниже, mini-app — профиль mini-app
+            // ниже. Исключения названы по имени, чтобы выпавший из hub
+            // вызывающий падал здесь.
             foreach (var caller in callers.Where(caller => caller != AuctionBot && caller != Auction && caller != MiniApp))
             {
                 var callerSide = tokens[caller][CallerVariable(caller)];
@@ -111,9 +112,20 @@ public class ServiceTokenWiringTests
         // Узла Auction в hub нет, но таблица Meetups полна: строка Auction —
         // тот же параметр, что Auction предъявляет своим AUCTION_SERVICE_TOKEN.
         tokens[Meetups]["MEETUPS_CALLER_TOKEN_AUCTION"].Name.ShouldBe("auction-service-token");
-        // Узла mini-app в hub ещё нет (PER-976), но его строка уже указывает на
-        // будущий параметр токена вызывающего.
+        // Узла mini-app в hub нет, но его строка указывает на параметр токена
+        // вызывающего, который профиль mini-app предъявляет Identity.
         tokens[Identity]["IDENTITY_CALLER_TOKEN_MINI_APP"].Name.ShouldBe("mini-app-service-token");
+    }
+
+    [Fact]
+    public async Task ServiceToken_MiniAppProfile_SharesItsTokenWithIdentity()
+    {
+        var tokens = await TokensAsync(["--profile", "mini-app"]);
+
+        tokens.Keys.Order(StringComparer.Ordinal).ShouldBe([Identity, MiniApp]);
+        tokens[MiniApp]["MINI_APP_SERVICE_TOKEN"]
+            .ShouldBeSameAs(tokens[Identity]["IDENTITY_CALLER_TOKEN_MINI_APP"]);
+        tokens[MiniApp]["MINI_APP_SERVICE_TOKEN"].Name.ShouldBe("mini-app-service-token");
     }
 
     /// <summary>

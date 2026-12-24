@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using AppHost.Configuration.Publish;
 using AppHost.Configuration.Topology;
 using Aspire.Hosting.Kubernetes.Resources;
@@ -7,9 +5,11 @@ using Aspire.Hosting.Kubernetes.Resources;
 namespace AppHost.Configuration.Services;
 
 /// <summary>
-/// Публичный вход в кластер — Cloudflare Tunnel только к маршрутам экрана зала
-/// (ADR-071). Узел живёт только в чарте: в <c>aspire run</c> экран открывается по
-/// адресу, который публикует Aspire, и туннель не поднимается.
+/// Публичный вход в кластер — Cloudflare Tunnel только к точным парам
+/// <c>host + path</c> (ADR-090, заменяет ADR-071): экран зала и Mini App,
+/// на остальное — 404 от самого cloudflared. Узел живёт только в чарте: в
+/// <c>aspire run</c> экран открывается по адресу, который публикует Aspire, и
+/// туннель не поднимается.
 /// </summary>
 internal static class CloudflaredSetup
 {
@@ -29,6 +29,15 @@ internal static class CloudflaredSetup
 
     /// <summary>Имя ConfigMap с правилами — оно же имя файла шаблона в чарте.</summary>
     public const string IngressConfigMap = "cloudflared-ingress";
+
+    /// <summary>
+    /// Аннотация переката пода туннеля: SHA-256 отрендеренного ConfigMap правил,
+    /// а не строки C#, поэтому смена хоста в values или включение app её меняет.
+    /// </summary>
+    public const string IngressChecksumAnnotation = "checksum/ingress";
+
+    public const string IngressChecksumExpression =
+        "{{ include (print $.Template.BasePath `/cloudflared/ingress.yaml`) . | sha256sum }}";
 
     // Все пробы — TCP на порт метрик, а не `/ready`, который отвечает 200 только
     // при живом соединении с Cloudflare. Трафик к поду через Service не идёт,
@@ -53,18 +62,22 @@ internal static class CloudflaredSetup
     /// </summary>
     public static IResourceBuilder<ContainerResource> Configure(ServiceGraphContext context) =>
         throw new InvalidOperationException(
-            $"'{AppHostNames.Resources.Cloudflared}' runs only in the cluster chart (ADR-071): "
+            $"'{AppHostNames.Resources.Cloudflared}' runs only in the cluster chart (ADR-090): "
                 + "aspire run serves the hall screen on the address Aspire publishes.");
 
     /// <summary>
     /// Токен туннеля — секрет среды, разный в test и prod; cloudflared читает его
     /// из <c>TUNNEL_TOKEN</c>, поэтому в аргументах и спецификации пода его нет.
     /// Правила — ConfigMap чарта, смонтированный файлом: туннель управляется
-    /// локально, и правила из дашборда Cloudflare он не берёт.
+    /// локально, и правила из дашборда Cloudflare он не берёт. Имена хостов
+    /// задают values среды через несекретные параметры чарта
+    /// <c>screen-hostname</c> и <c>app-hostname</c>.
     /// </summary>
     public static IResourceBuilder<ContainerResource> Publish(ServiceGraphContext context)
     {
         var token = context.Builder.AddParameter("cloudflared-tunnel-token", secret: true);
+        var screenHostname = context.Builder.AddParameter("screen-hostname");
+        var appHostname = context.Builder.AddParameter("app-hostname");
 
         return context.Builder
             .AddContainer(AppHostNames.Resources.Cloudflared, Image, Tag)
@@ -73,6 +86,11 @@ internal static class CloudflaredSetup
             .WithArgs("tunnel", "--config", $"{ConfigMount}/{TunnelIngress.FileName}", "run")
             .WithEnvironment("TUNNEL_TOKEN", token)
             .WithEnvironment("TUNNEL_METRICS", MetricsAddress)
+            // Эти две переменные cloudflared не читает: параметры нужны, чтобы
+            // ключи screen_hostname и app_hostname попали в values.yaml среды,
+            // а сами правила берут их из .Values.config.cloudflared в шаблоне.
+            .WithEnvironment("CLOUDFLARED_SCREEN_HOSTNAME", screenHostname)
+            .WithEnvironment("CLOUDFLARED_APP_HOSTNAME", appHostname)
             .AsClusterWorkload(Cluster)
             .PublishAsKubernetesService(kubernetes =>
             {
@@ -84,7 +102,10 @@ internal static class CloudflaredSetup
                 var pod = kubernetes.Workload.PodTemplate;
                 // Правка правил меняет шаблон пода, и Kubernetes перекатывает под:
                 // смонтированный файл cloudflared перечитывает только на старте.
-                pod.Metadata.Annotations["checksum/ingress"] = TunnelIngress.Checksum;
+                // Сумма считается по отрендеренному ConfigMap, а не по строке C#:
+                // смена хоста в values или включение app обязана перекатить под.
+                pod.Metadata.Annotations[CloudflaredSetup.IngressChecksumAnnotation] =
+                    CloudflaredSetup.IngressChecksumExpression;
                 pod.Spec.Volumes.Add(new VolumeV1
                 {
                     Name = "ingress",
@@ -99,31 +120,61 @@ internal static class CloudflaredSetup
 }
 
 /// <summary>
-/// Правила туннеля (ADR-071): маршруты экрана Auction по префиксу пути, на
-/// всё остальное — 404 от самого cloudflared, поэтому <c>/health</c> и gRPC
-/// наружу не выходят ещё до кода Auction. Путь — регулярное выражение Go без
-/// неявного якоря: без <c>^</c> правило пропустило бы <c>/x/screen/y</c>.
-/// Имени хоста в правилах нет: домен — свойство среды, и правило одинаково
-/// в test и prod. Адрес — Service Auction в namespace среды; совпадение с
-/// отрисованным Service держит правило чарта (tools/apphost/check-chart.py).
+/// Правила туннеля (ADR-090, A2-Б): точные пары host + path для экрана зала и
+/// Mini App, на всё остальное — 404 от самого cloudflared. Перекрёстные пары
+/// (<c>screen-хост + /app/</c>, <c>app-хост + /screen/</c>), <c>/health</c>,
+/// gRPC и прочие пути не совпадают ни с одной парой и получают 404. Правило
+/// <c>app</c> рендерится только при <c>enabled.mini_app: true</c>: выключение
+/// Mini App оставляет маршрут экрана зала и его SSE нетронутыми. Путь —
+/// регулярное выражение Go без неявного якоря, поэтому <c>^</c> обязателен.
 /// </summary>
 internal static class TunnelIngress
 {
     public const string FileName = "config.yml";
 
     public const string ScreenPath = "^/screen/";
+    public const string AppPath = "^/app/";
+
+    public const string ScreenHostnameValue = "{{ .Values.config.cloudflared.screen_hostname }}";
+    public const string AppHostnameValue = "{{ .Values.config.cloudflared.app_hostname }}";
+
+    // Условие Helm-шаблона: маршрут Mini App есть только у включённого workload.
+    public const string AppEnabledStart =
+        "{{ if eq (toString (dig `enabled` `mini_app` false .Values.AsMap)) `true` }}";
+    public const string AppEnabledEnd = "{{ end }}";
+
+    // Имена хостов — данные среды, но пустое имя, не DNS-имя или совпадение
+    // двух хостов ломает изоляцию origin: тогда оба маршрута открываются на
+    // одном домене (или значение ломает вложенный YAML cloudflared). Шаблон
+    // отказывает в рендере до выкладки, а не молча открывает лишнее.
+    private const string HostnamePattern =
+        "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$";
+
+    public const string HostnameGuards =
+        "{{ if not (regexMatch `" + HostnamePattern + "` (trim (toString .Values.config.cloudflared.screen_hostname))) }}"
+        + "{{ fail `cloudflared screen_hostname must be a lowercase DNS hostname` }}{{ end }}"
+        + "{{ if eq (toString (dig `enabled` `mini_app` false .Values.AsMap)) `true` }}"
+        + "{{ if not (regexMatch `" + HostnamePattern + "` (trim (toString .Values.config.cloudflared.app_hostname))) }}"
+        + "{{ fail `cloudflared app_hostname must be a lowercase DNS hostname when mini-app is enabled` }}{{ end }}"
+        + "{{ if eq (trim (toString .Values.config.cloudflared.screen_hostname)) (trim (toString .Values.config.cloudflared.app_hostname)) }}"
+        + "{{ fail `cloudflared screen_hostname and app_hostname must differ` }}{{ end }}{{ end }}";
 
     public static readonly string Origin =
         $"http://{AppHostNames.Resources.Auction}-service:{AuctionSetup.ContainerHttpPort}";
 
-    public static readonly string Config =
-        $"""
-        ingress:
-          - path: {ScreenPath}
-            service: {Origin}
-          - service: http_status:404
-        """ + "\n";
+    public static readonly string MiniAppOrigin =
+        $"http://{AppHostNames.Resources.MiniApp}-service:{MiniAppSetup.ContainerHttpPort}";
 
-    public static readonly string Checksum =
-        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Config)));
+    public static readonly string Config =
+        "ingress:\n"
+        + HostnameGuards
+        + $"  - hostname: {ScreenHostnameValue}\n"
+        + $"    path: {ScreenPath}\n"
+        + $"    service: {Origin}\n"
+        + AppEnabledStart
+        + $"  - hostname: {AppHostnameValue}\n"
+        + $"    path: {AppPath}\n"
+        + $"    service: {MiniAppOrigin}\n"
+        + AppEnabledEnd
+        + "  - service: http_status:404\n";
 }
