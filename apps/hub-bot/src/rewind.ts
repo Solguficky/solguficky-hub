@@ -22,6 +22,17 @@ function isIpAddress(host: string): boolean {
   return host.startsWith("[") || /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
 }
 
+const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+function isPublicHost(host: string): boolean {
+  if (isIpAddress(host)) return false;
+  const labels = host.split(".");
+  if (labels.length < 2) return false;
+  const last = labels[labels.length - 1];
+  if (last === "localhost" || last === "local") return false;
+  return labels.every((label) => DNS_LABEL.test(label));
+}
+
 export type RewindUrlResult =
   | { ok: true; url?: string }
   | { ok: false; error: string };
@@ -57,7 +68,7 @@ export function readRewindUrl(
   ) {
     return { ok: false, error: refusalMessage() };
   }
-  if (!url.hostname.includes(".") || isIpAddress(url.hostname)) {
+  if (!isPublicHost(url.hostname)) {
     return {
       ok: false,
       error: `${REWIND_URL} must have a public host name, not an IP address or a local name`,

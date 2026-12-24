@@ -7,7 +7,10 @@ import {
   type SendResult,
 } from "../../../core/delivery/index.js";
 import type { MediaChat } from "../../../core/media-chat.js";
-import { registerChatCommands } from "../../../core/menu-commands.js";
+import {
+  type ChatCommandsSync,
+  createChatCommandsSync,
+} from "../../../core/menu-commands.js";
 import { renderAuctionAnnouncement } from "../../../core/notifications/auction-announcement-notice.js";
 import { renderAuctionCancelledNotice } from "../../../core/notifications/auction-cancelled-notice.js";
 import type { FinalNotice } from "../../../core/notifications/final-notice.js";
@@ -781,7 +784,12 @@ export function createNotificationSender(
   photos?: AnnouncementPhotos,
   // Чат медиа ботов: своё фото или видео объявления (PER-776).
   media?: MediaChat,
+  // Общая с ботом память записанных списков команд чата (PER-952): без неё
+  // уведомление о назначении администратором не сдвинет кэш бота, и тот не
+  // вернёт `/rewind` на следующем действии.
+  chatCommandsSync?: ChatCommandsSync,
 ): NotificationSender<OutgoingNotification> {
+  const syncCommands = chatCommandsSync ?? createChatCommandsSync();
   return {
     async send({ telegramUserId, message: content }) {
       const message = renderNotification(
@@ -832,13 +840,11 @@ export function createNotificationSender(
         });
         // Назначенному администратором — команда `/manage` в списке его чата
         // (PER-468; решение владельца 10 октября 2026 года). Отказ записи
-        // доставку не отменяет: вход `/start` поставит список снова.
+        // доставку не отменяет: вход `/start` поставит список снова. Пишем
+        // через общий с ботом кэш: следующее действие администратора вернёт
+        // `/rewind`, если адрес Mini App задан (PER-952).
         if (content.kind === "preset-granted") {
-          await registerChatCommands(
-            api,
-            Number(telegramUserId),
-            managerCommands,
-          );
+          await syncCommands(api, Number(telegramUserId), managerCommands);
         }
         return { kind: "sent" };
       } catch (cause) {

@@ -223,6 +223,7 @@ export type HarnessOptions = Partial<
     | "auctionBotUsername"
     | "supportBotUsername"
     | "rewindUrl"
+    | "chatCommandsSync"
     | "hall"
     | "build"
     | "files"

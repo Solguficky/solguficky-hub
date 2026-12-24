@@ -12,6 +12,7 @@ import {
 } from "../../core/delivery/index.js";
 import { countFailure } from "../../core/failures.js";
 import { createMediaChat } from "../../core/media-chat.js";
+import { createChatCommandsSync } from "../../core/menu-commands.js";
 import {
   createFinalNoticeRender,
   isFinalNotice,
@@ -241,11 +242,16 @@ export const hubSurface: SurfaceDefinition = ({
           commands: communityChatCommands,
           logger,
         });
+  // Один кэш записанных списков команд чата на бота и отправитель уведомлений
+  // (PER-952): `preset-granted` пишет `/manage` через него, поэтому следующее
+  // действие администратора видит запись и возвращает `/rewind`.
+  const chatCommandsSync = createChatCommandsSync(logger);
   const bot = createBot({
     token,
     dispatcher,
     identity,
     logger,
+    chatCommandsSync,
     tracing,
     presentation: config.presentation,
     environment,
@@ -422,6 +428,7 @@ export const hubSurface: SurfaceDefinition = ({
     // Выключенный чат медиа не пишет отказ на каждого получателя: пост тогда
     // уходит текстом молча.
     mediaChat.enabled ? mediaChat : undefined,
+    chatCommandsSync,
   );
   return {
     ok: true,

@@ -75,7 +75,10 @@ import {
 import { countFailure, type FailureCategory } from "../../../core/failures.js";
 import type { LogFields, Logger } from "../../../core/logging.js";
 import type { MediaChat } from "../../../core/media-chat.js";
-import { createChatCommandsSync } from "../../../core/menu-commands.js";
+import {
+  type ChatCommandsSync,
+  createChatCommandsSync,
+} from "../../../core/menu-commands.js";
 import {
   createAnnouncementPhotos,
   logMissingAnnouncementPhoto,
@@ -802,6 +805,10 @@ export type BotRuntime = {
   // Полный адрес Mini App Rewind 2026 (PER-950, PER-952). Нет — сезонного
   // блока и кнопки нет, `/rewind` отвечает подсказкой.
   rewindUrl?: string;
+  // Общая память записанных списков команд чата (PER-952): уведомление о
+  // назначении администратором пишет через неё, и следующее действие
+  // администратора возвращает `/rewind`. Нет — бот заводит свою.
+  chatCommandsSync?: ChatCommandsSync;
   // Данные сборки образа (PER-736): строку версии «Помощь» показывает
   // мейнтейнеру. Нет — версия называется локальной сборкой.
   build?: BuildInfo;
@@ -1663,7 +1670,8 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
   const albums = createSeenAlbums();
   const posts = createPublishedPosts();
   const hintedAlbums = createHintedAlbums();
-  const syncCommands = createChatCommandsSync(runtime.logger);
+  const syncCommands =
+    runtime.chatCommandsSync ?? createChatCommandsSync(runtime.logger);
   const liveCards =
     runtime.live === undefined
       ? undefined

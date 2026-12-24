@@ -18,6 +18,7 @@ import {
 import type { TelegramEnvironment } from "../../../core/config.js";
 import { strayHintText } from "../../../core/entry.js";
 import * as failures from "../../../core/failures.js";
+import { createChatCommandsSync } from "../../../core/menu-commands.js";
 import { noopTracing } from "../../../core/tracing.js";
 import type { Dispatcher } from "../application/dispatcher.js";
 import { createDispatcher } from "../application/dispatcher.js";
@@ -51,6 +52,7 @@ import type { Notifications } from "../notifications/port.js";
 import { createBot } from "./bot.js";
 import { hubCommands, managerCommands } from "./commands.js";
 import { tokenToUuid, uuidToToken } from "./meetup-deep-link.js";
+import { createNotificationSender } from "./notification-message.js";
 import { auctionFaqData } from "./parse-callback.js";
 import { escapeHtml, refusalText, screenText } from "./screens/kit.js";
 
@@ -7587,6 +7589,60 @@ describe("presentation adapter", () => {
       expect(JSON.stringify(blocked.calls)).not.toContain(rewindUrl);
       expect(JSON.stringify(blocked.calls)).not.toContain("Распаковка");
       expect(blocked.commands).toEqual([]);
+    });
+
+    it("restores /rewind after a preset-granted notice writes through the shared chat command cache", async () => {
+      const chatCommandsSync = createChatCommandsSync();
+      const { bot, commands } = createHarness(
+        resolvedIdentity("admin"),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl, chatCommandsSync },
+      );
+      const sender = createNotificationSender(
+        bot.api as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        chatCommandsSync,
+      );
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/start"));
+      const afterAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
+
+      await expect(
+        sender.send({
+          telegramUserId: 42n,
+          message: { kind: "preset-granted", preset: "admin" },
+        }),
+      ).resolves.toEqual({ kind: "sent" });
+      const afterNotice = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNotice.length).toBe(afterAction.length + 1);
+      const noticePayload = afterNotice.at(-1)?.payload as
+        | { commands?: readonly { command: string }[] }
+        | undefined;
+      expect(noticePayload?.commands).toEqual(managerCommands);
+
+      await bot.handleUpdate(messageUpdate("/help"));
+      const afterNextAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNextAction.length).toBe(afterNotice.length + 1);
+      expect(afterNextAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
     });
   });
 

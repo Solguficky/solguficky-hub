@@ -101,6 +101,23 @@ describe("readHubConfig", () => {
     }
   });
 
+  it("refuses a community chat id that is not a group id", () => {
+    for (const raw of [
+      "4012345678",
+      "-12a",
+      "@community",
+      "-99999999999999999",
+      "-0",
+      "-000",
+      "-0123",
+    ]) {
+      expect(readHubConfig({ BOT_COMMUNITY_CHAT_ID: raw })).toEqual({
+        ok: false,
+        error: "BOT_COMMUNITY_CHAT_ID must be a group id like -…",
+      });
+    }
+  });
+
   // PER-952: полный адрес Mini App Rewind задаётся конфигурацией процесса;
   // пустое значение равно отсутствующему и выключает вход целиком.
   it("reads the optional Rewind URL and treats empty as off", () => {
@@ -131,6 +148,20 @@ describe("readHubConfig", () => {
       "https://127.0.0.1/app/rewind/",
       "https://localhost/app/rewind/",
       "not a url",
+    ]) {
+      const result = readHubConfig({ BOT_REWIND_URL: raw });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error).toContain("BOT_REWIND_URL");
+    }
+  });
+
+  it("refuses a Rewind URL with malformed DNS labels or a local name", () => {
+    for (const raw of [
+      "https://app..example.org/app/rewind/",
+      "https://./app/rewind/",
+      "https://.example.org/app/rewind/",
+      "https://app.localhost/app/rewind/",
+      "https://app.local/app/rewind/",
     ]) {
       const result = readHubConfig({ BOT_REWIND_URL: raw });
       expect(result.ok).toBe(false);
