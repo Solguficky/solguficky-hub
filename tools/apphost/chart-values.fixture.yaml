@@ -18,3 +18,9 @@ parameters:
     auction_image: "ghcr.io/solguficky/auction@sha256:5555555555555555555555555555555555555555555555555555555555555555"
   achievements:
     achievements_image: "ghcr.io/solguficky/achievements@sha256:6666666666666666666666666666666666666666666666666666666666666666"
+config:
+  cloudflared:
+    screen_hostname: "screen.example.org"
+    app_hostname: "app.example.org"
+  mini_app:
+    rewind_snapshot_revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

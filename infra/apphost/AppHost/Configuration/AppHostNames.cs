@@ -40,10 +40,13 @@ public static class AppHostNames
         // Бот поддержки (ADR-068).
         public const string SupportBot = "support-bot";
 
+        // HTTP-граница Mini App Rewind 2026 (ADR-090).
+        public const string MiniApp = "mini-app";
+
         // Сквозной сервис ачивок (ADR-077).
         public const string Achievements = "achievements";
 
-        // Публичный вход к экрану зала, только в чарте (ADR-071).
+        // Публичный вход в кластер, только в чарте (ADR-090, заменяет ADR-071).
         public const string Cloudflared = "cloudflared";
     }
 
