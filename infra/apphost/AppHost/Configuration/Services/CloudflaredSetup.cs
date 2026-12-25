@@ -135,8 +135,8 @@ internal static class TunnelIngress
     public const string ScreenPath = "^/screen/";
     public const string AppPath = "^/app/";
 
-    public const string ScreenHostnameValue = "{{ .Values.config.cloudflared.screen_hostname }}";
-    public const string AppHostnameValue = "{{ .Values.config.cloudflared.app_hostname }}";
+    public const string ScreenHostnameValue = "{{ $screenHost }}";
+    public const string AppHostnameValue = "{{ $appHost }}";
 
     // Условие Helm-шаблона: маршрут Mini App есть только у включённого workload.
     public const string AppEnabledStart =
@@ -148,16 +148,23 @@ internal static class TunnelIngress
     // одном домене (или значение ломает вложенный YAML cloudflared). Шаблон
     // отказывает в рендере до выкладки, а не молча открывает лишнее.
     private const string HostnamePattern =
-        "^[a-z0-9]([a-z0-9-]*[a-z0-9])?([.][a-z0-9]([a-z0-9-]*[a-z0-9])?)+$";
+        "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$";
 
     public const string HostnameGuards =
-        "{{ if not (regexMatch `" + HostnamePattern + "` (trim (toString .Values.config.cloudflared.screen_hostname))) }}"
+        "{{ $screenHost := trim (toString .Values.config.cloudflared.screen_hostname) }}"
+        + "{{ $appHost := trim (toString .Values.config.cloudflared.app_hostname) }}"
+        + "{{ if not (regexMatch `" + HostnamePattern + "` $screenHost) }}"
         + "{{ fail `cloudflared screen_hostname must be a lowercase DNS hostname` }}{{ end }}"
-        + "{{ if eq (toString (dig `enabled` `mini_app` false .Values.AsMap)) `true` }}"
-        + "{{ if not (regexMatch `" + HostnamePattern + "` (trim (toString .Values.config.cloudflared.app_hostname))) }}"
+        + "{{ if not (le (len $screenHost) 253) }}"
+        + "{{ fail `cloudflared screen_hostname must be at most 253 characters` }}{{ end }}"
+        + AppEnabledStart
+        + "{{ if not (regexMatch `" + HostnamePattern + "` $appHost) }}"
         + "{{ fail `cloudflared app_hostname must be a lowercase DNS hostname when mini-app is enabled` }}{{ end }}"
-        + "{{ if eq (trim (toString .Values.config.cloudflared.screen_hostname)) (trim (toString .Values.config.cloudflared.app_hostname)) }}"
-        + "{{ fail `cloudflared screen_hostname and app_hostname must differ` }}{{ end }}{{ end }}";
+        + "{{ if not (le (len $appHost) 253) }}"
+        + "{{ fail `cloudflared app_hostname must be at most 253 characters` }}{{ end }}"
+        + "{{ if eq $screenHost $appHost }}"
+        + "{{ fail `cloudflared screen_hostname and app_hostname must differ` }}{{ end }}"
+        + AppEnabledEnd;
 
     public static readonly string Origin =
         $"http://{AppHostNames.Resources.Auction}-service:{AuctionSetup.ContainerHttpPort}";
@@ -167,6 +174,7 @@ internal static class TunnelIngress
 
     public static readonly string Config =
         "ingress:\n"
+        + "{{ if eq (toString (dig `enabled` `cloudflared` false .Values.AsMap)) `true` }}"
         + HostnameGuards
         + $"  - hostname: {ScreenHostnameValue}\n"
         + $"    path: {ScreenPath}\n"
@@ -176,5 +184,8 @@ internal static class TunnelIngress
         + $"    path: {AppPath}\n"
         + $"    service: {MiniAppOrigin}\n"
         + AppEnabledEnd
-        + "  - service: http_status:404\n";
+        + "  - service: http_status:404\n"
+        + "{{ else }}"
+        + "  - service: http_status:404\n"
+        + "{{ end }}";
 }

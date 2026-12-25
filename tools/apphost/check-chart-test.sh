@@ -106,14 +106,15 @@ spec:
       annotations:
         checksum/config: "$checksum"
         checksum/secrets: "$checksum"
-        rewind.solguficky/snapshot-revision: "$revision"
+        rewind.solguficky/snapshot-revision: ""
     spec:
       containers:
         - command:
             - "node"
           image: "ghcr.io/solguficky/hub-bot@$digest"
           livenessProbe:
-            tcpSocket:
+            httpGet:
+              path: "/health"
               port: 8080
           name: "mini-app"
           readinessProbe:
@@ -157,7 +158,7 @@ metadata:
 data:
   IDENTITY_GRPC_URL: "http://identity-service:50051"
   REWIND_SNAPSHOT_PATH: "/etc/mini-app/rewind/snapshot.json"
-  REWIND_SNAPSHOT_REVISION: "$revision"
+  REWIND_SNAPSHOT_REVISION: ""
 EOF
 }
 
@@ -281,7 +282,7 @@ metadata:
   labels:
     app.kubernetes.io/component: "cloudflared"
 data:
-  config.yml: "ingress:\n  - hostname: screen.example.org\n    path: ^/screen/\n    service: http://auction-service:8080\n  - service: http_status:404\n"
+  config.yml: "ingress:\n  - service: http_status:404\n"
 EOF
 }
 
@@ -328,6 +329,32 @@ tree() {
     echo "$work"
 }
 
+# enable_switched WORK - cloudflared and achievements run one replica
+enable_switched() {
+    sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$1/solguficky-hub/templates/cloudflared/deployment.yaml" \
+        "$1/solguficky-hub/templates/achievements/deployment.yaml"
+}
+
+# enable_mini_app WORK - Mini App runs one replica with a valid revision
+enable_mini_app() {
+    sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$1/solguficky-hub/templates/mini-app/deployment.yaml"
+    sed -i "s|rewind.solguficky/snapshot-revision: \"\"|rewind.solguficky/snapshot-revision: \"$revision\"|" \
+        "$1/solguficky-hub/templates/mini-app/deployment.yaml"
+    sed -i "s|REWIND_SNAPSHOT_REVISION: \"\"|REWIND_SNAPSHOT_REVISION: \"$revision\"|" \
+        "$1/solguficky-hub/templates/mini-app/config.yaml"
+}
+
+# add_screen_rule WORK / add_app_rule WORK - exact host+path rules before 404
+add_screen_rule() {
+    sed -i 's|  - service: http_status:404\\n|  - hostname: screen.example.org\\n    path: ^/screen/\\n    service: http://auction-service:8080\\n  - service: http_status:404\\n|' \
+        "$1/solguficky-hub/templates/cloudflared/deployment.yaml"
+}
+
+add_app_rule() {
+    sed -i 's|  - service: http_status:404\\n|  - hostname: app.example.org\\n    path: ^/app/\\n    service: http://mini-app-service:8080\\n  - service: http_status:404\\n|' \
+        "$1/solguficky-hub/templates/cloudflared/deployment.yaml"
+}
+
 # A case renders with the tunnel switched off unless it names --rendered-enabled.
 assert_passes() {
     if output=$("$python" "$check" "${3:---rendered}" "$2" 2>&1); then
@@ -356,16 +383,15 @@ work=$(tree good)
 assert_passes "ten workloads and the topology Job by the rules pass" "$work"
 
 work=$(tree tunnel-enabled)
-sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$work/solguficky-hub/templates/cloudflared/deployment.yaml" \
-    "$work/solguficky-hub/templates/achievements/deployment.yaml" \
-    "$work/solguficky-hub/templates/mini-app/deployment.yaml"
-sed -i 's|  - service: http_status:404\\n|  - hostname: app.example.org\\n    path: ^/app/\\n    service: http://mini-app-service:8080\\n  - service: http_status:404\\n|' \
-    "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
+enable_switched "$work"
+enable_mini_app "$work"
+add_screen_rule "$work"
+add_app_rule "$work"
 assert_passes "the switched workloads run one replica where the environment enables them" "$work" --rendered-enabled
 
 work=$(tree tunnel-without-app)
-sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$work/solguficky-hub/templates/cloudflared/deployment.yaml" \
-    "$work/solguficky-hub/templates/achievements/deployment.yaml"
+enable_switched "$work"
+add_screen_rule "$work"
 assert_passes "cloudflared on without Mini App keeps the screen route and its 404" "$work" --rendered-without-app
 
 work=$(tree achievements-on-without-key)
@@ -388,16 +414,22 @@ sed -i 's/replicas: !!int "0"/replicas: "1"/' "$work/solguficky-hub/templates/cl
 assert_fails "a quoted replica count the Kubernetes API rejects" 'cloudflared: replicas must be !!int "1", got "1"' "$work" --rendered-enabled
 
 work=$(tree tunnel-unanchored-path)
+enable_switched "$work"
+add_screen_rule "$work"
 sed -i 's|path: \^/screen/|path: /screen/|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
-assert_fails "an unanchored screen path that passes /x/screen/y" "cloudflared: ingress rules must be exact host+path pairs" "$work"
+assert_fails "an unanchored screen path that passes /x/screen/y" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-without-app
 
 work=$(tree tunnel-no-catch-all)
+enable_switched "$work"
+add_screen_rule "$work"
 sed -i 's|  - service: http_status:404\\n||' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
-assert_fails "rules without the 404 catch-all" "cloudflared: ingress rules must be exact host+path pairs" "$work"
+assert_fails "rules without the 404 catch-all" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-without-app
 
 work=$(tree tunnel-to-grpc)
+enable_switched "$work"
+add_screen_rule "$work"
 sed -i 's|auction-service:8080|auction-service:8081|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
-assert_fails "rules reaching the gRPC port" "cloudflared: ingress rules must be exact host+path pairs" "$work"
+assert_fails "rules reaching the gRPC port" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-without-app
 
 work=$(tree tunnel-origin-missing)
 rm "$work/solguficky-hub/templates/auction/service.yaml"
@@ -408,24 +440,27 @@ rm "$work/solguficky-hub/templates/mini-app/service.yaml"
 assert_fails "rules reaching a Mini App Service the chart does not render" "cloudflared: chart renders no mini-app-service Service" "$work"
 
 work=$(tree tunnel-cross-pair)
+enable_switched "$work"
+add_screen_rule "$work"
 sed -i 's|path: \^/screen/|path: ^/app/|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
-assert_fails "a cross-pair path on the screen hostname" "cloudflared: ingress rules must be exact host+path pairs" "$work"
+assert_fails "a cross-pair path on the screen hostname" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-without-app
 
 work=$(tree tunnel-app-route-without-switch)
-sed -i 's|  - service: http_status:404\\n|  - hostname: app.example.org\\n    path: ^/app/\\n    service: http://mini-app-service:8080\\n  - service: http_status:404\\n|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
-assert_fails "the app route rendered while Mini App is off" "cloudflared: ingress rules must be exact host+path pairs" "$work"
+add_app_rule "$work"
+assert_fails "the app route rendered while cloudflared is off" "cloudflared: ingress rules while cloudflared is disabled must be only http_status:404" "$work"
 
 work=$(tree tunnel-app-route-missing-when-enabled)
-sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$work/solguficky-hub/templates/cloudflared/deployment.yaml" \
-    "$work/solguficky-hub/templates/achievements/deployment.yaml" \
-    "$work/solguficky-hub/templates/mini-app/deployment.yaml"
+enable_switched "$work"
+enable_mini_app "$work"
+add_screen_rule "$work"
 assert_fails "Mini App enabled but its route missing" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-enabled
 
 work=$(tree tunnel-same-hostnames)
-sed -i 's/replicas: !!int "0"/replicas: !!int "1"/' "$work/solguficky-hub/templates/cloudflared/deployment.yaml" \
-    "$work/solguficky-hub/templates/achievements/deployment.yaml" \
-    "$work/solguficky-hub/templates/mini-app/deployment.yaml"
-sed -i 's|  - service: http_status:404\\n|  - hostname: screen.example.org\\n    path: ^/app/\\n    service: http://mini-app-service:8080\\n  - service: http_status:404\\n|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
+enable_switched "$work"
+enable_mini_app "$work"
+add_screen_rule "$work"
+add_app_rule "$work"
+sed -i 's|  - hostname: app.example.org|  - hostname: screen.example.org|' "$work/solguficky-hub/templates/cloudflared/deployment.yaml"
 assert_fails "both routes on the same hostname" "cloudflared: ingress rules must be exact host+path pairs" "$work" --rendered-enabled
 
 work=$(tree tunnel-token-argument)
@@ -501,8 +536,20 @@ sed -i '/rewind.solguficky\/snapshot-revision:/d' "$work/solguficky-hub/template
 assert_fails "Mini App without a snapshot revision annotation" "mini-app: pod template has no rewind.solguficky/snapshot-revision annotation" "$work"
 
 work=$(tree mini-app-snapshot-annotation-wrong)
+enable_switched "$work"
+enable_mini_app "$work"
+add_screen_rule "$work"
+add_app_rule "$work"
 sed -i "s|$revision|0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef|" "$work/solguficky-hub/templates/mini-app/deployment.yaml"
-assert_fails "Mini App with a hardcoded snapshot revision" "mini-app: rewind.solguficky/snapshot-revision must render the revision from values" "$work"
+assert_fails "Mini App with a hardcoded snapshot revision" "mini-app: rewind.solguficky/snapshot-revision must render the revision from values" "$work" --rendered-enabled
+
+work=$(tree mini-app-liveness-tcp)
+sed -i '0,/httpGet:/s//tcpSocket:/' "$work/solguficky-hub/templates/mini-app/deployment.yaml"
+assert_fails "Mini App liveness over TCP" "mini-app: livenessProbe must be httpGet, got tcpSocket" "$work"
+
+work=$(tree mini-app-probe-path-wrong)
+sed -i '0,/path: "\/health"/s//path: "\/ready"/' "$work/solguficky-hub/templates/mini-app/deployment.yaml"
+assert_fails "Mini App liveness probing another path" "mini-app: livenessProbe must probe /health on port 8080" "$work"
 
 work=$(tree mini-app-snapshot-writable)
 sed -i '/mountPath: "\/etc\/mini-app\/rewind"/{n;s/readOnly: true/readOnly: false/}' "$work/solguficky-hub/templates/mini-app/deployment.yaml"

@@ -159,4 +159,62 @@ describe("snapshot", () => {
       expect(result.error).toBe("REWIND snapshot schema is invalid");
     }
   });
+
+  it.each([
+    [
+      "community direct personal_by_identity_id",
+      {
+        community: {
+          personal_by_identity_id: { [identityA]: {} },
+        },
+      },
+    ],
+    [
+      "community nested personal_by_username",
+      {
+        community: {
+          nested: { deeper: { personal_by_username: "someone" } },
+        },
+      },
+    ],
+    [
+      "community inside an array personal_by_identity_id",
+      {
+        community: {
+          items: [{ ok: true }, { personal_by_identity_id: {} }],
+        },
+      },
+    ],
+    [
+      "personal record direct personal_by_username",
+      {
+        personal_by_identity_id: {
+          [identityA]: { personal_by_username: "someone" },
+        },
+      },
+    ],
+    [
+      "personal record nested personal_by_identity_id",
+      {
+        personal_by_identity_id: {
+          [identityA]: { nested: { personal_by_identity_id: {} } },
+        },
+      },
+    ],
+    [
+      "personal record inside an array personal_by_username",
+      {
+        personal_by_identity_id: {
+          [identityA]: { items: [{ personal_by_username: "someone" }] },
+        },
+      },
+    ],
+  ])("rejects forbidden nested key: %s", (_name, overrides) => {
+    const result = snapshotWith(overrides as Record<string, unknown>);
+
+    expect(result).toEqual({
+      ok: false,
+      error: "REWIND snapshot schema is invalid",
+    });
+  });
 });

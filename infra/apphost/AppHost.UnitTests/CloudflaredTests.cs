@@ -83,11 +83,16 @@ public class CloudflaredTests
             + $"    path: {TunnelIngress.AppPath}\n"
             + "    service: http://mini-app-service:8080\n";
 
-        config.ShouldStartWith("ingress:\n");
+        config.ShouldStartWith(
+            "ingress:\n{{ if eq (toString (dig `enabled` `cloudflared` false .Values.AsMap)) `true` }}"
+        );
         config.ShouldContain(TunnelIngress.HostnameGuards);
         config.ShouldContain(screenRule);
         config.ShouldContain(appRule);
-        config.ShouldEndWith("  - service: http_status:404\n");
+        config.ShouldContain(
+            "  - service: http_status:404\n{{ else }}  - service: http_status:404\n{{ end }}"
+        );
+        config.ShouldEndWith("  - service: http_status:404\n{{ end }}");
         config.ShouldNotContain("http://mini-app-service:8081");
         config.ShouldNotContain("http://auction-service:8081");
     }

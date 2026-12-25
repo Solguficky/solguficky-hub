@@ -386,4 +386,33 @@ describe("mini-app HTTP boundary", () => {
 
     expect(status).toBe(404);
   });
+
+  it("logs unknown routes as unknown without the raw path marker", async () => {
+    const { base, lines } = await startCaptured(
+      fakeIdentity(async () => ({ granted: true, identityId: identityA })),
+    );
+    const marker = "UNKNOWN-ROUTE-MARKER-976";
+    const status = await new Promise<number>((resolve, reject) => {
+      const target = new URL(base);
+      const request = http.request(
+        {
+          hostname: target.hostname,
+          port: target.port,
+          path: `/app/rewind/${marker}`,
+          method: "GET",
+        },
+        (response) => {
+          response.resume();
+          resolve(response.statusCode ?? 0);
+        },
+      );
+      request.on("error", reject);
+      request.end();
+    });
+
+    expect(status).toBe(404);
+    const log = lines.join("");
+    expect(log).toContain('"operation":"GET unknown"');
+    expect(log).not.toContain(marker);
+  });
 });

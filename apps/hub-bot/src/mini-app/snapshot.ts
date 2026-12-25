@@ -14,6 +14,10 @@ const allowedKeys = new Set([
   "community",
   "personal_by_identity_id",
 ]);
+const forbiddenNestedKeys = new Set([
+  "personal_by_identity_id",
+  "personal_by_username",
+]);
 
 export type Snapshot = {
   schemaVersion: 1;
@@ -33,6 +37,21 @@ export type SnapshotEnvelope = {
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function containsForbiddenNestedKey(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    return value.some(containsForbiddenNestedKey);
+  }
+  if (!isPlainObject(value)) {
+    return false;
+  }
+  for (const [key, child] of Object.entries(value)) {
+    if (forbiddenNestedKeys.has(key) || containsForbiddenNestedKey(child)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function parseSnapshot(text: string): Loaded<Snapshot> {
@@ -82,12 +101,19 @@ export function parseSnapshot(text: string): Loaded<Snapshot> {
   if (year !== defaultRewindYear) {
     return { ok: false, error: "REWIND snapshot year must be 2026" };
   }
+  if (containsForbiddenNestedKey(parsed["community"])) {
+    return { ok: false, error: "REWIND snapshot schema is invalid" };
+  }
 
   const personal = new Map<string, Record<string, unknown>>();
   for (const [identityId, record] of Object.entries(
     parsed["personal_by_identity_id"],
   )) {
-    if (identityId === "" || !isPlainObject(record)) {
+    if (
+      identityId === "" ||
+      !isPlainObject(record) ||
+      containsForbiddenNestedKey(record)
+    ) {
       return { ok: false, error: "REWIND snapshot schema is invalid" };
     }
     personal.set(identityId, record);

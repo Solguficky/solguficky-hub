@@ -40,17 +40,28 @@ internal static class MiniAppSetup
     private const string Entrypoint = "dist/src/mini-app/main.js";
     private const string SnapshotFixtureRelative = "fixtures/rewind/snapshot.synthetic.json";
 
-    // Лимит 128 Mi — запас в квоте stage 1424 Mi (ADR-090, A1-А); пробы HTTP:
-    // readiness спрашивает /health, startup и liveness — TCP на тот же порт.
+    // Лимит 128 Mi — запас в квоте stage 1424 Mi (ADR-090, A1-А); пробы:
+    // startup — TCP на порт, readiness и liveness спрашивают /health по HTTP.
     private static readonly ClusterWorkload Cluster = new(
         RunAsUser: 1000,
         CpuRequest: "10m",
         MemoryRequest: "32Mi",
         CpuLimit: "200m",
         MemoryLimit: "128Mi",
-        Probe: new HttpProbe(ContainerHttpPort, HealthPath),
+        Probe: new HttpProbe(ContainerHttpPort, HealthPath, LivenessPath: HealthPath),
         ImageOf: AppHostNames.Resources.HubBot,
         Switched: true);
+
+    private const string SnapshotRevisionPattern = "^[0-9a-f]{64}$";
+
+    // При включённом workload ревизия снимка обязана быть SHA-256 (64 hex):
+    // пустое или битое значение иначе дало бы под без переката/с чужим
+    // хешем. При enabled.mini_app: false аннотация может оставаться пустой.
+    internal const string SnapshotRevisionAnnotationTemplate =
+        "{{ if eq (toString (dig `enabled` `mini_app` false .Values.AsMap)) `true` }}"
+        + "{{ if not (regexMatch `" + SnapshotRevisionPattern + "` (trim (toString .Values.config.mini_app.rewind_snapshot_revision))) }}"
+        + "{{ fail `mini-app rewind_snapshot_revision must be 64 lowercase hex characters` }}{{ end }}{{ end }}"
+        + "{{ printf `%q` (trim (toString .Values.config.mini_app.rewind_snapshot_revision)) }}";
 
     /// <summary>
     /// Локальный профиль <c>mini-app</c>: собранный <c>dist</c> пакета под
@@ -111,7 +122,7 @@ internal static class MiniAppSetup
             {
                 var pod = kubernetes.Workload.PodTemplate;
                 pod.Metadata.Annotations[SnapshotRevisionAnnotation] =
-                    "{{ .Values.config.mini_app.rewind_snapshot_revision }}";
+                    SnapshotRevisionAnnotationTemplate;
                 pod.Spec.Volumes.Add(new VolumeV1
                 {
                     Name = "rewind-snapshot",

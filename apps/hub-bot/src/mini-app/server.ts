@@ -23,6 +23,15 @@ export type MiniAppOptions = {
 
 const apiPath = "/app/api/rewind/2026";
 const shellPaths = new Set(["/app/rewind/", "/app/rewind/index.html"]);
+const knownPaths = new Set([
+  "/health",
+  "/app/rewind",
+  "/app/rewind/",
+  "/app/rewind/index.html",
+  "/app/rewind/app.js",
+  "/app/rewind/style.css",
+  apiPath,
+]);
 const maxAuthorizationLength = 8192 + 4;
 
 type ResponseBody = {
@@ -118,7 +127,9 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       res.end(response.body);
       const durationUs = Number((process.hrtime.bigint() - startedAt) / 1000n);
       logResponse(options.logger, response, {
-        operation: `${method} ${path ?? "unknown"}`,
+        operation: `${method} ${
+          path !== undefined && knownPaths.has(path) ? path : "unknown"
+        }`,
         request_id: requestId,
         duration_us: Math.round(durationUs),
       });

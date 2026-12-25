@@ -88,6 +88,7 @@ TUNNEL_ORIGIN = "auction-service"
 MINI_APP = "mini-app"
 MINI_APP_ORIGIN = "mini-app-service"
 MINI_APP_PORT = "8080"
+MINI_APP_HEALTH_PATH = "/health"
 SCREEN_PATH = "^/screen/"
 APP_PATH = "^/app/"
 SCREEN_HOSTNAME = "screen.example.org"
@@ -103,8 +104,9 @@ WITHOUT_PROBES = {"hub-bot", "auction-bot", "support-bot"}
 SHARED_IMAGES = {"auction-bot": "hub-bot", "support-bot": "hub-bot", "mini-app": "hub-bot"}
 GRPC_PROBES = {"livenessProbe": "grpc", "readinessProbe": "grpc"}
 HTTP_READINESS = {"startupProbe": "tcpSocket", "livenessProbe": "tcpSocket", "readinessProbe": "httpGet"}
+MINI_APP_HTTP_PROBES = {"startupProbe": "tcpSocket", "livenessProbe": "httpGet", "readinessProbe": "httpGet"}
 TCP_ONLY = {"startupProbe": "tcpSocket", "livenessProbe": "tcpSocket", "readinessProbe": "tcpSocket"}
-PROBES = {"auction": HTTP_READINESS, "cloudflared": TCP_ONLY, "mini-app": HTTP_READINESS}
+PROBES = {"auction": HTTP_READINESS, "cloudflared": TCP_ONLY, "mini-app": MINI_APP_HTTP_PROBES}
 PROBE_ACTIONS = ("grpc", "httpGet", "tcpSocket", "exec")
 WORKLOAD_KINDS = {"Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob", "Pod"}
 
@@ -152,7 +154,7 @@ def check_workload(name: str, text: str, enabled_keys: set[str] | None = None) -
 
     errors.extend(check_pod(name, text))
     if name == MINI_APP:
-        errors.extend(check_mini_app(text))
+        errors.extend(check_mini_app(text, MINI_APP in enabled_keys))
     for checksum in ("checksum/config", "checksum/secrets"):
         if not re.search(rf'^\s+{re.escape(checksum)}:\s*"?[0-9a-f]{{64}}"?\s*$', text, re.M):
             errors.append(f"{name}: pod template has no {checksum} annotation, a values change would not roll the pod")
@@ -167,7 +169,7 @@ def check_workload(name: str, text: str, enabled_keys: set[str] | None = None) -
     return errors
 
 
-def check_mini_app(text: str) -> list[str]:
+def check_mini_app(text: str, enabled: bool) -> list[str]:
     """Mini App's own shape: separate CMD, external Secret, revision annotation."""
     errors = []
     if not re.search(r'^\s*(?:-\s+)?command:\s*\n\s+-\s+"?node"?\s*$', text, re.M):
@@ -184,12 +186,20 @@ def check_mini_app(text: str) -> list[str]:
         + r'"?\s*$', text, re.M
     ):
         errors.append(f"{MINI_APP}: snapshot must come from the external Secret {SNAPSHOT_SECRET}")
-    annotation_regex = rf'^ {{8,}}{re.escape(SNAPSHOT_REVISION_ANNOTATION)}:\s*"?([0-9a-f]{{64}})"?\s*$'
+    annotation_regex = rf'^ {{8,}}{re.escape(SNAPSHOT_REVISION_ANNOTATION)}:\s*"?([^"\n]*)"?\s*$'
     annotation = re.search(annotation_regex, text, re.M)
     if not annotation:
         errors.append(f"{MINI_APP}: pod template has no {SNAPSHOT_REVISION_ANNOTATION} annotation")
-    elif annotation.group(1) != SNAPSHOT_REVISION:
+    elif enabled and annotation.group(1) != SNAPSHOT_REVISION:
         errors.append(f"{MINI_APP}: {SNAPSHOT_REVISION_ANNOTATION} must render the revision from values")
+    for probe in ("livenessProbe", "readinessProbe"):
+        block = probe_block(text, probe)
+        if block is None:
+            continue
+        if not re.search(rf'^\s+path:\s*"?{re.escape(MINI_APP_HEALTH_PATH)}"?\s*$', block, re.M) or not re.search(
+            rf"^\s+port:\s*{MINI_APP_PORT}\s*$", block, re.M
+        ):
+            errors.append(f"{MINI_APP}: {probe} must probe {MINI_APP_HEALTH_PATH} on port {MINI_APP_PORT}")
     return errors
 
 
@@ -219,12 +229,17 @@ def check_hook_job(name: str, text: str) -> list[str]:
     return errors
 
 
+def probe_block(text: str, probe: str) -> str | None:
+    block = re.search(rf"^([ -]*){probe}:\s*\n((?:\1\s+\S.*\n?)*)", text, re.M)
+    return block.group(2) if block else None
+
+
 def probe_action(text: str, probe: str) -> str | None:
     """The handler of a probe: the first action key among the lines nested under it."""
-    block = re.search(rf"^([ -]*){probe}:\s*\n((?:\1\s+\S.*\n?)*)", text, re.M)
-    if not block:
+    block = probe_block(text, probe)
+    if block is None:
         return None
-    actions = re.findall(rf"^\s*({'|'.join(PROBE_ACTIONS)}):", block.group(2), re.M)
+    actions = re.findall(rf"^\s*({'|'.join(PROBE_ACTIONS)}):", block, re.M)
     return actions[0] if actions else "none"
 
 
@@ -240,6 +255,7 @@ def check_tunnel(
     origin: str | None,
     mini_app_origin: str | None,
     app_enabled: bool,
+    tunnel_enabled: bool = True,
 ) -> list[str]:
     errors = []
     if not re.search(r'^\s+checksum/ingress:\s*"?[0-9a-f]{64}"?\s*$', text, re.M):
@@ -254,6 +270,12 @@ def check_tunnel(
         errors.append(f"{TUNNEL}: chart renders no {TUNNEL_ORIGIN} Service with an http port for the rules to reach")
     elif mini_app_origin is None:
         errors.append(f"{TUNNEL}: chart renders no {MINI_APP_ORIGIN} Service with an http port for the rules to reach")
+    elif not tunnel_enabled:
+        expected = "ingress:\n  - service: http_status:404\n"
+        if rules != expected:
+            errors.append(
+                f"{TUNNEL}: ingress rules while cloudflared is disabled must be only http_status:404, got {rules!r}"
+            )
     else:
         expected = (
             "ingress:\n"
@@ -357,6 +379,7 @@ def check_rendered(rendered: Path, enabled_keys: set[str] | None = None) -> list
             origins.get(TUNNEL_ORIGIN),
             origins.get(MINI_APP_ORIGIN),
             app_enabled=MINI_APP in enabled_keys,
+            tunnel_enabled=TUNNEL in enabled_keys,
         ))
     if MINI_APP in workloads:
         if mini_app_config is None or not re.search(
@@ -411,12 +434,13 @@ def check_chart_sources(chart: Path) -> list[str]:
     else:
         text = mini_app.read_text(encoding="utf-8")
         annotation = re.search(
-            rf'^\s+{re.escape(SNAPSHOT_REVISION_ANNOTATION)}:\s*"?\{{\{{\s*([^}}]+)\}}\}}"?\s*$',
+            rf'^\s+{re.escape(SNAPSHOT_REVISION_ANNOTATION)}:\s*(.+)$',
             text,
             re.M,
         )
         if (
             not annotation
+            or "{{" not in annotation.group(1)
             or ".Values.config.mini_app.rewind_snapshot_revision" not in annotation.group(1)
         ):
             errors.append(
@@ -467,6 +491,41 @@ ALL_SWITCHED = set(SWITCHED)
 WITHOUT_APP = set(SWITCHED) - {MINI_APP}
 
 
+def helm_template_must_fail(chart: Path, values: Path, extra: list[str], label: str) -> str | None:
+    try:
+        subprocess.run(
+            ["helm", "template", "solguficky-hub", str(chart), "-f", str(values), *extra],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except subprocess.CalledProcessError:
+        return None
+    return f"chart must reject {label}: helm template succeeded"
+
+
+def check_helm_rejections(chart: Path, values: Path) -> list[str]:
+    errors = []
+    for revision, label in [
+        ("", "enabled Mini App with empty rewind_snapshot_revision"),
+        ("not-a-sha", "enabled Mini App with invalid rewind_snapshot_revision"),
+    ]:
+        failure = helm_template_must_fail(
+            chart,
+            values,
+            [
+                "--set",
+                "enabled.mini_app=true",
+                "--set",
+                f"config.mini_app.rewind_snapshot_revision={revision}",
+            ],
+            label,
+        )
+        if failure is not None:
+            errors.append(failure)
+    return errors
+
+
 def main(argv: list[str]) -> int:
     if len(argv) == 2 and argv[0] == "--rendered":
         errors = check_rendered(Path(argv[1]))
@@ -477,11 +536,21 @@ def main(argv: list[str]) -> int:
     elif len(argv) == 2 and argv[0] == "--values":
         errors = check_values(Path(argv[1]))
     elif len(argv) == 2:
-        # Three states: all switches off, all on, and cloudflared on with Mini
-        # App off so the screen route and its SSE stay intact.
+        # Four states: all switches off with empty hostnames/revision, all on,
+        # cloudflared on with Mini App off so the screen route and its SSE stay
+        # intact; plus negative Helm renders of an enabled Mini App without a
+        # valid snapshot revision.
+        empty_off = [
+            "--set",
+            "config.cloudflared.screen_hostname=",
+            "--set",
+            "config.cloudflared.app_hostname=",
+            "--set",
+            "config.mini_app.rewind_snapshot_revision=",
+        ]
         with tempfile.TemporaryDirectory() as off, tempfile.TemporaryDirectory() as on, tempfile.TemporaryDirectory() as without_app:
             try:
-                render(Path(argv[0]), Path(argv[1]), Path(off), [])
+                render(Path(argv[0]), Path(argv[1]), Path(off), empty_off)
                 render(Path(argv[0]), Path(argv[1]), Path(on), switched_on())
                 render(Path(argv[0]), Path(argv[1]), Path(without_app), switched_on(sorted(WITHOUT_APP)))
             except subprocess.CalledProcessError as error:
@@ -493,6 +562,7 @@ def main(argv: list[str]) -> int:
                 + check_rendered(Path(off))
                 + check_rendered(Path(on), ALL_SWITCHED)
                 + check_rendered(Path(without_app), WITHOUT_APP)
+                + check_helm_rejections(Path(argv[0]), Path(argv[1]))
             )
     else:
         print(__doc__, file=sys.stderr)
