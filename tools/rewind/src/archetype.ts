@@ -308,6 +308,9 @@ export function buildArchetype(context: ArchetypeContext): BuiltArchetype {
       accent_slug: context.override.accent_slug,
     };
   }
+  if (context.attendedMeetups.length === 1) {
+    return fallback("one_meetup", context.attendedMeetups, context.auction);
+  }
   if (context.edgeCase !== "active") {
     return fallback(context.edgeCase, context.attendedMeetups, context.auction);
   }
@@ -365,6 +368,7 @@ export function buildArchetype(context: ArchetypeContext): BuiltArchetype {
     (context.auction.roles.bidder ||
       context.auction.roles.buyer ||
       context.auction.roles.predictor_winner ||
+      context.auction.roles.raffle_participant ||
       context.auction.roles.raffle_winner ||
       context.auction.roles.set_collector)
   ) {

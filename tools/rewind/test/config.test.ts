@@ -37,7 +37,7 @@ describe("курируемый конфиг 2026", () => {
     ).toBe("Книжный клуб #1");
     expect(
       config.meetup_annotations["01940000-0000-7000-8000-000000000015"]?.tags,
-    ).toEqual(["books", "oprichnik"]);
+    ).toEqual(["books"]);
     expect(config.curated_facts.donation_goal_rub).toBe(60000);
     expect(
       config.curated_facts.highlights.secret_santa.participants_count,

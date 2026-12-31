@@ -254,7 +254,7 @@
           "title": "Книжный клуб #2",
           "kind_slug": "book_club",
           "kind_label": "Книжный клуб",
-          "tags": ["books", "oprichnik"],
+          "tags": ["books"],
           "attendees_count": 2
         },
         {

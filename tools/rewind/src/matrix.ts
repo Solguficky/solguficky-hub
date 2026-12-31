@@ -130,7 +130,7 @@ export function buildFramePlan(personal: PersonalSnapshot | null): Frame[] {
   }
 
   const meetups = personal.meetups;
-  if (personal.edge_case === "one_meetup") {
+  if (personal.meetups.single_meetup_highlight !== null) {
     frames.push({
       id: "first_meetup",
       label: "Первая встреча: начало положено",

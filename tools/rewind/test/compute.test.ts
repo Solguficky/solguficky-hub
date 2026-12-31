@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { buildSnapshot, publicTitleOf } from "../src/compute.js";
 import { generateSnapshot } from "../src/generator.js";
+import { buildMatrix } from "../src/matrix.js";
 import type { CuratedConfig, SnapshotV1 } from "../src/types.js";
 import {
   identityIds,
   lotIds,
+  meetupIds,
   syntheticConfig,
   syntheticRaw,
   syntheticTelegramFetcher,
@@ -105,7 +107,7 @@ describe("сборка снимка из синтетического среза
     const oprichnik = meetups.calendar.find(
       (entry) => entry.date === "2026-08-15",
     );
-    expect(oprichnik?.tags).toContain("oprichnik");
+    expect(oprichnik?.tags).toEqual(["books"]);
     const halloween = meetups.calendar.find(
       (entry) => entry.date === "2026-10-31",
     );
@@ -700,6 +702,58 @@ describe("сборка снимка из синтетического среза
     expect(ticketAndFailure.auction).not.toBeNull();
     expect(ticketAndFailure.auction?.predictions).toBeNull();
     expect(ticketAndFailure.auction?.roles.raffle_participant).toBe(true);
+    expect(onlyTicket.archetype.source).toBe("fallback");
+    expect(onlyTicket.archetype.code).toBe("fallback_auction_hero");
+    expect(onlyTicket.archetype.code).not.toMatch(/^festive_/);
+  });
+
+  it("1 сходка + аукцион: сохраняет single_meetup_highlight, тёплый fallback и кадр first_meetup", async () => {
+    const config = await syntheticConfig();
+    const raw = syntheticRaw();
+    const onePlusAuction = "0190c0de-0000-7000-8000-000000000013";
+    raw.identities.push({
+      identity_id: onePlusAuction,
+      telegram_user_id: "1013",
+      username: null,
+    });
+    raw.attendances.push({
+      meetup_id: meetupIds[0]!,
+      identity_id: onePlusAuction,
+      normalized_username: null,
+    });
+    raw.auction.raffle_tickets.push(onePlusAuction);
+    const result = await generateSnapshot({
+      raw,
+      config,
+      generated_at: "2026-12-30T21:00:00Z",
+    });
+    const snapshot = result.snapshot;
+    const personal = snapshot.personal_by_identity_id[onePlusAuction]!;
+    expect(personal.edge_case).toBe("active");
+    expect(personal.meetups.attended_count).toBe(1);
+    expect(personal.meetups.single_meetup_highlight).toEqual({
+      meetup_id: meetupIds[0]!,
+      date: "2026-01-14",
+      title: "Квиз 300к1",
+      kind_label: "Квизы",
+    });
+    expect(personal.meetups.peak_month).toBeNull();
+    expect(personal.meetups.favorite_kinds).toEqual([]);
+    expect(personal.meetups.consecutive_months_streak).toBeNull();
+    expect(personal.archetype).toMatchObject({
+      code: "fallback_first_meetup",
+      source: "fallback",
+      title: "Начало положено",
+      accent_slug: "quiz",
+    });
+    const matrix = buildMatrix(snapshot);
+    const row = matrix.participants.find(
+      (candidate) =>
+        candidate.edge_case === "active" &&
+        candidate.meetups_bucket === "1" &&
+        candidate.auction_present,
+    );
+    expect(row?.frames.map((frame) => frame.id)).toContain("first_meetup");
   });
 
   it("не-пророк с одним попаданием не получает «Пророка аукциона»", async () => {

@@ -90,7 +90,7 @@
     "01940000-0000-7000-8000-000000000015": {
       "kind_slug": "book_club",
       "kind_label": "Книжный клуб",
-      "tags": ["books", "oprichnik"],
+      "tags": ["books"],
       "public_title_override": "Книжный клуб #2"
     },
     "01940000-0000-7000-8000-000000000016": {

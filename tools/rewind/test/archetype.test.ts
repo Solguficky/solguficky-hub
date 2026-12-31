@@ -232,9 +232,10 @@ describe("гибридный конструктор типажей", () => {
   it("пропускает прилагательное, совпавшее с ролью, и берёт праздничный fallback", () => {
     const built = buildArchetype(
       context({
-        kindTotals: new Map<KindSlug, number>([["murino", 1]]),
+        kindTotals: new Map<KindSlug, number>([["murino", 2]]),
         attendedMeetups: [
           { kind_slug: "murino", tags: ["murino", "home"], date: "2026-03-01" },
+          { kind_slug: "murino", tags: ["murino", "home"], date: "2026-03-02" },
         ],
       }),
     );
@@ -253,6 +254,11 @@ describe("гибридный конструктор типажей", () => {
             tags: ["dnd", "tabletop", "rare"],
             date: "2026-02-28",
           },
+          {
+            kind_slug: "",
+            tags: ["dnd", "tabletop", "rare"],
+            date: "2026-03-01",
+          },
         ],
       }),
     );
@@ -266,6 +272,7 @@ describe("гибридный конструктор типажей", () => {
       kindTotals: new Map<KindSlug, number>([["quiz", 3]]),
       attendedMeetups: [
         { kind_slug: "quiz" as const, tags: ["quiz"], date: "2026-01-14" },
+        { kind_slug: "quiz" as const, tags: ["quiz"], date: "2026-05-10" },
       ],
     };
     expect(
@@ -312,6 +319,34 @@ describe("гибридный конструктор типажей", () => {
         }),
       ).code,
     ).toBe("auction_active_quiz");
+  });
+
+  it("X-4: 1 сходка + аукцион даёт fallback_first_meetup, а ticket-only без сходок — auction_active", () => {
+    const oneMeetup = buildArchetype(
+      context({
+        edgeCase: "active",
+        attendedMeetups: [
+          { kind_slug: "quiz" as const, tags: ["quiz"], date: "2026-01-14" },
+        ],
+        auction: auctionWith({ raffle_participant: true }),
+      }),
+    );
+    expect(oneMeetup).toMatchObject({
+      code: "fallback_first_meetup",
+      source: "fallback",
+      title: "Начало положено",
+      accent_slug: "quiz",
+    });
+    const ticketOnly = buildArchetype(
+      context({
+        edgeCase: "active",
+        attendedMeetups: [],
+        auction: auctionWith({ raffle_participant: true }),
+      }),
+    );
+    expect(ticketOnly.code).toBe("auction_active_community");
+    expect(ticketOnly.title).toBe("Азартный солегуфик");
+    expect(ticketOnly.code).not.toMatch(/^festive_/);
   });
 
   it("fallback-типажи и override не ссылаются на «Безмолвного пациента»", () => {

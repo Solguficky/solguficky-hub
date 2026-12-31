@@ -827,7 +827,7 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
       }));
 
     const singles =
-      edgeCase === "one_meetup" && attendedMeetups[0] !== undefined
+      attendedCount === 1 && attendedMeetups[0] !== undefined
         ? {
             meetup_id: attendedMeetups[0].meetup_id,
             date: attendedMeetups[0].date,
