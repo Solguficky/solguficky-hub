@@ -261,9 +261,17 @@ describe("сборка снимка из синтетического среза
     const egor = byName(snapshot, "Егор");
     expect(egor.auction).toBeNull();
     expect(egor.edge_case).toBe("zero_activity");
-    // Ручное переопределение типажа сильнее fallback.
-    expect(egor.archetype.source).toBe("override");
-    expect(egor.archetype.title).toBe("Хранитель сезонов");
+    // Ручное переопределение типажа сильнее автоматического каталога.
+    expect(egor.archetype).toMatchObject({
+      code: "special_season_keeper",
+      source: "override",
+      title: "Хранитель сезонов",
+      hat: "",
+      props: [],
+      palette: "seasonal",
+      tag: "",
+    });
+    expect(egor.portrait_candidates).toHaveLength(1);
 
     const zoya = byName(snapshot, "Зоя");
     expect(zoya.auction).not.toBeNull();
@@ -351,49 +359,65 @@ describe("сборка снимка из синтетического среза
     ]);
   });
 
-  it("типажи: детерминированные ничьи, fallback и override", async () => {
+  it("портреты: каталог 40, приоритет, альтернативы и override", async () => {
     const snapshot = await syntheticSnapshot();
     const alice = byName(snapshot, "Алиса");
     expect(alice.archetype).toMatchObject({
-      code: "auction_creator_jazz",
+      code: "jazz_barhopper",
       source: "generated",
-      title: "Аукционный джазмен",
+      title: "Джазовый бархоппер",
       accent_slug: "jazz",
     });
+    expect(alice.portrait_candidates?.map((item) => item.code)).toEqual([
+      "jazz_barhopper",
+      "murino_book_lover",
+      "golden_hands",
+      "jazz_dandy",
+      "book_soul",
+      "own_person",
+    ]);
     const vera = byName(snapshot, "Вера");
     expect(vera.archetype).toMatchObject({
-      code: "fallback_first_meetup",
-      source: "fallback",
-      title: "Начало положено",
+      code: "concert_guest",
+      source: "generated",
+      title: "Концертный гость",
       accent_slug: "concert",
     });
+    expect(vera.portrait_candidates).toHaveLength(1);
     const dina = byName(snapshot, "Дина");
     expect(dina.archetype).toMatchObject({
-      code: "fallback_auction_patron",
-      source: "fallback",
-      title: "Меценат аукциона",
+      code: "auction_oracle",
+      source: "generated",
+      title: "Оракул аукциона",
       accent_slug: "auction",
     });
+    expect(dina.portrait_candidates?.map((item) => item.code)).toEqual([
+      "auction_oracle",
+      "lucky_buyer",
+      "nomination_hero",
+      "lot_hunter",
+    ]);
     const gleb = byName(snapshot, "Глеб");
-    expect(gleb.archetype).toMatchObject({
-      code: "fallback_start_2027",
-      source: "fallback",
-      accent_slug: "community",
-    });
+    expect(gleb.archetype).toBeNull();
+    expect(gleb.portrait_candidates).toEqual([]);
     const ira = byName(snapshot, "Ира");
     expect(ira.archetype).toMatchObject({
-      code: "book_club_murino",
+      code: "murino_book_lover",
       source: "generated",
-      title: "Книжный житель Мурино",
-      accent_slug: "murino",
+      title: "Муринский книголюб",
+      accent_slug: "book_club",
     });
     const zoya = byName(snapshot, "Зоя");
     expect(zoya.archetype).toMatchObject({
-      code: "auction_active_murino",
+      code: "murino_book_lover",
       source: "generated",
-      title: "Азартный житель Мурино",
-      accent_slug: "murino",
+      title: "Муринский книголюб",
+      accent_slug: "book_club",
     });
+    expect(zoya.portrait_candidates?.map((item) => item.code)).toEqual([
+      "murino_book_lover",
+      "lot_hunter",
+    ]);
     expect(
       snapshot.personal_by_identity_id[identityIds.egor]?.archetype,
     ).toEqual({
@@ -402,14 +426,20 @@ describe("сборка снимка из синтетического среза
       title: "Хранитель сезонов",
       subtitle: "Специальный типаж из ручной редактуры",
       accent_slug: "seasonal",
+      hat: "",
+      props: [],
+      palette: "seasonal",
+      tag: "",
     });
   });
 
   it("share_card_defaults безопасны: без сумм, чужих имён, @ и нулей", async () => {
     const snapshot = await syntheticSnapshot();
     const alice = byName(snapshot, "Алиса");
-    expect(alice.share_card_defaults.headline).toBe(alice.archetype.title);
-    expect(alice.share_card_defaults.subtitle).toBe("Солегуфики: итоги 2026");
+    expect(alice.share_card_defaults.headline).toBe(alice.archetype?.title);
+    expect(alice.share_card_defaults.subtitle).toBe(
+      "Солегуфики: Распаковка 2026",
+    );
     const keys = alice.share_card_defaults.stats.map((stat) => stat.key);
     expect(keys).toContain("attended_count");
     expect(keys).toContain("favorite_kind");
@@ -702,12 +732,14 @@ describe("сборка снимка из синтетического среза
     expect(ticketAndFailure.auction).not.toBeNull();
     expect(ticketAndFailure.auction?.predictions).toBeNull();
     expect(ticketAndFailure.auction?.roles.raffle_participant).toBe(true);
-    expect(onlyTicket.archetype.source).toBe("fallback");
-    expect(onlyTicket.archetype.code).toBe("fallback_auction_hero");
-    expect(onlyTicket.archetype.code).not.toMatch(/^festive_/);
+    expect(onlyTicket.archetype).toBeNull();
+    expect(onlyTicket.portrait_candidates).toEqual([]);
+    expect(ticketAndFailure.archetype).toBeNull();
+    expect(ticketAndFailure.portrait_candidates).toEqual([]);
+    expect(onlyTicket.edge_case).toBe("auction_only");
   });
 
-  it("1 сходка + аукцион: сохраняет single_meetup_highlight, тёплый fallback и кадр first_meetup", async () => {
+  it("1 сходка + аукцион: сохраняет single_meetup_highlight, портрет встречи и кадр first_meetup", async () => {
     const config = await syntheticConfig();
     const raw = syntheticRaw();
     const onePlusAuction = "0190c0de-0000-7000-8000-000000000013";
@@ -741,11 +773,14 @@ describe("сборка снимка из синтетического среза
     expect(personal.meetups.favorite_kinds).toEqual([]);
     expect(personal.meetups.consecutive_months_streak).toBeNull();
     expect(personal.archetype).toMatchObject({
-      code: "fallback_first_meetup",
-      source: "fallback",
-      title: "Начало положено",
+      code: "quiz_connoisseur",
+      source: "generated",
+      title: "Знаток квизов",
       accent_slug: "quiz",
     });
+    expect(personal.portrait_candidates?.map((item) => item.code)).toEqual([
+      "quiz_connoisseur",
+    ]);
     const matrix = buildMatrix(snapshot);
     const row = matrix.participants.find(
       (candidate) =>
@@ -754,6 +789,7 @@ describe("сборка снимка из синтетического среза
         candidate.auction_present,
     );
     expect(row?.frames.map((frame) => frame.id)).toContain("first_meetup");
+    expect(row?.portrait.primary?.code).toBe("quiz_connoisseur");
   });
 
   it("не-пророк с одним попаданием не получает «Пророка аукциона»", async () => {
@@ -787,7 +823,16 @@ describe("сборка снимка из синтетического среза
         (stat) => stat.key === "auction_badge",
       )?.value,
     ).toBe("Угадано прогнозов: 1");
-    expect(personal.archetype.code).toBe("fallback_auction_hero");
+    expect(personal.archetype).toMatchObject({
+      code: "sure_eye",
+      source: "generated",
+      title: "Верный глаз",
+      accent_slug: "auction",
+    });
+    expect(personal.portrait_candidates?.map((item) => item.code)).toEqual([
+      "sure_eye",
+      "nomination_hero",
+    ]);
     expect(personal.edge_case).toBe("auction_only");
   });
 });

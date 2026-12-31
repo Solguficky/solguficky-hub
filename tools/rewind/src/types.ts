@@ -2,13 +2,28 @@ import type { KindSlug } from "./kinds.js";
 
 export const REWIND_YEAR = 2026;
 export const REWIND_FROZEN_AT = "2026-12-30";
-export const REWIND_WORKING_TITLE = "Солегуфики: итоги 2026";
+export const REWIND_WORKING_TITLE = "Солегуфики: Распаковка 2026";
 export const REWIND_SCHEMA_VERSION = 1;
 
 export type EdgeCase =
   "zero_activity" | "one_meetup" | "auction_only" | "active";
 
 export type AccentSlug = KindSlug | "auction" | "community";
+
+export type ChatCounterKey =
+  "beglov" | "ya_ne_pridu" | "i_bez_nas" | "top_drop" | "do_in_advance";
+
+export type Portrait = {
+  code: string;
+  source: "override" | "generated" | "fallback";
+  title: string;
+  subtitle: string;
+  accent_slug: AccentSlug;
+  hat: string;
+  props: string[];
+  palette: string;
+  tag: string;
+};
 
 export type CommunitySnapshot = {
   cover: {
@@ -79,7 +94,7 @@ export type CommunitySnapshot = {
   };
   chat: {
     counters: Array<{
-      key: "beglov" | "ya_ne_pridu" | "i_bez_nas";
+      key: ChatCounterKey;
       label: string;
       count: number;
       note: string | null;
@@ -88,6 +103,8 @@ export type CommunitySnapshot = {
       question: string;
       answer: string;
     };
+    // Устаревшее поле для совместимости: канонический источник —
+    // счётчик chat.counters с key = "do_in_advance".
     do_in_advance_note: string | null;
   };
   auction: {
@@ -119,6 +136,8 @@ export type CommunitySnapshot = {
     halloween: {
       duration_hours: number;
       lectures: string[];
+      // Исключено решением 31.12.2026; поле остаётся пустой строкой ради
+      // обратной совместимости схемы v1.
       food_story: string;
     };
     dnd: {
@@ -215,13 +234,12 @@ export type PersonalSnapshot = {
     } | null;
     lot_sets_collected: string[];
   } | null;
-  archetype: {
-    code: string;
-    source: "override" | "generated" | "fallback";
-    title: string;
-    subtitle: string;
-    accent_slug: AccentSlug;
-  };
+  // Основной портрет = первый из portrait_candidates; null, когда портрета
+  // нет (0/0, personal = null, только билет розыгрыша без значимых фактов).
+  archetype: Portrait | null;
+  // Все подходящие портреты в порядке примерки; опционален для обратной
+  // совместимости старых снимков v1, генератор пишет всегда.
+  portrait_candidates?: Portrait[];
   share_card_defaults: {
     headline: string;
     subtitle: string;
@@ -262,6 +280,12 @@ export type ArchetypeOverride = {
   title: string;
   subtitle: string;
   accent_slug: AccentSlug;
+  // Визуал ручного портрета опционален; безопасные дефолты применяет
+  // генератор (hat = "", props = [], palette = accent_slug, tag = "").
+  hat?: string;
+  props?: string[];
+  palette?: string;
+  tag?: string;
 };
 
 export type GenreStat = { label: string; count: number; share_pct: number };

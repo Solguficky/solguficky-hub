@@ -25,6 +25,25 @@ export type ArchetypeSource = "override" | "generated" | "fallback";
 
 export type ArchetypeAccent = KindSlug | "auction" | "community";
 
+export type ChatCounterKey =
+  | "beglov"
+  | "ya_ne_pridu"
+  | "i_bez_nas"
+  | "top_drop"
+  | "do_in_advance";
+
+export type Portrait = {
+  code: string;
+  source: ArchetypeSource;
+  title: string;
+  subtitle: string;
+  accent_slug: ArchetypeAccent;
+  hat: string;
+  props: string[];
+  palette: string;
+  tag: string;
+};
+
 export type ShareStatKey =
   | "attended_count"
   | "favorite_kind"
@@ -104,7 +123,7 @@ export type CommunitySnapshot = {
   };
   chat: {
     counters: Array<{
-      key: "beglov" | "ya_ne_pridu" | "i_bez_nas";
+      key: ChatCounterKey;
       label: string;
       count: number;
       note: string | null;
@@ -113,6 +132,8 @@ export type CommunitySnapshot = {
       question: string;
       answer: string;
     };
+    // Устаревшее поле для совместимости: канонический источник —
+    // счётчик chat.counters с key = "do_in_advance".
     do_in_advance_note: string | null;
   };
   auction: {
@@ -144,6 +165,7 @@ export type CommunitySnapshot = {
     halloween: {
       duration_hours: number;
       lectures: string[];
+      // Исключено решением 31.12.2026; пустая строка для совместимости v1.
       food_story: string;
     };
     dnd: {
@@ -240,13 +262,11 @@ export type PersonalSnapshot = {
     } | null;
     lot_sets_collected: string[];
   } | null;
-  archetype: {
-    code: string;
-    source: ArchetypeSource;
-    title: string;
-    subtitle: string;
-    accent_slug: ArchetypeAccent;
-  };
+  // Основной портрет = первый из portrait_candidates; null, если портрета
+  // нет (0/0, personal = null, только билет розыгрыша).
+  archetype: Portrait | null;
+  // Все подходящие портреты в порядке примерки; опционален для старых v1.
+  portrait_candidates?: Portrait[];
   share_card_defaults: {
     headline: string;
     subtitle: string;
@@ -333,6 +353,58 @@ function isKindSlug(value: unknown): value is KindSlug {
 
 function isKindSlugOrEmpty(value: unknown): value is KindSlug | "" {
   return value === "" || isKindSlug(value);
+}
+
+export const chatCounterKeys: readonly ChatCounterKey[] = [
+  "beglov",
+  "ya_ne_pridu",
+  "i_bez_nas",
+  "top_drop",
+  "do_in_advance",
+];
+
+function isChatCounterKey(value: unknown): value is ChatCounterKey {
+  return (
+    typeof value === "string" &&
+    (chatCounterKeys as readonly string[]).includes(value)
+  );
+}
+
+// top_drop — общие совпадения поиска по чату, не число обзоров;
+// do_in_advance — 13 сообщений с датой последнего. Оба требуют
+// содержательную пометку note, прежние ключи допускают null.
+function isValidChatCounterNote(key: ChatCounterKey, note: unknown): boolean {
+  if (key === "top_drop") {
+    if (typeof note !== "string" || note.trim() === "") return false;
+    const normalized = note.toLowerCase();
+    return (
+      normalized.includes("не число обзоров") ||
+      (normalized.includes("совпаден") && normalized.includes("поиск"))
+    );
+  }
+  if (key === "do_in_advance") {
+    return typeof note === "string" && note.trim() !== "";
+  }
+  return note === null || typeof note === "string";
+}
+
+function isPortrait(value: unknown): value is Portrait {
+  return (
+    isObj(value) &&
+    isNonEmptyStr(value["code"]) &&
+    (value["source"] === "override" ||
+      value["source"] === "generated" ||
+      value["source"] === "fallback") &&
+    isStr(value["title"]) &&
+    isStr(value["subtitle"]) &&
+    (isKindSlug(value["accent_slug"]) ||
+      value["accent_slug"] === "auction" ||
+      value["accent_slug"] === "community") &&
+    isStr(value["hat"]) &&
+    isArrayOf(value["props"], isStr) &&
+    isNonEmptyStr(value["palette"]) &&
+    isStr(value["tag"])
+  );
 }
 
 function isMonthCount(
@@ -515,12 +587,10 @@ function validateCommunity(value: unknown): value is CommunitySnapshot {
       chat["counters"],
       (item): item is Record<string, unknown> =>
         isObj(item) &&
-        (item["key"] === "beglov" ||
-          item["key"] === "ya_ne_pridu" ||
-          item["key"] === "i_bez_nas") &&
+        isChatCounterKey(item["key"]) &&
         isStr(item["label"]) &&
         isInt(item["count"], 0) &&
-        isNullableStr(item["note"]),
+        isValidChatCounterNote(item["key"], item["note"]),
     ) ||
     !isObj(chat["dates_rhetorical"]) ||
     !isStr(chat["dates_rhetorical"]["question"]) ||
@@ -757,24 +827,16 @@ function validatePersonal(value: unknown): value is PersonalSnapshot {
     }
   }
 
+  if (!Object.hasOwn(value, "archetype")) return false;
   const archetype = value["archetype"];
-  if (
-    !isObj(archetype) ||
-    !isStr(archetype["code"]) ||
-    !(
-      archetype["source"] === "override" ||
-      archetype["source"] === "generated" ||
-      archetype["source"] === "fallback"
-    ) ||
-    !isStr(archetype["title"]) ||
-    !isStr(archetype["subtitle"]) ||
-    !(
-      isKindSlug(archetype["accent_slug"]) ||
-      archetype["accent_slug"] === "auction" ||
-      archetype["accent_slug"] === "community"
-    )
-  ) {
+  if (archetype !== null && !isPortrait(archetype)) {
     return false;
+  }
+  if (Object.hasOwn(value, "portrait_candidates")) {
+    const candidates = value["portrait_candidates"];
+    if (!isArrayOf(candidates, isPortrait)) {
+      return false;
+    }
   }
 
   const shareCard = value["share_card_defaults"];

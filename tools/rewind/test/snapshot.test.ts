@@ -289,6 +289,126 @@ describe("строгий валидатор снимка v1", () => {
     }
   });
 
+  it("чат-счётчики: top_drop и do_in_advance проходят с обязательными пометками и отвергаются без них", () => {
+    const valid = validSnapshotObject();
+    const chat = (valid["community"] as Mutable)["chat"] as Mutable;
+    const counters = chat["counters"] as Mutable[];
+    counters.push({
+      key: "top_drop",
+      label: "«Топ дроп»",
+      count: 9,
+      note: "общие совпадения поиска по чату, не число обзоров",
+    });
+    counters.push({
+      key: "do_in_advance",
+      label: "«Делай всё заранее»",
+      count: 13,
+      note: "Последнее — 25 декабря",
+    });
+    chat["do_in_advance_note"] = "13 сообщений, последнее — 25 декабря";
+    expect(parseSnapshot(JSON.stringify(valid)).ok).toBe(true);
+
+    const mutations: Array<[string, (doc: Mutable) => void]> = [
+      [
+        "top_drop без note",
+        (doc) => {
+          const c = (doc["community"] as Mutable)["chat"] as Mutable;
+          (c["counters"] as Mutable[]).push({
+            key: "top_drop",
+            label: "Топ дроп",
+            count: 9,
+            note: null,
+          });
+        },
+      ],
+      [
+        "top_drop как число обзоров",
+        (doc) => {
+          const c = (doc["community"] as Mutable)["chat"] as Mutable;
+          (c["counters"] as Mutable[]).push({
+            key: "top_drop",
+            label: "Топ дроп",
+            count: 9,
+            note: "число обзоров",
+          });
+        },
+      ],
+      [
+        "do_in_advance без note",
+        (doc) => {
+          const c = (doc["community"] as Mutable)["chat"] as Mutable;
+          (c["counters"] as Mutable[]).push({
+            key: "do_in_advance",
+            label: "Делай всё заранее",
+            count: 13,
+            note: null,
+          });
+        },
+      ],
+      [
+        "неизвестный ключ счётчика",
+        (doc) => {
+          const c = (doc["community"] as Mutable)["chat"] as Mutable;
+          (c["counters"] as Mutable[]).push({
+            key: "samokat_52",
+            label: "Самокат",
+            count: 52,
+            note: null,
+          });
+        },
+      ],
+    ];
+    for (const [name, mutate] of mutations) {
+      const doc = validSnapshotObject();
+      mutate(doc);
+      expect(parseSnapshot(JSON.stringify(doc)).ok, name).toBe(false);
+    }
+  });
+
+  it("archetype допускает null, portrait_candidates опционален и проверяется при наличии", () => {
+    const nullArchetype = validSnapshotObject();
+    const personal = nullArchetype["personal_by_identity_id"] as Mutable;
+    const firstId = Object.keys(personal)[0]!;
+    const record = personal[firstId] as Mutable;
+    record["archetype"] = null;
+    delete record["portrait_candidates"];
+    expect(parseSnapshot(JSON.stringify(nullArchetype)).ok).toBe(true);
+
+    const withCandidates = validSnapshotObject();
+    const personal2 = withCandidates["personal_by_identity_id"] as Mutable;
+    const record2 = personal2[firstId] as Mutable;
+    expect(Array.isArray(record2["portrait_candidates"])).toBe(true);
+    expect(parseSnapshot(JSON.stringify(withCandidates)).ok).toBe(true);
+
+    const badPortrait = validSnapshotObject();
+    const personal3 = badPortrait["personal_by_identity_id"] as Mutable;
+    const record3 = personal3[firstId] as Mutable;
+    const archetype = record3["archetype"] as Mutable;
+    archetype["hat"] = 7;
+    expect(parseSnapshot(JSON.stringify(badPortrait)).ok).toBe(false);
+
+    const badCandidates = validSnapshotObject();
+    const personal4 = badCandidates["personal_by_identity_id"] as Mutable;
+    const record4 = personal4[firstId] as Mutable;
+    (record4["portrait_candidates"] as Mutable[])[0]!["props"] = "книга";
+    expect(parseSnapshot(JSON.stringify(badCandidates)).ok).toBe(false);
+
+    const missingArchetype = validSnapshotObject();
+    const personal5 = missingArchetype["personal_by_identity_id"] as Mutable;
+    const record5 = personal5[firstId] as Mutable;
+    delete record5["archetype"];
+    expect(parseSnapshot(JSON.stringify(missingArchetype)).ok).toBe(false);
+  });
+
+  it("food_story допускает пустую строку для совместимости v1", () => {
+    const doc = validSnapshotObject();
+    const community = doc["community"] as Mutable;
+    const stories = community["conditional_stories"] as Mutable;
+    const halloween = stories["halloween"] as Mutable;
+    halloween["food_story"] = "";
+    expect(parseSnapshot(JSON.stringify(doc)).ok).toBe(true);
+  });
+
   it("сериализация компактна и считает UTF-8 байты", () => {
     const result = parseSnapshot(baseSnapshot());
     expect(result.ok).toBe(true);

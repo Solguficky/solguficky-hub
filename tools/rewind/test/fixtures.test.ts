@@ -14,6 +14,13 @@ const fixturePath = fileURLToPath(
   new URL("../fixtures/snapshot.synthetic.json", import.meta.url),
 );
 
+function snapshotTitleOf(text: string): string {
+  const parsed = JSON.parse(text) as {
+    community?: { cover?: { working_title?: string } };
+  };
+  return parsed.community?.cover?.working_title ?? "";
+}
+
 describe("синтетическая фикстура Rewind 2026", () => {
   it("детерминированно совпадает со сборкой генератора и проходит валидатор", async () => {
     const config = await syntheticConfig();
@@ -29,14 +36,18 @@ describe("синтетическая фикстура Rewind 2026", () => {
       await mkdir(dirname(fixturePath), { recursive: true });
       await writeFile(
         fixturePath,
-        `${JSON.stringify(result.snapshot, null, 2)}\n`,
+        JSON.stringify(result.snapshot, null, 2),
         "utf8",
       );
     }
     const text = await readFile(fixturePath, "utf8");
     const parsed = parseSnapshot(text);
     expect(parsed.ok).toBe(true);
+    expect(text.endsWith("\n")).toBe(false);
+    expect(Buffer.byteLength(text, "utf8")).toBeLessThan(1_048_576);
     expect(JSON.parse(text)).toEqual(result.snapshot);
+    expect(snapshotTitleOf(text)).toBe("Солегуфики: Распаковка 2026");
+    expect(text).not.toContain("Солегуфики: итоги 2026");
 
     const snapshot = result.snapshot;
     expect(snapshot.community.meetups.total_count).toBe(20);

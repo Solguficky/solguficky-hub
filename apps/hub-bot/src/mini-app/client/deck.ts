@@ -328,6 +328,7 @@ export function resolveArchetype(
   const raw = personal?.archetype;
   if (
     raw !== undefined &&
+    raw !== null &&
     typeof raw === "object" &&
     typeof raw.title === "string" &&
     raw.title.trim() !== ""

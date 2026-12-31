@@ -25,6 +25,16 @@
       "quoteStyle": "double"
     }
   },
+  "overrides": [
+    {
+      "includes": ["fixtures/**", "config/**"],
+      "json": {
+        "formatter": {
+          "trailingNewline": false
+        }
+      }
+    }
+  ],
   "assist": {
     "enabled": true,
     "actions": {

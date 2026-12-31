@@ -40,9 +40,9 @@ describe("buildShareCardPayload", () => {
     const serialized = JSON.stringify(payload);
     const text = shareCardText(payload);
 
-    expect(payload.communityTitle).toBe("Солегуфики: итоги 2026");
+    expect(payload.communityTitle).toBe("Солегуфики: Распаковка 2026");
     expect(payload.year).toBe(2026);
-    expect(payload.archetype?.title).toBe("Муринский книголюб");
+    expect(payload.archetype?.title).toBe("Книжный барон");
     expect(payload.stats.map((stat) => stat.key)).toContain("attended_count");
     expect(
       payload.stats.find((stat) => stat.key === "attended_count")?.value,
@@ -83,11 +83,11 @@ describe("buildShareCardPayload", () => {
   });
 
   it.each([
-    ["personal = null", null],
-    ["zero_activity", profile(idZero)],
+    ["personal = null", null, "Мой старт в 2027"],
+    ["zero_activity", profile(idZero), "Новый согуфик"],
   ])(
     "for %s hides awkward zero stats and shows community totals",
-    (_name, personal) => {
+    (_name, personal, expectedTitle) => {
       const payload = buildShareCardPayload({
         community: fixture.community,
         personal,
@@ -109,7 +109,7 @@ describe("buildShareCardPayload", () => {
       ).toContain("22 из 23");
       expect(text).not.toMatch(/(^|[^0-9])0 сходок/u);
       expect(text).not.toContain("наблюдател");
-      expect(payload.archetype?.title).toBe("Мой старт в 2027");
+      expect(payload.archetype?.title).toBe(expectedTitle);
     },
   );
 
@@ -273,7 +273,7 @@ describe("buildShareCardPayload", () => {
       enabled: { community_auction: true, attended_count: true },
     });
     const serialized = JSON.stringify(payload);
-    expect(payload.archetype?.title).toBe("Муринский книголюб");
+    expect(payload.archetype?.title).toBe("Книжный барон");
     expect(serialized).not.toContain("Анна");
     expect(serialized).not.toContain("7500");
     expect(
@@ -288,8 +288,8 @@ describe("buildShareCardPayload", () => {
   it("falls back to the safe archetype when personal archetype text leaks money or a companion name", () => {
     const personal = profile(idVeteran);
     personal.share_card_defaults.headline = "Анна · покупки 7500 ₽";
-    personal.archetype.title = "Анна и рубли 7500";
-    personal.archetype.subtitle = "Покупки на 4200 ₽";
+    personal.archetype!.title = "Анна и рубли 7500";
+    personal.archetype!.subtitle = "Покупки на 4200 ₽";
     const payload = buildShareCardPayload({
       community: fixture.community,
       personal,
@@ -304,8 +304,8 @@ describe("buildShareCardPayload", () => {
 
   it("sanitizes forbidden phrases and strips @username from all card text", () => {
     const personal = profile(idVeteran);
-    personal.archetype.title = "@alice «Безмолвный пациент»";
-    personal.archetype.subtitle = "Подпись с @username";
+    personal.archetype!.title = "@alice «Безмолвный пациент»";
+    personal.archetype!.subtitle = "Подпись с @username";
     const community = structuredClone(fixture.community);
     community.cover.working_title = "Солегуфики @community 2026";
     const payload = buildShareCardPayload({ community, personal });

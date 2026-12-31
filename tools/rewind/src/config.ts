@@ -1,7 +1,9 @@
 import { isKindSlug, isKindSlugOrEmpty, KIND_LABELS } from "./kinds.js";
 import {
   imageAssetPattern,
+  isChatCounterKey,
   isPlainObject,
+  isValidChatCounterNote,
   isValidImageAsset,
 } from "./snapshot.js";
 import {
@@ -135,6 +137,10 @@ function parseArchetypeOverrides(
     const title = value["title"];
     const subtitle = value["subtitle"];
     const accent = value["accent_slug"];
+    const hat = value["hat"];
+    const props = value["props"];
+    const palette = value["palette"];
+    const tag = value["tag"];
     if (
       typeof code !== "string" ||
       typeof title !== "string" ||
@@ -148,13 +154,36 @@ function parseArchetypeOverrides(
       );
       continue;
     }
-    if (title.includes("@") || subtitle.includes("@")) {
+    if (
+      (hat !== undefined && typeof hat !== "string") ||
+      (props !== undefined &&
+        (!Array.isArray(props) ||
+          props.some((item) => typeof item !== "string"))) ||
+      (palette !== undefined &&
+        (typeof palette !== "string" || palette.trim() === "")) ||
+      (tag !== undefined && typeof tag !== "string")
+    ) {
+      problems.push(
+        `archetype_overrides[${identityId}]: визуал hat/props/palette/tag неверной формы`,
+      );
+      continue;
+    }
+    if (
+      title.includes("@") ||
+      subtitle.includes("@") ||
+      (typeof tag === "string" && tag.includes("@")) ||
+      (typeof hat === "string" && hat.includes("@"))
+    ) {
       problems.push(
         `archetype_overrides[${identityId}]: title и subtitle без @username`,
       );
       continue;
     }
-    if (`${title} ${subtitle}`.toLowerCase().includes("безмолвный пациент")) {
+    if (
+      `${title} ${subtitle} ${typeof tag === "string" ? tag : ""} ${typeof hat === "string" ? hat : ""}`
+        .toLowerCase()
+        .includes("безмолвный пациент")
+    ) {
       problems.push(
         `archetype_overrides[${identityId}]: типаж не должен ссылаться на «Безмолвного пациента»`,
       );
@@ -165,6 +194,10 @@ function parseArchetypeOverrides(
       title,
       subtitle,
       accent_slug: accent,
+      ...(typeof hat === "string" ? { hat } : {}),
+      ...(Array.isArray(props) ? { props: props as string[] } : {}),
+      ...(typeof palette === "string" ? { palette } : {}),
+      ...(typeof tag === "string" ? { tag } : {}),
     };
   }
   return result;
@@ -297,7 +330,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
   for (const item of countersRaw) {
     if (!isPlainObject(item)) continue;
     const key = item["key"];
-    if (key !== "beglov" && key !== "ya_ne_pridu" && key !== "i_bez_nas") {
+    if (!isChatCounterKey(key)) {
       problems.push("curated_facts.chat.counters: неизвестный key");
       continue;
     }
@@ -311,11 +344,20 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
       problems.push("curated_facts.chat.counters: note — строка или null");
       continue;
     }
+    const normalizedNote = typeof note === "string" ? note : null;
+    if (!isValidChatCounterNote(key, normalizedNote)) {
+      problems.push(
+        key === "top_drop"
+          ? "curated_facts.chat.counters: top_drop требует note «не число обзоров»"
+          : "curated_facts.chat.counters: do_in_advance требует непустую note",
+      );
+      continue;
+    }
     counters.push({
-      key,
+      key: key as CuratedFacts["chat"]["counters"][number]["key"],
       label,
       count: numberField(item, "count", "chat.counters", problems, true),
-      note: typeof note === "string" ? note : null,
+      note: normalizedNote,
     });
   }
 
@@ -604,10 +646,9 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
         lectures: lectures.filter(
           (lecture): lecture is string => typeof lecture === "string",
         ),
-        food_story:
-          typeof halloween["food_story"] === "string"
-            ? halloween["food_story"]
-            : "",
+        // История доставки исключена решением 31.12.2026; поле остаётся
+        // пустой строкой в снимке v1 ради обратной совместимости.
+        food_story: "",
       },
       dnd: {
         players_count: numberField(

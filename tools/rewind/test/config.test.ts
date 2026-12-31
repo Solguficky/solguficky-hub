@@ -169,6 +169,156 @@ describe("курируемый конфиг 2026", () => {
     );
   });
 
+  it("чат-счётчики принимают top_drop и do_in_advance, требуя обязательные пометки", async () => {
+    const config = parseCuratedConfig(
+      await readFile(exampleConfigPath, "utf8"),
+    );
+    const topDrop = config.curated_facts.chat.counters.find(
+      (counter) => counter.key === "top_drop",
+    );
+    expect(topDrop).toEqual({
+      key: "top_drop",
+      label: "«Топ дроп»",
+      count: 9,
+      note: "общие совпадения поиска по чату, не число обзоров",
+    });
+    expect(topDrop?.note?.toLowerCase()).toContain("не число обзоров");
+    expect(
+      config.curated_facts.chat.counters.find(
+        (counter) => counter.key === "do_in_advance",
+      ),
+    ).toEqual({
+      key: "do_in_advance",
+      label: "«Делай всё заранее»",
+      count: 13,
+      note: "Последнее — 25 декабря",
+    });
+    expect(config.curated_facts.chat.do_in_advance_note).toBeNull();
+    expect(config.curated_facts.conditional_stories.halloween.food_story).toBe(
+      "",
+    );
+
+    const base = JSON.parse(
+      await readFile(exampleConfigPath, "utf8"),
+    ) as Record<string, unknown>;
+    const legacyFacts = structuredClone(base["curated_facts"]) as Record<
+      string,
+      unknown
+    >;
+    (
+      (legacyFacts["conditional_stories"] as Record<string, unknown>)[
+        "halloween"
+      ] as Record<string, unknown>
+    )["food_story"] = "Заказали пироги — приехало всё";
+    const legacy = parseCuratedConfig(
+      JSON.stringify({ ...base, curated_facts: legacyFacts }),
+    );
+    expect(legacy.curated_facts.conditional_stories.halloween.food_story).toBe(
+      "",
+    );
+
+    const facts = structuredClone(base["curated_facts"]) as Record<
+      string,
+      unknown
+    >;
+    const chat = facts["chat"] as Record<string, unknown>;
+    const counters = chat["counters"] as Array<Record<string, unknown>>;
+    const parse = (nextFacts: Record<string, unknown>) => {
+      let caught: ConfigError | undefined;
+      try {
+        parseCuratedConfig(
+          JSON.stringify({ ...base, curated_facts: nextFacts }),
+        );
+      } catch (cause) {
+        caught = cause as ConfigError;
+      }
+      expect(caught).toBeInstanceOf(ConfigError);
+      return caught!.problems.join("\n");
+    };
+    const topDropIndex = counters.findIndex(
+      (counter) => counter["key"] === "top_drop",
+    );
+    const doIndex = counters.findIndex(
+      (counter) => counter["key"] === "do_in_advance",
+    );
+    const withoutTopNote = structuredClone(counters);
+    withoutTopNote[topDropIndex]!["note"] = null;
+    expect(
+      parse({
+        ...facts,
+        chat: { ...chat, counters: withoutTopNote },
+      }),
+    ).toContain("не число обзоров");
+    const topAsReviews = structuredClone(counters);
+    topAsReviews[topDropIndex]!["note"] = "число обзоров";
+    expect(
+      parse({
+        ...facts,
+        chat: { ...chat, counters: topAsReviews },
+      }),
+    ).toContain("не число обзоров");
+    const withoutDoNote = structuredClone(counters);
+    withoutDoNote[doIndex]!["note"] = null;
+    expect(
+      parse({
+        ...facts,
+        chat: { ...chat, counters: withoutDoNote },
+      }),
+    ).toContain("do_in_advance");
+    const unknownKey = structuredClone(counters);
+    unknownKey.push({
+      key: "samokat_52",
+      label: "Самокат",
+      count: 52,
+      note: null,
+    });
+    expect(
+      parse({
+        ...facts,
+        chat: { ...chat, counters: unknownKey },
+      }),
+    ).toContain("неизвестный key");
+  });
+
+  it("archetype_overrides принимает опциональный визуал hat/props/palette/tag и отвергает неверную форму", async () => {
+    const base = JSON.parse(
+      await readFile(exampleConfigPath, "utf8"),
+    ) as Record<string, unknown>;
+    const overrides = structuredClone(base["archetype_overrides"]) as Record<
+      string,
+      Record<string, unknown>
+    >;
+    const firstKey = Object.keys(overrides)[0]!;
+    overrides[firstKey] = {
+      ...overrides[firstKey],
+      hat: "корона",
+      props: ["жезл"],
+      palette: "seasonal_custom",
+      tag: "Ручной образ",
+    };
+    const parsed = parseCuratedConfig(
+      JSON.stringify({ ...base, archetype_overrides: overrides }),
+    );
+    expect(parsed.archetype_overrides?.[firstKey]).toMatchObject({
+      hat: "корона",
+      props: ["жезл"],
+      palette: "seasonal_custom",
+      tag: "Ручной образ",
+    });
+    const badProps = structuredClone(overrides);
+    badProps[firstKey]!["props"] = "жезл";
+    let caught: ConfigError | undefined;
+    try {
+      parseCuratedConfig(
+        JSON.stringify({ ...base, archetype_overrides: badProps }),
+      );
+    } catch (cause) {
+      caught = cause as ConfigError;
+    }
+    expect(caught).toBeInstanceOf(ConfigError);
+    expect(caught!.problems.join("\n")).toContain("визуал");
+  });
+
   it("CLI generate без адресов БД отказывает до подключения, help печатает команды", async () => {
     const err: string[] = [];
     const out: string[] = [];

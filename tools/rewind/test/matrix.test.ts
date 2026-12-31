@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -43,8 +44,50 @@ describe("локальная диагностическая матрица (К-5
       );
       expect(row.estimated_duration_seconds).toBeGreaterThan(0);
       expect(row.frames.map((frame) => frame.id)).toContain("cover");
-      expect(row.frames.map((frame) => frame.id)).toContain("share_card");
+      expect(row.frames.map((frame) => frame.id)).toContain("our_year_card");
+      expect(row.frames.map((frame) => frame.id)).toContain("address");
+      expect(row.frames.map((frame) => frame.id)).not.toContain(
+        "invitation_2027",
+      );
     }
+  });
+
+  it("выводит основной портрет и все подходящие альтернативы", async () => {
+    const snapshot = await loadFixture();
+    const report = buildMatrix(snapshot);
+    const aliceId = identityIds.alice;
+    const aliceHash = `P-${createHash("sha256")
+      .update(aliceId)
+      .digest("hex")
+      .slice(0, 8)}`;
+    const row = report.participants.find(
+      (candidate) => candidate.participant === aliceHash,
+    );
+    expect(row?.portrait.primary).toEqual({
+      code: "jazz_barhopper",
+      title: "Джазовый бархоппер",
+    });
+    expect(row?.portrait.candidates.map((item) => item.code)).toEqual([
+      "jazz_barhopper",
+      "murino_book_lover",
+      "golden_hands",
+      "jazz_dandy",
+      "book_soul",
+      "own_person",
+    ]);
+    const text = formatMatrixText(report);
+    expect(text).toContain(
+      "портрет: Джазовый бархоппер (jazz_barhopper) | альтернативы: Муринский книголюб (murino_book_lover)",
+    );
+    expect(text).toContain("Свой человек (own_person)");
+    const zero = report.participants.find(
+      (candidate) => candidate.edge_case === "zero_activity",
+    );
+    expect(zero?.portrait).toEqual({ primary: null, candidates: [] });
+    expect(text).toContain("портрет: нет | альтернативы: нет");
+    expect(JSON.stringify(report)).toContain(
+      "Обложка «Солегуфики: Распаковка 2026»",
+    );
   });
 
   it("обезличена: в отчёте нет identity_id, имён, аватаров и денег", async () => {
@@ -80,9 +123,26 @@ describe("локальная диагностическая матрица (К-5
     expect(ids).toContain("auction_personal");
     expect(ids).toContain("streak");
     expect(ids).toContain("full_kinds");
+    expect(ids).toContain("portrait");
+    expect(ids).toContain("address");
+    expect(ids).toContain("our_year_card");
+    expect(ids).toContain("your_year_card");
+    const portrait = frames.find((frame) => frame.id === "portrait");
+    expect(portrait?.label).toContain("Джазовый бархоппер");
+    const address = frames.find((frame) => frame.id === "address");
+    expect(address?.label).toContain(
+      "Спасибо за этот год. А куда ты нас позовёшь в следующем?",
+    );
     const zero = buildFramePlan(null);
-    expect(zero.map((frame) => frame.id)).toContain("invitation_2027");
+    expect(zero.map((frame) => frame.id)).toContain("address");
+    expect(zero.map((frame) => frame.id)).toContain("our_year_card");
+    expect(zero.map((frame) => frame.id)).not.toContain("portrait");
+    expect(zero.map((frame) => frame.id)).not.toContain("your_year_card");
     expect(zero.map((frame) => frame.id)).not.toContain("companions");
+    const zeroAddress = zero.find((frame) => frame.id === "address");
+    expect(zeroAddress?.label).toContain(
+      "Спасибо за этот год. Увидимся на сходках в следующем?",
+    );
   });
 
   it("CLI matrix и diagnose печатают отчёт и JSON", async () => {
@@ -95,6 +155,7 @@ describe("локальная диагностическая матрица (К-5
     expect(code).toBe(0);
     expect(err).toEqual([]);
     expect(out.join("")).toContain("Всего профилей: 9");
+    expect(out.join("")).toContain("портрет:");
     const jsonOut: string[] = [];
     const jsonCode = await runCli(
       ["diagnose", "--snapshot", fixturePath, "--json"],

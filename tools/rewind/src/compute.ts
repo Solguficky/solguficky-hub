@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { buildArchetype } from "./archetype.js";
+import { buildPortraitCandidates } from "./archetype.js";
 import {
   KIND_CANONICAL_ORDER,
   KIND_ELIGIBLE_MIN_COUNT,
@@ -659,7 +659,7 @@ function shareCardDefaults(
     });
   }
   return {
-    headline: archetype.title,
+    headline: archetype?.title ?? "",
     subtitle: coverTitle,
     stats,
   };
@@ -850,7 +850,7 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
     };
 
     const override = config.archetype_overrides?.[identityId];
-    const archetype = buildArchetype({
+    const portraitCandidates = buildPortraitCandidates({
       identityId,
       edgeCase,
       attendedMeetups: attendedMeetups.map((meetup) => ({
@@ -863,6 +863,7 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
       auction: personalAuction,
       ...(override === undefined ? {} : { override }),
     });
+    const archetype = portraitCandidates[0] ?? null;
 
     const meetupSection: PersonalSnapshot["meetups"] = {
       attended_count: attendedCount,
@@ -885,6 +886,7 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
       memories,
       auction: personalAuction,
       archetype,
+      portrait_candidates: portraitCandidates,
       share_card_defaults: shareCardDefaults(
         archetype,
         community.cover.working_title,

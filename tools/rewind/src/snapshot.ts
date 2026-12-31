@@ -44,6 +44,60 @@ export function isPlainObject(
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+export const chatCounterKeys = [
+  "beglov",
+  "ya_ne_pridu",
+  "i_bez_nas",
+  "top_drop",
+  "do_in_advance",
+] as const;
+
+export function isChatCounterKey(value: unknown): boolean {
+  return (
+    typeof value === "string" &&
+    (chatCounterKeys as readonly string[]).includes(value)
+  );
+}
+
+// top_drop — общие совпадения поиска по чату, а не число обзоров;
+// do_in_advance — 13 сообщений с датой последнего. Оба требуют
+// содержательную пометку note, прежние ключи допускают null.
+export function isValidChatCounterNote(key: unknown, note: unknown): boolean {
+  if (key === "top_drop") {
+    if (typeof note !== "string" || note.trim() === "") return false;
+    const normalized = note.toLowerCase();
+    return (
+      normalized.includes("не число обзоров") ||
+      (normalized.includes("совпаден") && normalized.includes("поиск"))
+    );
+  }
+  if (key === "do_in_advance") {
+    return typeof note === "string" && note.trim() !== "";
+  }
+  return note === null || typeof note === "string";
+}
+
+export function isValidPortrait(value: unknown): boolean {
+  if (!isPlainObject(value)) return false;
+  const props = value["props"];
+  return (
+    typeof value["code"] === "string" &&
+    value["code"] !== "" &&
+    (value["source"] === "override" ||
+      value["source"] === "generated" ||
+      value["source"] === "fallback") &&
+    typeof value["title"] === "string" &&
+    typeof value["subtitle"] === "string" &&
+    isAccentSlug(value["accent_slug"]) &&
+    typeof value["hat"] === "string" &&
+    Array.isArray(props) &&
+    props.every((item) => typeof item === "string") &&
+    typeof value["palette"] === "string" &&
+    value["palette"] !== "" &&
+    typeof value["tag"] === "string"
+  );
+}
+
 export function isValidAvatarDataUrl(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -293,12 +347,10 @@ function validateCommunity(value: Record<string, unknown>): boolean {
     !chat["counters"].every(
       (counter) =>
         isPlainObject(counter) &&
-        (counter["key"] === "beglov" ||
-          counter["key"] === "ya_ne_pridu" ||
-          counter["key"] === "i_bez_nas") &&
+        isChatCounterKey(counter["key"]) &&
         isString(counter["label"]) &&
         isNonNegInt(counter["count"]) &&
-        isNullableString(counter["note"]),
+        isValidChatCounterNote(counter["key"], counter["note"]),
     )
   ) {
     return false;
@@ -548,19 +600,19 @@ function validatePersonal(value: Record<string, unknown>): boolean {
     }
   }
 
+  if (!Object.hasOwn(value, "archetype")) return false;
   const archetype = value["archetype"];
-  if (
-    !isPlainObject(archetype) ||
-    !isString(archetype["code"]) ||
-    archetype["code"] === "" ||
-    (archetype["source"] !== "override" &&
-      archetype["source"] !== "generated" &&
-      archetype["source"] !== "fallback") ||
-    !isString(archetype["title"]) ||
-    !isString(archetype["subtitle"]) ||
-    !isAccentSlug(archetype["accent_slug"])
-  ) {
+  if (archetype !== null && !isValidPortrait(archetype)) {
     return false;
+  }
+  if (Object.hasOwn(value, "portrait_candidates")) {
+    const candidates = value["portrait_candidates"];
+    if (
+      !Array.isArray(candidates) ||
+      !candidates.every((item) => isValidPortrait(item))
+    ) {
+      return false;
+    }
   }
   const share = value["share_card_defaults"];
   const allowedStatKeys = new Set([
