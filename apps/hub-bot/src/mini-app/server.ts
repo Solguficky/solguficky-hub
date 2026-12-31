@@ -1,16 +1,28 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import {
   createServer,
   type IncomingMessage,
   type Server,
   type ServerResponse,
 } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Code, ConnectError } from "@connectrpc/connect";
 import type { LogFields, Logger } from "../core/logging.js";
+import {
+  assetPathPrefix,
+  readAssetFile,
+  resolveAssetRequest,
+} from "./assets.js";
 import type { HubAccessPort } from "./identity.js";
 import { initDataTtlSeconds, verifyInitData } from "./init-data.js";
-import { shellCsp, shellCss, shellHtml, shellJs } from "./shell.js";
-import { type Snapshot, snapshotResponseFor } from "./snapshot.js";
+import { shellCsp, shellCss, shellHtmlFor, shellJs } from "./shell.js";
+import {
+  type Snapshot,
+  snapshotDocument,
+  snapshotResponseFor,
+} from "./snapshot.js";
 
 export type MiniAppOptions = {
   snapshot: Snapshot;
@@ -19,10 +31,15 @@ export type MiniAppOptions = {
   logger: Logger;
   now?: () => number;
   ttlSeconds?: number;
+  assetsDir?: string;
+  clientDir?: string;
+  devProfiles?: boolean;
 };
 
 const apiPath = "/app/api/rewind/2026";
+const devSnapshotPath = "/app/rewind/dev/snapshot";
 const shellPaths = new Set(["/app/rewind/", "/app/rewind/index.html"]);
+const clientModulePattern = /^\/app\/rewind\/client\/([a-z0-9][a-z0-9-]*)\.js$/;
 const knownPaths = new Set([
   "/health",
   "/app/rewind",
@@ -36,7 +53,7 @@ const maxAuthorizationLength = 8192 + 4;
 
 type ResponseBody = {
   status: number;
-  body: string;
+  body: string | Buffer;
   contentType?: string;
   headers?: Record<string, string>;
   result: string;
@@ -102,16 +119,59 @@ function logResponse(
   }
 }
 
+async function readClientModule(
+  clientDir: string,
+  name: string,
+): Promise<string | null> {
+  try {
+    return await readFile(path.join(clientDir, `${name}.js`), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function loggedRoute(
+  method: string,
+  requestPath: string | undefined,
+  status: number,
+  devProfiles: boolean,
+): string {
+  if (requestPath === undefined) return `${method} unknown`;
+  if (devProfiles && requestPath === devSnapshotPath) {
+    return `${method} ${devSnapshotPath}`;
+  }
+  if (knownPaths.has(requestPath)) {
+    return `${method} ${requestPath}`;
+  }
+  if (
+    status === 200 &&
+    requestPath.startsWith(assetPathPrefix) &&
+    resolveAssetRequest(requestPath) !== null
+  ) {
+    return `${method} /app/rewind/assets`;
+  }
+  if (status === 200 && clientModulePattern.test(requestPath)) {
+    return `${method} /app/rewind/client`;
+  }
+  return `${method} unknown`;
+}
+
 export function createMiniAppServer(options: MiniAppOptions): Server {
   const now = options.now ?? (() => Date.now());
   const ttlSeconds = options.ttlSeconds ?? initDataTtlSeconds;
+  const clientDir =
+    options.clientDir ?? fileURLToPath(new URL("./client/", import.meta.url));
+  // Предпросмотр синтетических профилей — только вне production: даже
+  // ошибочно включённая опция в production-образе не открывает маршрут.
+  const devProfiles =
+    options.devProfiles === true && process.env["NODE_ENV"] !== "production";
 
   async function handle(
     req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
     const startedAt = process.hrtime.bigint();
-    const path = parsePath(req.url);
+    const requestPath = parsePath(req.url);
     const method = req.method ?? "GET";
     const requestId = randomUUID();
 
@@ -127,9 +187,12 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       res.end(response.body);
       const durationUs = Number((process.hrtime.bigint() - startedAt) / 1000n);
       logResponse(options.logger, response, {
-        operation: `${method} ${
-          path !== undefined && knownPaths.has(path) ? path : "unknown"
-        }`,
+        operation: loggedRoute(
+          method,
+          requestPath,
+          response.status,
+          devProfiles,
+        ),
         request_id: requestId,
         duration_us: Math.round(durationUs),
       });
@@ -143,7 +206,14 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       level: "warn",
     });
 
-    if (path === "/health") {
+    const notFound = (): ResponseBody => ({
+      status: 404,
+      body: "",
+      result: "not_found",
+      level: "warn",
+    });
+
+    if (requestPath === "/health") {
       send(
         method === "GET"
           ? {
@@ -157,7 +227,7 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       return;
     }
 
-    if (path === "/app/rewind" && method === "GET") {
+    if (requestPath === "/app/rewind" && method === "GET") {
       send({
         status: 308,
         body: "",
@@ -167,12 +237,12 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       return;
     }
 
-    if (path !== undefined && shellPaths.has(path)) {
+    if (requestPath !== undefined && shellPaths.has(requestPath)) {
       send(
         method === "GET"
           ? {
               status: 200,
-              body: shellHtml,
+              body: shellHtmlFor({ devProfiles }),
               contentType: "text/html; charset=utf-8",
               result: "ok",
             }
@@ -181,7 +251,7 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       return;
     }
 
-    if (path === "/app/rewind/app.js") {
+    if (requestPath === "/app/rewind/app.js") {
       send(
         method === "GET"
           ? {
@@ -195,7 +265,7 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       return;
     }
 
-    if (path === "/app/rewind/style.css") {
+    if (requestPath === "/app/rewind/style.css") {
       send(
         method === "GET"
           ? {
@@ -209,13 +279,69 @@ export function createMiniAppServer(options: MiniAppOptions): Server {
       return;
     }
 
-    if (path !== apiPath) {
+    if (requestPath?.startsWith(assetPathPrefix) === true) {
+      if (method !== "GET") {
+        send(methodNotAllowed());
+        return;
+      }
+      const asset = resolveAssetRequest(requestPath);
+      if (asset === null || options.assetsDir === undefined) {
+        send(notFound());
+        return;
+      }
+      const file = await readAssetFile(options.assetsDir, asset);
+      if (file === null) {
+        send(notFound());
+        return;
+      }
       send({
-        status: 404,
-        body: "",
-        result: "not_found",
-        level: "warn",
+        status: 200,
+        body: file.body,
+        contentType: file.contentType,
+        result: "ok",
       });
+      return;
+    }
+
+    const clientMatch =
+      requestPath === undefined ? null : clientModulePattern.exec(requestPath);
+    if (clientMatch !== null) {
+      if (method !== "GET") {
+        send(methodNotAllowed());
+        return;
+      }
+      const name = clientMatch[1];
+      const source =
+        name === undefined ? null : await readClientModule(clientDir, name);
+      send(
+        source === null
+          ? notFound()
+          : {
+              status: 200,
+              body: source,
+              contentType: "text/javascript; charset=utf-8",
+              result: "ok",
+            },
+      );
+      return;
+    }
+
+    if (requestPath === devSnapshotPath && devProfiles) {
+      send(
+        method === "GET"
+          ? {
+              status: 200,
+              body: JSON.stringify(snapshotDocument(options.snapshot)),
+              contentType: "application/json; charset=utf-8",
+              result: "ok",
+            }
+          : methodNotAllowed(),
+      );
+      return;
+    }
+
+    if (requestPath !== apiPath) {
+      send(notFound());
       return;
     }
 

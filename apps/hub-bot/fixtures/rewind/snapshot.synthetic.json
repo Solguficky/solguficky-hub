@@ -1,14 +1,959 @@
 {
   "schema_version": 1,
   "year": 2026,
-  "generated_at": "2026-01-01T00:00:00Z",
+  "generated_at": "2026-12-30T21:00:00Z",
   "community": {
-    "title": "Синтетический Rewind 2026",
-    "summary": "Фикстура для локальной среды и stage без персональных данных."
+    "cover": {
+      "working_title": "Солегуфики: итоги 2026",
+      "frozen_at": "2026-12-30"
+    },
+    "meetups": {
+      "total_count": 20,
+      "active_months_count": 11,
+      "by_month": [
+        { "month": 1, "count": 2 },
+        { "month": 2, "count": 4 },
+        { "month": 3, "count": 1 },
+        { "month": 4, "count": 1 },
+        { "month": 5, "count": 2 },
+        { "month": 6, "count": 2 },
+        { "month": 7, "count": 1 },
+        { "month": 8, "count": 3 },
+        { "month": 9, "count": 2 },
+        { "month": 10, "count": 1 },
+        { "month": 11, "count": 0 },
+        { "month": 12, "count": 1 }
+      ],
+      "peak_months": [{ "month": 2, "count": 4 }, { "month": 8, "count": 3 }],
+      "by_kind": [
+        {
+          "slug": "quiz",
+          "label": "Квизы",
+          "count": 3,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "seasonal",
+          "label": "Сезонная сходка",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "jazz",
+          "label": "Джазогуфики",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "concert",
+          "label": "Концерты",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "outdoors",
+          "label": "Выезды на природу",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "barhopping",
+          "label": "Бархоппинг",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "book_club",
+          "label": "Книжный клуб",
+          "count": 2,
+          "eligible_for_full_kind": true
+        },
+        {
+          "slug": "murino",
+          "label": "Муринская сходка",
+          "count": 1,
+          "eligible_for_full_kind": false
+        }
+      ],
+      "uncategorized_count": 4,
+      "calendar": [
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000001",
+          "date": "2026-01-14",
+          "title": "Квиз 300к1",
+          "kind_slug": "quiz",
+          "kind_label": "Квизы",
+          "tags": ["quiz"],
+          "attendees_count": 12
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000002",
+          "date": "2026-01-31",
+          "title": "Джаз #1",
+          "kind_slug": "jazz",
+          "kind_label": "Джазогуфики",
+          "tags": ["jazz", "music", "dress_code"],
+          "attendees_count": 11
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000003",
+          "date": "2026-02-06",
+          "title": "Порез на собаке",
+          "kind_slug": "concert",
+          "kind_label": "Концерты",
+          "tags": ["concert", "music"],
+          "attendees_count": 9
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000004",
+          "date": "2026-02-08",
+          "title": "Маякогуфики",
+          "kind_slug": "outdoors",
+          "kind_label": "Выезды на природу",
+          "tags": ["outdoors", "lighthouse", "walk"],
+          "attendees_count": 8
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000005",
+          "date": "2026-02-20",
+          "title": "Lithum",
+          "kind_slug": "concert",
+          "kind_label": "Концерты",
+          "tags": ["concert", "music"],
+          "attendees_count": 10
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000006",
+          "date": "2026-02-28",
+          "title": "D&D",
+          "kind_slug": "",
+          "kind_label": "",
+          "tags": ["dnd", "tabletop", "rare"],
+          "attendees_count": 7
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000007",
+          "date": "2026-03-01",
+          "title": "Мурино",
+          "kind_slug": "murino",
+          "kind_label": "Муринская сходка",
+          "tags": ["murino", "home"],
+          "attendees_count": 9
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000008",
+          "date": "2026-04-05",
+          "title": "Книжный клуб #1",
+          "kind_slug": "book_club",
+          "kind_label": "Книжный клуб",
+          "tags": ["books"],
+          "attendees_count": 8
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000009",
+          "date": "2026-05-10",
+          "title": "Игровой квиз #1",
+          "kind_slug": "quiz",
+          "kind_label": "Квизы",
+          "tags": ["quiz", "gaming_quiz"],
+          "attendees_count": 13
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000010",
+          "date": "2026-05-16",
+          "title": "Бархоппинг #1 (весна)",
+          "kind_slug": "barhopping",
+          "kind_label": "Бархоппинг",
+          "tags": ["barhopping", "bars_spring"],
+          "attendees_count": 14
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000011",
+          "date": "2026-06-14",
+          "title": "Гаражсейл",
+          "kind_slug": "",
+          "kind_label": "",
+          "tags": ["garagesale", "swap", "home"],
+          "attendees_count": 10
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000012",
+          "date": "2026-06-21",
+          "title": "Сходка 21.06",
+          "kind_slug": "",
+          "kind_label": "",
+          "tags": ["guest_visit", "informal"],
+          "attendees_count": 6
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000013",
+          "date": "2026-07-18",
+          "title": "Коттедж",
+          "kind_slug": "seasonal",
+          "kind_label": "Сезонная сходка",
+          "tags": ["seasonal", "summer", "cottage", "outdoors", "cinema"],
+          "attendees_count": 15
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000014",
+          "date": "2026-08-08",
+          "title": "Игровой квиз #2",
+          "kind_slug": "quiz",
+          "kind_label": "Квизы",
+          "tags": ["quiz", "gaming_quiz"],
+          "attendees_count": 12
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000015",
+          "date": "2026-08-15",
+          "title": "Книжный клуб #2",
+          "kind_slug": "book_club",
+          "kind_label": "Книжный клуб",
+          "tags": ["books", "oprichnik"],
+          "attendees_count": 8
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000016",
+          "date": "2026-08-29",
+          "title": "Джаз #2",
+          "kind_slug": "jazz",
+          "kind_label": "Джазогуфики",
+          "tags": ["jazz", "music", "dress_code"],
+          "attendees_count": 11
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000017",
+          "date": "2026-09-05",
+          "title": "Лесогуфики",
+          "kind_slug": "outdoors",
+          "kind_label": "Выезды на природу",
+          "tags": ["outdoors", "forest"],
+          "attendees_count": 9
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000018",
+          "date": "2026-09-26",
+          "title": "Бархоппинг #2 (осень)",
+          "kind_slug": "barhopping",
+          "kind_label": "Бархоппинг",
+          "tags": ["barhopping", "bars_autumn"],
+          "attendees_count": 13
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000019",
+          "date": "2026-10-31",
+          "title": "Хэллоуин",
+          "kind_slug": "seasonal",
+          "kind_label": "Сезонная сходка",
+          "tags": [
+            "seasonal",
+            "autumn",
+            "halloween",
+            "cinema",
+            "lecture",
+            "auction_final"
+          ],
+          "attendees_count": 16
+        },
+        {
+          "meetup_id": "01940000-0000-7000-8000-000000000020",
+          "date": "2026-12-26",
+          "title": "Новогодняя мини-сходка / стрим",
+          "kind_slug": "",
+          "kind_label": "",
+          "tags": ["winter", "new_year", "stream", "cinema"],
+          "attendees_count": 11
+        }
+      ]
+    },
+    "highlights": {
+      "barhopping": {
+        "events_count": 2,
+        "bars_total": 15,
+        "bars_spring": 8,
+        "bars_autumn": 7,
+        "distance_km_min": 7.6,
+        "distance_km_max": 10.9
+      },
+      "cinema": {
+        "total_films": 24,
+        "by_event": { "cottage": 10, "halloween": 8, "new_year_stream": 6 },
+        "roulette_titles": [
+          "Пример фильма 1",
+          "Пример фильма 2",
+          "Пример фильма 3"
+        ]
+      },
+      "music": {
+        "total_tracks": 93,
+        "unique_tracks": 92,
+        "playlists": { "cottage": 55, "halloween": 38 },
+        "top_artists": [
+          { "name": "Enter Shikari", "count": 6 },
+          { "name": "Ходьба", "count": 5 },
+          { "name": "BETWEEN FRIENDS", "count": 5 },
+          { "name": "Misfits", "count": 3 }
+        ],
+        "crossover_track": "ALESTORM — P.A.R.T.Y.",
+        "crossover_artists": ["ALESTORM", "RUMAHOY"],
+        "genres_overall": [
+          { "label": "Рок / панк / метал", "count": 23, "share_pct": 25 },
+          { "label": "Инди и альт-поп", "count": 17, "share_pct": 18 },
+          { "label": "Мемы и мэшапы", "count": 16, "share_pct": 17 },
+          { "label": "Игровые и аниме-OST", "count": 15, "share_pct": 16 },
+          {
+            "label": "Электроника / синт / поп-ностальгия",
+            "count": 15,
+            "share_pct": 16
+          },
+          { "label": "Японская сцена", "count": 7, "share_pct": 8 }
+        ],
+        "genres_by_playlist": null
+      },
+      "quizzes": {
+        "team_name": "Где Стрим, Гуфовский?",
+        "games_count": 2,
+        "awards_note": null
+      },
+      "secret_santa": {
+        "participants_count": 9
+      }
+    },
+    "chat": {
+      "counters": [
+        { "key": "beglov", "label": "Беглов", "count": 39, "note": null },
+        {
+          "key": "ya_ne_pridu",
+          "label": "«Я не приду»",
+          "count": 36,
+          "note": "упоминаний в чате, не отказов"
+        },
+        {
+          "key": "i_bez_nas",
+          "label": "«И без нас»",
+          "count": 33,
+          "note": null
+        }
+      ],
+      "dates_rhetorical": {
+        "question": "Существуют ли свидания?",
+        "answer": "Узнаем в следующем году"
+      },
+      "do_in_advance_note": null
+    },
+    "auction": {
+      "auction_id": "01940000-0000-5000-8000-000000000099",
+      "lots_total": 23,
+      "lots_sold": 22,
+      "revenue_rub": 60089,
+      "donation_goal_rub": 60000,
+      "donation_goal_reached": true,
+      "bids_total": 323,
+      "bids_manual": 250,
+      "bids_proxy": 73,
+      "participants_count": 27,
+      "buyers_count": 14,
+      "predictions_participants": 16,
+      "raffle_tickets_count": 27,
+      "creators_count": 8,
+      "featured_lots": [
+        {
+          "lot_id": "01940000-0000-7000-8000-000000000101",
+          "title": "Синтетический лот",
+          "image_asset": null
+        },
+        {
+          "lot_id": "01940000-0000-7000-8000-000000000102",
+          "title": "Авторский лот",
+          "image_asset": null
+        }
+      ]
+    },
+    "conditional_stories": {
+      "oprichnik_goyda": {
+        "chat_mentions": 14,
+        "book_mentions": 36
+      },
+      "halloween": {
+        "duration_hours": 20,
+        "lectures": [
+          "Биология",
+          "Чат-боты и ИИ",
+          "История аукционов",
+          "Аналоговый VHS-хоррор"
+        ],
+        "food_story": "Заказали пироги — не приехали — заказали пиццу — приехало всё"
+      },
+      "dnd": {
+        "players_count": 6,
+        "has_gm": true
+      }
+    }
   },
   "personal_by_identity_id": {
     "0190c0de-0000-7000-8000-000000000001": {
-      "summary": "Синтетическая личная запись"
+      "edge_case": "active",
+      "profile": { "display_name": "Алиса" },
+      "meetups": {
+        "attended_count": 13,
+        "attended_meetup_ids": [
+          "01940000-0000-7000-8000-000000000001",
+          "01940000-0000-7000-8000-000000000002",
+          "01940000-0000-7000-8000-000000000006",
+          "01940000-0000-7000-8000-000000000007",
+          "01940000-0000-7000-8000-000000000008",
+          "01940000-0000-7000-8000-000000000010",
+          "01940000-0000-7000-8000-000000000013",
+          "01940000-0000-7000-8000-000000000014",
+          "01940000-0000-7000-8000-000000000015",
+          "01940000-0000-7000-8000-000000000016",
+          "01940000-0000-7000-8000-000000000018",
+          "01940000-0000-7000-8000-000000000019",
+          "01940000-0000-7000-8000-000000000020"
+        ],
+        "by_month": [
+          { "month": 1, "count": 2 },
+          { "month": 2, "count": 1 },
+          { "month": 3, "count": 1 },
+          { "month": 4, "count": 1 },
+          { "month": 5, "count": 1 },
+          { "month": 7, "count": 1 },
+          { "month": 8, "count": 3 },
+          { "month": 9, "count": 1 },
+          { "month": 10, "count": 1 },
+          { "month": 12, "count": 1 }
+        ],
+        "peak_month": { "month": 8, "count": 3 },
+        "favorite_kinds": [
+          { "slug": "book_club", "label": "Книжный клуб", "count": 2 },
+          { "slug": "jazz", "label": "Джазогуфики", "count": 2 },
+          { "slug": "seasonal", "label": "Сезонная сходка", "count": 2 },
+          { "slug": "quiz", "label": "Квизы", "count": 2 },
+          { "slug": "barhopping", "label": "Бархоппинг", "count": 2 }
+        ],
+        "unique_people_met": 18,
+        "consecutive_months_streak": 5,
+        "full_kinds": [
+          { "slug": "book_club", "label": "Книжный клуб", "total_in_year": 2 },
+          { "slug": "jazz", "label": "Джазогуфики", "total_in_year": 2 },
+          {
+            "slug": "seasonal",
+            "label": "Сезонная сходка",
+            "total_in_year": 2
+          },
+          { "slug": "barhopping", "label": "Бархоппинг", "total_in_year": 2 }
+        ],
+        "single_meetup_highlight": null
+      },
+      "companions": [
+        {
+          "display_name": "Анна",
+          "initials": "А",
+          "shared_meetups": 4,
+          "avatar_data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2ZkAAAAASUVORK5CYII="
+        },
+        {
+          "display_name": "Борис",
+          "initials": "Б",
+          "shared_meetups": 3,
+          "avatar_data_url": null
+        },
+        {
+          "display_name": "Виктор",
+          "initials": "В",
+          "shared_meetups": 3,
+          "avatar_data_url": null
+        }
+      ],
+      "memories": {
+        "oprichnik_2026_08_15": true,
+        "halloween_2026_10_31": true,
+        "jazz_visits_count": 2,
+        "dnd_2026_02_28": true,
+        "murino_2026_03_01": true,
+        "cottage_2026_07_18": true
+      },
+      "auction": {
+        "roles": {
+          "bidder": true,
+          "buyer": true,
+          "creator": true,
+          "predictor_winner": true,
+          "raffle_participant": true,
+          "raffle_winner": true,
+          "set_collector": true
+        },
+        "bidding": {
+          "bids_count": 11,
+          "lots_bid_on_count": 3,
+          "purchases": [
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000101",
+              "title": "Синтетический лот",
+              "price_rub": 1500,
+              "image_asset": null
+            }
+          ],
+          "total_spent_rub": 1500
+        },
+        "creator": {
+          "lots_count": 2,
+          "sold_revenue_rub": 4200,
+          "bids_count": 19,
+          "lots": [
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000102",
+              "title": "Авторский лот",
+              "sold": true,
+              "final_price_rub": 4200,
+              "image_asset": null
+            },
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000103",
+              "title": "Второй авторский лот",
+              "sold": false,
+              "final_price_rub": null,
+              "image_asset": null
+            }
+          ]
+        },
+        "predictions": {
+          "guessed_count": 2,
+          "nominations_guessed": ["Самый дорогой лот", "Всего ставок"],
+          "is_prophet": true
+        },
+        "raffle": { "ticket_number": 7, "won": true },
+        "lot_sets_collected": ["Новогодний сет"]
+      },
+      "archetype": {
+        "code": "murino_book_club",
+        "source": "generated",
+        "title": "Муринский книголюб",
+        "subtitle": "Знает толк в книгах и домашних посиделках",
+        "accent_slug": "book_club"
+      },
+      "share_card_defaults": {
+        "headline": "Муринский книголюб",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "attended_count",
+            "label": "Сходок за год",
+            "value": "13",
+            "default_enabled": true
+          },
+          {
+            "key": "favorite_kind",
+            "label": "Любимый формат",
+            "value": "Книжный клуб",
+            "default_enabled": true
+          },
+          {
+            "key": "peak_month",
+            "label": "Самый активный месяц",
+            "value": "Август",
+            "default_enabled": true
+          },
+          {
+            "key": "streak",
+            "label": "Месяцев подряд",
+            "value": "5",
+            "default_enabled": true
+          },
+          {
+            "key": "unique_people_met",
+            "label": "Людей рядом",
+            "value": "18",
+            "default_enabled": false
+          },
+          {
+            "key": "auction_badge",
+            "label": "На аукционе",
+            "value": "Креатор и участник торгов",
+            "default_enabled": true
+          },
+          {
+            "key": "community_meetups",
+            "label": "Сходок сообщества",
+            "value": "20",
+            "default_enabled": false
+          },
+          {
+            "key": "community_auction",
+            "label": "Итоги аукциона",
+            "value": "22 из 23 лотов · 60 089 ₽",
+            "default_enabled": false
+          }
+        ]
+      }
+    },
+    "0190c0de-0000-7000-8000-000000000002": {
+      "edge_case": "one_meetup",
+      "profile": { "display_name": "Борис" },
+      "meetups": {
+        "attended_count": 1,
+        "attended_meetup_ids": ["01940000-0000-7000-8000-000000000015"],
+        "by_month": [{ "month": 8, "count": 1 }],
+        "peak_month": null,
+        "favorite_kinds": [],
+        "unique_people_met": 7,
+        "consecutive_months_streak": null,
+        "full_kinds": [],
+        "single_meetup_highlight": {
+          "meetup_id": "01940000-0000-7000-8000-000000000015",
+          "date": "2026-08-15",
+          "title": "Книжный клуб #2",
+          "kind_label": "Книжный клуб"
+        }
+      },
+      "companions": [],
+      "memories": {
+        "oprichnik_2026_08_15": true,
+        "halloween_2026_10_31": false,
+        "jazz_visits_count": 0,
+        "dnd_2026_02_28": false,
+        "murino_2026_03_01": false,
+        "cottage_2026_07_18": false
+      },
+      "auction": null,
+      "archetype": {
+        "code": "fallback_one_meetup",
+        "source": "fallback",
+        "title": "Начало положено",
+        "subtitle": "Первая сходка года — с неё всё и начинается",
+        "accent_slug": "book_club"
+      },
+      "share_card_defaults": {
+        "headline": "Начало положено",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "attended_count",
+            "label": "Сходок за год",
+            "value": "1",
+            "default_enabled": true
+          },
+          {
+            "key": "community_meetups",
+            "label": "Сходок сообщества",
+            "value": "20",
+            "default_enabled": false
+          }
+        ]
+      }
+    },
+    "0190c0de-0000-7000-8000-000000000003": {
+      "edge_case": "zero_activity",
+      "profile": { "display_name": "Вера" },
+      "meetups": {
+        "attended_count": 0,
+        "attended_meetup_ids": [],
+        "by_month": [],
+        "peak_month": null,
+        "favorite_kinds": [],
+        "unique_people_met": 0,
+        "consecutive_months_streak": null,
+        "full_kinds": [],
+        "single_meetup_highlight": null
+      },
+      "companions": [],
+      "memories": {
+        "oprichnik_2026_08_15": false,
+        "halloween_2026_10_31": false,
+        "jazz_visits_count": 0,
+        "dnd_2026_02_28": false,
+        "murino_2026_03_01": false,
+        "cottage_2026_07_18": false
+      },
+      "auction": null,
+      "archetype": {
+        "code": "fallback_start_2027",
+        "source": "fallback",
+        "title": "Новый согуфик",
+        "subtitle": "Впереди — первая сходка и целый год вместе",
+        "accent_slug": "community"
+      },
+      "share_card_defaults": {
+        "headline": "Мой старт в 2027",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "community_meetups",
+            "label": "Сходок сообщества",
+            "value": "20",
+            "default_enabled": true
+          },
+          {
+            "key": "community_auction",
+            "label": "Итоги аукциона",
+            "value": "22 из 23 лотов · 60 089 ₽",
+            "default_enabled": true
+          }
+        ]
+      }
+    },
+    "0190c0de-0000-7000-8000-000000000004": {
+      "edge_case": "auction_only",
+      "profile": { "display_name": "Глеб" },
+      "meetups": {
+        "attended_count": 0,
+        "attended_meetup_ids": [],
+        "by_month": [],
+        "peak_month": null,
+        "favorite_kinds": [],
+        "unique_people_met": 0,
+        "consecutive_months_streak": null,
+        "full_kinds": [],
+        "single_meetup_highlight": null
+      },
+      "companions": [],
+      "memories": {
+        "oprichnik_2026_08_15": false,
+        "halloween_2026_10_31": false,
+        "jazz_visits_count": 0,
+        "dnd_2026_02_28": false,
+        "murino_2026_03_01": false,
+        "cottage_2026_07_18": false
+      },
+      "auction": {
+        "roles": {
+          "bidder": true,
+          "buyer": true,
+          "creator": false,
+          "predictor_winner": true,
+          "raffle_participant": true,
+          "raffle_winner": false,
+          "set_collector": false
+        },
+        "bidding": {
+          "bids_count": 4,
+          "lots_bid_on_count": 2,
+          "purchases": [
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000102",
+              "title": "Авторский лот",
+              "price_rub": 900,
+              "image_asset": null
+            }
+          ],
+          "total_spent_rub": 900
+        },
+        "creator": null,
+        "predictions": {
+          "guessed_count": 1,
+          "nominations_guessed": ["Всего ставок"],
+          "is_prophet": false
+        },
+        "raffle": { "ticket_number": 3, "won": false },
+        "lot_sets_collected": []
+      },
+      "archetype": {
+        "code": "fallback_auction_only",
+        "source": "fallback",
+        "title": "Меценат аукциона",
+        "subtitle": "Поддержал аукцион сообщества — до встречи на сходке",
+        "accent_slug": "auction"
+      },
+      "share_card_defaults": {
+        "headline": "Меценат аукциона",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "auction_badge",
+            "label": "На аукционе",
+            "value": "Участник торгов и прогнозов",
+            "default_enabled": true
+          },
+          {
+            "key": "community_meetups",
+            "label": "Сходок сообщества",
+            "value": "20",
+            "default_enabled": false
+          }
+        ]
+      }
+    },
+    "0190c0de-0000-7000-8000-000000000005": {
+      "edge_case": "zero_activity",
+      "profile": { "display_name": "Григорий" },
+      "meetups": {
+        "attended_count": 0,
+        "attended_meetup_ids": [],
+        "by_month": [],
+        "peak_month": null,
+        "favorite_kinds": [],
+        "unique_people_met": 0,
+        "consecutive_months_streak": null,
+        "full_kinds": [],
+        "single_meetup_highlight": null
+      },
+      "companions": [],
+      "memories": {
+        "oprichnik_2026_08_15": false,
+        "halloween_2026_10_31": false,
+        "jazz_visits_count": 0,
+        "dnd_2026_02_28": false,
+        "murino_2026_03_01": false,
+        "cottage_2026_07_18": false
+      },
+      "auction": {
+        "roles": {
+          "bidder": false,
+          "buyer": false,
+          "creator": false,
+          "predictor_winner": false,
+          "raffle_participant": true,
+          "raffle_winner": false,
+          "set_collector": false
+        },
+        "bidding": null,
+        "creator": null,
+        "predictions": null,
+        "raffle": { "ticket_number": 5, "won": false },
+        "lot_sets_collected": []
+      },
+      "archetype": {
+        "code": "fallback_start_2027",
+        "source": "fallback",
+        "title": "Новый согуфик",
+        "subtitle": "Впереди — первая сходка и целый год вместе",
+        "accent_slug": "community"
+      },
+      "share_card_defaults": {
+        "headline": "Мой старт в 2027",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "community_meetups",
+            "label": "Сходок сообщества",
+            "value": "20",
+            "default_enabled": true
+          }
+        ]
+      }
+    },
+    "0190c0de-0000-7000-8000-000000000006": {
+      "edge_case": "active",
+      "profile": { "display_name": "Дарья" },
+      "meetups": {
+        "attended_count": 5,
+        "attended_meetup_ids": [
+          "01940000-0000-7000-8000-000000000002",
+          "01940000-0000-7000-8000-000000000013",
+          "01940000-0000-7000-8000-000000000016",
+          "01940000-0000-7000-8000-000000000019",
+          "01940000-0000-7000-8000-000000000020"
+        ],
+        "by_month": [
+          { "month": 1, "count": 1 },
+          { "month": 7, "count": 1 },
+          { "month": 8, "count": 1 },
+          { "month": 10, "count": 1 },
+          { "month": 12, "count": 1 }
+        ],
+        "peak_month": { "month": 1, "count": 1 },
+        "favorite_kinds": [
+          { "slug": "seasonal", "label": "Сезонная сходка", "count": 2 },
+          { "slug": "jazz", "label": "Джазогуфики", "count": 2 }
+        ],
+        "unique_people_met": 11,
+        "consecutive_months_streak": null,
+        "full_kinds": [
+          { "slug": "jazz", "label": "Джазогуфики", "total_in_year": 2 },
+          { "slug": "seasonal", "label": "Сезонная сходка", "total_in_year": 2 }
+        ],
+        "single_meetup_highlight": null
+      },
+      "companions": [
+        {
+          "display_name": "Ева",
+          "initials": "Е",
+          "shared_meetups": 3,
+          "avatar_data_url": null
+        }
+      ],
+      "memories": {
+        "oprichnik_2026_08_15": false,
+        "halloween_2026_10_31": true,
+        "jazz_visits_count": 2,
+        "dnd_2026_02_28": false,
+        "murino_2026_03_01": false,
+        "cottage_2026_07_18": true
+      },
+      "auction": {
+        "roles": {
+          "bidder": false,
+          "buyer": false,
+          "creator": true,
+          "predictor_winner": false,
+          "raffle_participant": false,
+          "raffle_winner": false,
+          "set_collector": false
+        },
+        "bidding": null,
+        "creator": {
+          "lots_count": 3,
+          "sold_revenue_rub": 7800,
+          "bids_count": 31,
+          "lots": [
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000201",
+              "title": "Керамическая кружка",
+              "sold": true,
+              "final_price_rub": 3200,
+              "image_asset": null
+            },
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000202",
+              "title": "Постер ручной работы",
+              "sold": true,
+              "final_price_rub": 4600,
+              "image_asset": null
+            },
+            {
+              "lot_id": "01940000-0000-7000-8000-000000000203",
+              "title": "Свеча с ароматом библиотеки",
+              "sold": false,
+              "final_price_rub": null,
+              "image_asset": null
+            }
+          ]
+        },
+        "predictions": null,
+        "raffle": null,
+        "lot_sets_collected": []
+      },
+      "archetype": {
+        "code": "seasonal_jazz",
+        "source": "generated",
+        "title": "Сезонная джазвумен",
+        "subtitle": "Собирает лучшие вечера года и делает их своими руками",
+        "accent_slug": "jazz"
+      },
+      "share_card_defaults": {
+        "headline": "Сезонная джазвумен",
+        "subtitle": "Солегуфики: итоги 2026",
+        "stats": [
+          {
+            "key": "attended_count",
+            "label": "Сходок за год",
+            "value": "5",
+            "default_enabled": true
+          },
+          {
+            "key": "favorite_kind",
+            "label": "Любимый формат",
+            "value": "Сезонная сходка",
+            "default_enabled": true
+          },
+          {
+            "key": "auction_badge",
+            "label": "На аукционе",
+            "value": "Креатор лотов: 3",
+            "default_enabled": true
+          }
+        ]
+      }
     }
   }
 }
