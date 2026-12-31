@@ -1,3 +1,4 @@
+import path from "node:path";
 import { type Env, type Loaded, reader } from "../core/config.js";
 
 // Конфигурация процесса Mini App (ADR-090): сырого BOT_TOKEN здесь нет,
@@ -33,6 +34,21 @@ function readPort(raw: string | undefined): Loaded<number> {
     return { ok: false, error: "MINI_APP_PORT must be a TCP port number" };
   }
   return { ok: true, config: port };
+}
+
+// Локальный предпросмотр профилей синтетической фикстуры (PER-951 §5.3)
+// включается только явным флагом вне production и только на синтетическом
+// снимке; на реальном снимке и в production маршрут закрыт.
+export function devProfilesAllowed(
+  env: Env,
+  snapshotPath: string,
+  syntheticSnapshotPath: string,
+): boolean {
+  return (
+    env["NODE_ENV"] !== "production" &&
+    env["MINI_APP_DEV_PROFILES"] === "1" &&
+    path.resolve(snapshotPath) === path.resolve(syntheticSnapshotPath)
+  );
 }
 
 export function readMiniAppConfig(env: Env): Loaded<MiniAppConfig> {

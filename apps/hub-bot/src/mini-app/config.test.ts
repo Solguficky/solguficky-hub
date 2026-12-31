@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readMiniAppConfig } from "./config.js";
+import { devProfilesAllowed, readMiniAppConfig } from "./config.js";
 
 const key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
@@ -72,5 +72,30 @@ describe("readMiniAppConfig", () => {
     });
 
     expect(result.ok).toBe(false);
+  });
+});
+
+describe("devProfilesAllowed", () => {
+  const synthetic =
+    "/repo/apps/hub-bot/fixtures/rewind/snapshot.synthetic.json";
+  const realSnapshot = "/etc/mini-app/rewind/snapshot.json";
+
+  it("enables dev profiles only for the synthetic fixture with explicit flag outside production", () => {
+    expect(
+      devProfilesAllowed({ MINI_APP_DEV_PROFILES: "1" }, synthetic, synthetic),
+    ).toBe(true);
+  });
+
+  it.each([
+    [
+      "production even with flag on synthetic",
+      { NODE_ENV: "production", MINI_APP_DEV_PROFILES: "1" },
+      synthetic,
+    ],
+    ["missing flag on synthetic", {}, synthetic],
+    ["flag off on synthetic", { MINI_APP_DEV_PROFILES: "0" }, synthetic],
+    ["real snapshot with flag", { MINI_APP_DEV_PROFILES: "1" }, realSnapshot],
+  ])("keeps dev profiles closed: %s", (_name, env, snapshotPath) => {
+    expect(devProfilesAllowed(env, snapshotPath, synthetic)).toBe(false);
   });
 });

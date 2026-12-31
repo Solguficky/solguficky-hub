@@ -1,6 +1,8 @@
+import path from "node:path";
 import { buildVersion, localBuild, readBuildInfo } from "../core/build-info.js";
 import { createLogger } from "../core/logging.js";
-import { readMiniAppConfig } from "./config.js";
+import { packageEntry } from "../core/package-root.js";
+import { devProfilesAllowed, readMiniAppConfig } from "./config.js";
 import { createIdentityClient } from "./identity.js";
 import { createMiniAppServer } from "./server.js";
 import { loadSnapshot } from "./snapshot.js";
@@ -40,6 +42,17 @@ async function main(): Promise<number> {
     identity,
     logger,
     ttlSeconds: config.initDataTtlSeconds,
+    assetsDir:
+      process.env["REWIND_ASSETS_DIR"] ??
+      packageEntry(path.join("src", "mini-app", "assets")),
+    // Предпросмотр синтетических профилей — только локально, явным флагом и
+    // только на синтетической фикстуре: в production-образе и на любом
+    // другом снимке маршрут и переключатель выключены, имперсонации нет.
+    devProfiles: devProfilesAllowed(
+      process.env,
+      config.snapshotPath,
+      packageEntry(path.join("fixtures", "rewind", "snapshot.synthetic.json")),
+    ),
   });
 
   try {
