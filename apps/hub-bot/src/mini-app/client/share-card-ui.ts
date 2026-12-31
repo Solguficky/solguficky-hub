@@ -71,6 +71,25 @@ type CardController = {
   syncButtons: () => void;
 };
 
+function scrollPickerIntoView(
+  container: HTMLElement,
+  button: HTMLElement | undefined,
+): void {
+  if (button === undefined) return;
+  const containerRect = container.getBoundingClientRect();
+  const buttonRect = button.getBoundingClientRect();
+  if (buttonRect.top < containerRect.top) {
+    container.scrollTop -= containerRect.top - buttonRect.top;
+  } else if (buttonRect.bottom > containerRect.bottom) {
+    container.scrollTop += buttonRect.bottom - containerRect.bottom;
+  }
+  if (buttonRect.left < containerRect.left) {
+    container.scrollLeft -= containerRect.left - buttonRect.left;
+  } else if (buttonRect.right > containerRect.right) {
+    container.scrollLeft += buttonRect.right - containerRect.right;
+  }
+}
+
 export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
   let phraseId: ChatPhraseId = "ya_ne_pridu";
   let portraitIndex = 0;
@@ -478,7 +497,7 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
               });
               const activeButton = buttons[portraitIndex];
               try {
-                activeButton?.scrollIntoView({ block: "nearest" });
+                scrollPickerIntoView(picks, activeButton);
               } catch {
                 // Прокрутка пункта не критична для выбора.
               }
@@ -493,7 +512,7 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
           if (typeof window.requestAnimationFrame === "function") {
             window.requestAnimationFrame(() => {
               try {
-                selected?.scrollIntoView({ block: "nearest" });
+                scrollPickerIntoView(picks, selected);
               } catch {
                 // Прокрутка выбранного пункта не критична.
               }

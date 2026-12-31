@@ -448,6 +448,37 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     const svg = renderSlideSvg(slide, viewFor(personal)).svg;
     expect(svg).not.toContain("Ставки сделаны!");
     expect((svg.match(/Билет №7/gu) ?? []).length).toBe(1);
+    expect(svg).toContain("Билет №7 — в розыгрыше");
+  });
+
+  it("Твой аукцион: реквизит Гуфена не притворяется билетом №7", () => {
+    const personal = profile(idAuctionOnly);
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+    expect(svg).not.toContain("№7");
+    expect(svg).toContain("Билет №3 — в розыгрыше");
+  });
+
+  it("Твой аукцион: плашка активного профиля короткая и не сжимается до нечитаемой", () => {
+    const personal = profile(idVeteran);
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    for (const beat of [0, 1] as const) {
+      const svg = renderSlideSvg(slide, viewFor(personal, { beat })).svg;
+      expect(svg).toMatch(/<text[^>]*>2 лота · 11 ставок<\/text>/u);
+      expect(svg).toContain('data-cap="220"');
+    }
+    const beatZero = renderSlideSvg(slide, viewFor(personal, { beat: 0 })).svg;
+    const beatOne = renderSlideSvg(slide, viewFor(personal, { beat: 1 })).svg;
+    const combined = beatZero + beatOne;
+    expect(combined).toContain("Лотов: 2 · ставок на лоты: 19");
+    expect(combined).toContain("Билет №7 — счастливый");
+    expect(combined).toContain("Собрано: 1 сет");
   });
 
   it("personal_auction: image_asset ищется также в bidding.purchases", () => {

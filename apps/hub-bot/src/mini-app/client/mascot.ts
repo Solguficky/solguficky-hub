@@ -431,7 +431,7 @@ export function propShapes(key: string): Shape[] {
         R(-3, -34, 6, 41, GOLD, 2, INK, 2),
         C(0, -39, 18, RED, INK, 2.3),
         C(0, -39, 14, "none", PAPER, 1.4),
-        T(0, -34, "№7", 15, PAPER, "middle", "strong"),
+        starShape(0, -39, 8, PAPER),
       ];
     case "brush":
       return [

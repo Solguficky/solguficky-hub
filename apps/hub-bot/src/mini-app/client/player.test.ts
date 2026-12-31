@@ -7,6 +7,7 @@ import {
 } from "./deck.js";
 import type { HapticPort } from "./haptics.js";
 import {
+  cancelUserGesture,
   localPointerPosition,
   type StoryEvent,
   StoryPlayer,
@@ -532,6 +533,126 @@ describe("StoryPlayer: навигация и окружение", () => {
     expect(player.paused).toBe(true);
     player.pointerCancel();
     expect(player.paused).toBe(false);
+  });
+
+  it("отмена жеста после хотя бы одного rAF возобновляет цикл и доводит второй такт", () => {
+    const { player } = makePlayer([
+      makeSlide({
+        id: "calendar",
+        kind: "calendar",
+        durationMs: 6900,
+        twoBeats: true,
+        beatAtMs: 3450,
+      }),
+      makeSlide({ id: "next" }),
+    ]);
+    let pending: ((time: number) => void) | null = null;
+    let handleId = 0;
+    let starts = 0;
+    let stop: (() => void) | null = null;
+    const start = (): void => {
+      if (stop !== null) return;
+      starts += 1;
+      stop = startStoryLoop(
+        player,
+        (callback) => {
+          pending = callback;
+          handleId += 1;
+          return handleId;
+        },
+        () => {},
+        250,
+        () => {
+          stop = null;
+        },
+      );
+    };
+    const frame = (time: number): void => {
+      const callback = pending;
+      pending = null;
+      callback?.(time);
+    };
+
+    start();
+    frame(0);
+    frame(250);
+    expect(player.elapsedMs).toBe(250);
+    player.pointerDown(180, 300);
+    expect(player.paused).toBe(true);
+    frame(500);
+    expect(stop).toBeNull();
+    expect(pending).toBeNull();
+    expect(starts).toBe(1);
+
+    cancelUserGesture(player, {
+      resumeLoop: start,
+      canResume: () => true,
+    });
+    expect(player.paused).toBe(false);
+    expect(starts).toBe(2);
+    expect(pending).not.toBeNull();
+    let time = 750;
+    for (let index = 0; index < 40 && player.currentBeat === 0; index++) {
+      if (pending === null) break;
+      frame(time);
+      time += 250;
+    }
+    expect(player.currentBeat).toBe(1);
+    expect(player.elapsedMs).toBeGreaterThanOrEqual(3450);
+  });
+
+  it("на скрытой странице отмена жеста не возобновляет rAF-цикл", () => {
+    const { player } = makePlayer([
+      makeSlide({
+        id: "calendar",
+        kind: "calendar",
+        durationMs: 6900,
+        twoBeats: true,
+      }),
+      makeSlide({ id: "next" }),
+    ]);
+    let pending: ((time: number) => void) | null = null;
+    let handleId = 0;
+    let stops = 0;
+    let stop: (() => void) | null = null;
+    const start = (): void => {
+      if (stop !== null) return;
+      stop = startStoryLoop(
+        player,
+        (callback) => {
+          pending = callback;
+          handleId += 1;
+          return handleId;
+        },
+        () => {},
+        250,
+        () => {
+          stop = null;
+          stops += 1;
+        },
+      );
+    };
+    const frame = (time: number): void => {
+      const callback = pending;
+      pending = null;
+      callback?.(time);
+    };
+
+    start();
+    frame(0);
+    player.pointerDown(180, 300);
+    frame(250);
+    expect(stops).toBe(1);
+    expect(pending).toBeNull();
+    cancelUserGesture(player, {
+      resumeLoop: start,
+      canResume: () => false,
+    });
+    expect(player.paused).toBe(false);
+    expect(pending).toBeNull();
+    expect(player.elapsedMs).toBe(0);
+    expect(player.currentBeat).toBe(0);
+    expect(stops).toBe(1);
   });
 
   it("startStoryLoop ограничивает шаг кадра и сам останавливается после входа", () => {

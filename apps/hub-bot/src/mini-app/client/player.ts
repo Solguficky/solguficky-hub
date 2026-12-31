@@ -642,6 +642,22 @@ export class StoryPlayer {
   }
 }
 
+export type GestureCancelOptions = {
+  resumeLoop: () => void;
+  canResume: () => boolean;
+};
+
+// Отмена пользовательского жеста (PER-983, ревью Astra #4): снимает паузу
+// удержания и возобновляет rAF-цикл только на видимой активной странице.
+export function cancelUserGesture(
+  player: StoryPlayer | null,
+  options: GestureCancelOptions,
+): void {
+  if (player === null) return;
+  player.pointerCancel();
+  if (options.canResume()) options.resumeLoop();
+}
+
 export function startStoryLoop(
   player: StoryPlayer,
   requestFrame: (callback: (time: number) => void) => number,

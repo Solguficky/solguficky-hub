@@ -380,7 +380,8 @@ export function personalAuctionRoles(
       badges.push("Победа в розыгрыше");
       rows.push(`Билет №${raffle.ticket_number} — счастливый`);
     } else {
-      badges.push(`Билет №${raffle.ticket_number}`);
+      badges.push("Билет в розыгрыше");
+      rows.push(`Билет №${raffle.ticket_number} — в розыгрыше`);
     }
   }
   if (sets.length > 0) {
@@ -391,7 +392,17 @@ export function personalAuctionRoles(
       `Собрано: ${sets.length} ${pluralizeFact(sets.length, "сет", "сета", "сетов")}`,
     );
   }
-  return { badges, rows };
+  // Плашка остаётся короткой (PER-983, ревью Astra #8): 1–2 основных токена
+  // до 22 знаков, все уникальные числа и роли — в строках метрик по тактам.
+  const shortBadges: string[] = [];
+  for (const badge of badges) {
+    if (shortBadges.length >= 2) break;
+    const candidate = [...shortBadges, badge].join(" · ");
+    if (shortBadges.length === 0 || [...candidate].length <= 22) {
+      shortBadges.push(badge);
+    }
+  }
+  return { badges: shortBadges, rows };
 }
 
 export const personalAuctionRowsPerBeat = 6;

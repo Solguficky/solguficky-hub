@@ -23,13 +23,18 @@ export type StateView = {
 const messages: Readonly<Record<ClientState, string>> = {
   loading: "Загружаем итоги…",
   ready: "",
-  empty_personal: "",
+  empty_personal: "Подводим твои персональные итоги",
   invalid_context: "Открой итоги в боте сообщества",
   access_denied: "Доступ только для участников сообщества",
   unavailable: "Итоги временно недоступны. Попробуй ещё раз.",
 };
 
-const hints: Partial<Record<ClientState, string>> = {};
+const hints: Partial<Record<ClientState, string>> = {
+  empty_personal:
+    "Персональные итоги ещё готовятся. Проверим автоматически или по кнопке.",
+  invalid_context:
+    "Сессия истекла — переоткрой «Распаковку 2026» из бота сообщества.",
+};
 
 export function stateView(state: ClientState): StateView {
   return {
@@ -38,10 +43,11 @@ export function stateView(state: ClientState): StateView {
     hint: hints[state] ?? null,
     showRetry:
       state === "loading" ||
+      state === "empty_personal" ||
       state === "invalid_context" ||
       state === "access_denied" ||
       state === "unavailable",
-    showStory: state === "ready" || state === "empty_personal",
+    showStory: state === "ready",
   };
 }
 
@@ -117,11 +123,13 @@ export async function loadRewind(
   const url = options.url ?? "/app/api/rewind/2026";
   let response: Response;
   try {
-    response = await fetchImpl(url, {
+    const init: RequestInit & { cache: "no-store" } = {
       method: "GET",
       credentials: "omit",
+      cache: "no-store",
       headers: { Authorization: `tma ${options.initData}` },
-    });
+    };
+    response = await fetchImpl(url, init);
   } catch {
     return { ok: false, state: "unavailable" };
   }
@@ -365,4 +373,18 @@ export function devProfilePresets(snapshot: DevSnapshot): DevProfilePreset[] {
     (preset): preset is DevProfilePreset =>
       preset.personal !== null || preset.id === "personal-null",
   );
+}
+
+// Выбор dev-пресета с сохранением ранее выбранного id при повторе и
+// безопасным откатом к первому доступному пресету.
+export function devProfilePreset(
+  snapshot: DevSnapshot,
+  selectedId: string | undefined,
+): DevProfilePreset | undefined {
+  const presets = devProfilePresets(snapshot);
+  if (selectedId !== undefined) {
+    const found = presets.find((preset) => preset.id === selectedId);
+    if (found !== undefined) return found;
+  }
+  return presets[0];
 }

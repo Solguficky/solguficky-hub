@@ -1741,11 +1741,12 @@ export function renderSlideSvg(
       const metricX = imageAsset === null ? 180 : 16;
       const metricWidth = imageAsset === null ? 312 : 232;
       const metricAnchor = imageAsset === null ? "middle" : "start";
+      const metricSize = imageAsset === null ? 21 : 19;
       metricRows.forEach((row, index) => {
         out += textEl(
           metricX,
           500 + index * 21,
-          21,
+          metricSize,
           row,
           INK,
           "pen",

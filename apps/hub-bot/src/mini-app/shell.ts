@@ -32,13 +32,14 @@ export function shellHtmlFor(options: ShellOptions = {}): string {
       <section id="state" class="state" aria-live="polite">
         <p id="status" class="state__message">Загружаем итоги…</p>
         <p id="state-hint" class="state__hint" hidden></p>
+        <p id="state-timer" class="state__timer" hidden></p>
         <button id="retry" class="button" type="button" hidden>Повторить</button>
       </section>
       <section id="story" class="story" hidden>
         <div id="progress" class="progress" aria-label="Прогресс"></div>
         <div id="slide" class="slide" aria-live="polite"></div>
-        <div id="dev-profiles" class="dev" hidden></div>
       </section>
+      <div id="dev-profiles" class="dev" hidden></div>
     </main>
   </body>
 </html>
@@ -206,6 +207,13 @@ textarea {
   color: var(--rw-text-muted);
   font-size: 14px;
   line-height: 1.45;
+  margin: 0;
+}
+.state__timer {
+  color: var(--rw-text-muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
   margin: 0;
 }
 .button {
@@ -700,6 +708,8 @@ svg {
     touch-action: pan-y pinch-zoom;
   }
   body.rw-story .progress {
+    position: relative;
+    z-index: 2;
     flex: 0 0 auto;
     padding: var(--rw-safe-top) calc(var(--rw-safe-right) + 12px) 6px calc(var(--rw-safe-left) + 12px);
     background: rgba(12, 16, 24, 0.35);

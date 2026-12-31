@@ -472,11 +472,22 @@ describe("buildDeck: приватность и sanitize", () => {
     expect(roles.rows.join("\n")).toContain("номинация «Пророк Аукциона»");
     expect(roles.rows.join("\n")).toContain("Собрано: 1 сет");
     expect(roles.rows.join("\n")).toContain("Билет №7 — счастливый");
-    expect(roles.badges.join(" · ")).toContain("Победа в розыгрыше");
+    expect(roles.badges).toEqual(["2 лота", "11 ставок"]);
+    expect(roles.badges.join(" · ").length).toBeLessThanOrEqual(22);
     const deck = deckFor(personal);
     const auctionSlide = slide(deck, "personal_auction");
     expect(auctionSlide?.twoBeats).toBe(true);
     expect(auctionSlide?.beatAtMs).toBe(3450);
+  });
+
+  it("невыигрышный билет розыгрыша попадает в строку метрик, а плашка остаётся короткой", () => {
+    const personal = profile(idAuctionOnly);
+    personal.auction!.bidding = null;
+    personal.auction!.predictions = null;
+    personal.auction!.raffle = { ticket_number: 7, won: false };
+    const roles = personalAuctionRoles(personal.auction!);
+    expect(roles.rows).toContain("Билет №7 — в розыгрыше");
+    expect(roles.badges).toEqual(["Билет в розыгрыше"]);
   });
 
   it("parseSnapshot и buildDeck принимают emoji-инициалы", () => {

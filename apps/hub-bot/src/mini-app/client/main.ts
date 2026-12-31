@@ -2,11 +2,13 @@ import { AppLifecycle } from "./app-lifecycle.js";
 import {
   type ClientState,
   type DevSnapshot,
+  devProfilePreset,
   devProfilePresets,
   devProfilesEnabled,
   devProfilesMetaName,
   devSnapshotPath,
   initialAction,
+  type LoadOutcome,
   loadRewind,
   parseDevSnapshot,
   stateView,
@@ -20,6 +22,7 @@ import {
   type TelegramHapticsLike,
 } from "./haptics.js";
 import {
+  cancelUserGesture,
   localPointerPosition,
   type StoryEvent,
   StoryPlayer,
@@ -34,6 +37,7 @@ import {
   type RenderContainer,
   type SlideRenderContext,
 } from "./theme.js";
+import { WaitingController, type WaitingSnapshot } from "./waiting.js";
 
 type TelegramSafeArea = {
   top?: number;
@@ -92,6 +96,7 @@ function main(): void {
   const stateEl = byId<HTMLElement>("state");
   const statusEl = byId<HTMLElement>("status");
   const stateHintEl = byId<HTMLElement>("state-hint");
+  const stateTimerEl = byId<HTMLElement>("state-timer");
   const retryButton = byId<HTMLButtonElement>("retry");
   const storyEl = byId<HTMLElement>("story");
   const progressEl = byId<HTMLElement>("progress");
@@ -102,6 +107,7 @@ function main(): void {
     stateEl === null ||
     statusEl === null ||
     stateHintEl === null ||
+    stateTimerEl === null ||
     retryButton === null ||
     storyEl === null ||
     progressEl === null ||
@@ -283,6 +289,10 @@ function main(): void {
   let pointerStartTarget: EventTarget | null = null;
   let tapShields: TapShield[] = [];
   let devSnapshotLoaded = false;
+  let devSnapshotCache: DevSnapshot | null = null;
+  let devMode = false;
+  let selectedDevPresetId = "";
+  let waiting: WaitingController | null = null;
   let refitHandle = 0;
 
   const scheduleRefit = (): void => {
@@ -302,7 +312,8 @@ function main(): void {
       player === null ||
       stopLoop !== null ||
       lifecycle === null ||
-      !lifecycle.pageActive ||
+      !lifecycle.isActive ||
+      document.hidden ||
       !player.needsFrame
     ) {
       return;
@@ -333,11 +344,13 @@ function main(): void {
     startLoop: () => {
       startLoopInternal();
     },
+    setWaitingActive: (active) => {
+      waiting?.setActive(active);
+    },
   });
 
   const updateStoryMode = (): void => {
-    const showStory =
-      currentState === "ready" || currentState === "empty_personal";
+    const showStory = currentState === "ready";
     const isFinal = app.dataset["final"] === "1";
     applyStoryChrome(showStory && !isFinal && isMobileViewport());
   };
@@ -350,8 +363,14 @@ function main(): void {
     statusEl.hidden = view.message === "";
     stateHintEl.textContent = view.hint ?? "";
     stateHintEl.hidden = view.hint === null;
+    if (state !== "empty_personal") {
+      stateTimerEl.hidden = true;
+      stateTimerEl.textContent = "";
+    }
     retryButton.hidden = !view.showRetry;
     retryButton.disabled = state === "loading";
+    retryButton.textContent =
+      state === "empty_personal" ? "Проверить сейчас" : "Повторить";
     stateEl.hidden = view.showStory;
     storyEl.hidden = !view.showStory;
     updateStoryMode();
@@ -498,11 +517,27 @@ function main(): void {
     startLoopInternal();
   };
 
+  const isPageActiveForLoop = (): boolean =>
+    !document.hidden &&
+    lifecycle !== null &&
+    lifecycle.pageActive &&
+    lifecycle.telegramActive;
+
   const resetPointerGesture = (): void => {
     if (activePointerId === null && pointerStartTarget === null) return;
     activePointerId = null;
     pointerStartTarget = null;
     player?.pointerCancel();
+  };
+
+  const cancelUserPointerGesture = (): void => {
+    if (activePointerId === null && pointerStartTarget === null) return;
+    activePointerId = null;
+    pointerStartTarget = null;
+    cancelUserGesture(player, {
+      resumeLoop: startLoopInternal,
+      canResume: isPageActiveForLoop,
+    });
   };
 
   const handleEvent = (event: StoryEvent): void => {
@@ -587,7 +622,101 @@ function main(): void {
     startLoopInternal();
   };
 
+  const clearStoryDom = (): void => {
+    stopLoopInternal();
+    resetPointerGesture();
+    tapShields = [];
+    player = null;
+    deck = null;
+    registry = createFinalRegistry();
+    slideEl.replaceChildren();
+    progressEl.replaceChildren();
+    app.dataset["final"] = "0";
+  };
+
+  const stopWaiting = (): void => {
+    waiting?.stop();
+    waiting = null;
+  };
+
+  const startEnvelope = (envelope: Envelope): void => {
+    currentEnvelope = envelope;
+    try {
+      startStory(envelope);
+    } catch {
+      showState("unavailable");
+      return;
+    }
+    showState("ready");
+  };
+
+  const renderWaiting = (snapshot: WaitingSnapshot): void => {
+    if (
+      snapshot.phase === "invalid_context" ||
+      snapshot.phase === "access_denied"
+    ) {
+      stopWaiting();
+      showState(snapshot.phase);
+      return;
+    }
+    if (snapshot.phase === "ready") return;
+    if (currentState !== "empty_personal") {
+      showState("empty_personal");
+    }
+    if (snapshot.phase === "checking") {
+      stateHintEl.textContent = "Проверяем, готовы ли уже твои итоги…";
+      stateHintEl.hidden = false;
+      stateTimerEl.hidden = true;
+      stateTimerEl.textContent = "";
+      return;
+    }
+    const view = stateView("empty_personal");
+    stateHintEl.textContent = snapshot.failed
+      ? "Не получилось проверить итоги. Попробуем ещё раз автоматически."
+      : (view.hint ?? "");
+    stateHintEl.hidden = stateHintEl.textContent === "";
+    stateTimerEl.textContent = `Проверим ещё раз через ${snapshot.remainingSeconds} с`;
+    stateTimerEl.hidden = false;
+  };
+
+  const enterWaiting = (
+    community: CommunitySnapshot,
+    check: () => Promise<LoadOutcome>,
+  ): void => {
+    stopWaiting();
+    clearStoryDom();
+    currentEnvelope = { community, personal: null };
+    showState("empty_personal");
+    const controller = new WaitingController({
+      check,
+      active: lifecycle?.isActive ?? true,
+      onUpdate: (snapshot) => {
+        if (waiting === controller) renderWaiting(snapshot);
+      },
+      onReady: (envelope) => {
+        if (waiting !== controller) return;
+        waiting = null;
+        startEnvelope({
+          community: envelope.community,
+          personal: envelope.personal,
+        });
+      },
+    });
+    waiting = controller;
+    controller.start();
+  };
+
   retryButton.addEventListener("click", () => {
+    if (waiting !== null && waiting.isActive) {
+      void waiting.checkNow();
+      return;
+    }
+    if (devMode) {
+      void loadDevEntry(
+        selectedDevPresetId === "" ? undefined : selectedDevPresetId,
+      );
+      return;
+    }
     void load();
   });
 
@@ -657,16 +786,16 @@ function main(): void {
     ) {
       return;
     }
-    activePointerId = null;
-    pointerStartTarget = null;
     const releaseTarget =
       typeof document.elementFromPoint === "function"
         ? document.elementFromPoint(event.clientX, event.clientY)
         : null;
     if (isControlTarget(releaseTarget)) {
-      player.pointerCancel();
+      cancelUserPointerGesture();
       return;
     }
+    activePointerId = null;
+    pointerStartTarget = null;
     const point = pointerPoint(event);
     player.pointerUp(point.x, point.y);
     startLoopInternal();
@@ -676,13 +805,13 @@ function main(): void {
     if (activePointerId === null || event.pointerId !== activePointerId) {
       return;
     }
-    resetPointerGesture();
+    cancelUserPointerGesture();
   });
   slideEl.addEventListener("lostpointercapture", (event) => {
     if (activePointerId === null || event.pointerId !== activePointerId) {
       return;
     }
-    resetPointerGesture();
+    cancelUserPointerGesture();
   });
 
   window.addEventListener("keydown", (event) => {
@@ -703,6 +832,7 @@ function main(): void {
 
   document.addEventListener("visibilitychange", () => {
     player?.setHidden(document.hidden);
+    lifecycle?.setDocumentHidden(document.hidden);
     if (document.hidden) {
       resetPointerGesture();
     } else {
@@ -751,6 +881,40 @@ function main(): void {
     }
   };
 
+  const devCheckOutcome = (): LoadOutcome => {
+    const snapshot = devSnapshotCache;
+    if (snapshot === null) return { ok: false, state: "unavailable" };
+    const preset = devProfilePreset(
+      snapshot,
+      selectedDevPresetId === "" ? undefined : selectedDevPresetId,
+    );
+    const community = currentEnvelope?.community ?? snapshot.community;
+    const personal = preset?.personal ?? null;
+    const envelope = {
+      schema_version: 1 as const,
+      year: 2026,
+      generated_at: "",
+      community,
+      personal,
+    };
+    return personal === null
+      ? { ok: true, state: "empty_personal", envelope }
+      : { ok: true, state: "ready", envelope };
+  };
+
+  const applyDevPreset = (
+    snapshot: DevSnapshot,
+    personal: PersonalSnapshot | null,
+  ): void => {
+    const community = currentEnvelope?.community ?? snapshot.community;
+    if (personal === null) {
+      enterWaiting(community, async () => devCheckOutcome());
+      return;
+    }
+    stopWaiting();
+    startEnvelope({ community, personal });
+  };
+
   const renderDevProfiles = (
     snapshot: DevSnapshot,
     selectedPresetId?: string,
@@ -767,16 +931,19 @@ function main(): void {
     }
     if (selectedPresetId !== undefined) {
       select.value = selectedPresetId;
+    } else if (selectedDevPresetId !== "") {
+      select.value = selectedDevPresetId;
     }
+    if (select.value === "" && presets[0] !== undefined) {
+      select.value = presets[0].id;
+    }
+    selectedDevPresetId = select.value;
     select.addEventListener("change", () => {
-      if (currentEnvelope === null) return;
-      const chosen = presets.find((preset) => preset.id === select.value);
-      const personal = chosen?.personal ?? null;
-      startStory({
-        community: currentEnvelope.community,
-        personal,
-      });
-      showState(personal === null ? "empty_personal" : "ready");
+      selectedDevPresetId = select.value;
+      const cached = devSnapshotCache;
+      if (cached === null) return;
+      const chosen = devProfilePreset(cached, selectedDevPresetId);
+      applyDevPreset(cached, chosen?.personal ?? null);
     });
     devEl.replaceChildren(label, select);
     devEl.hidden = false;
@@ -790,43 +957,46 @@ function main(): void {
       return;
     }
     devSnapshotLoaded = true;
-    renderDevProfiles(snapshot);
+    devSnapshotCache = snapshot;
+    renderDevProfiles(
+      snapshot,
+      selectedDevPresetId === "" ? undefined : selectedDevPresetId,
+    );
   };
 
-  const loadDevEntry = async (): Promise<void> => {
+  const loadDevEntry = async (presetId?: string): Promise<void> => {
     if (lifecycle === null) return;
     const sequence = lifecycle.beginLoad();
-    stopLoopInternal();
-    player = null;
+    stopWaiting();
+    clearStoryDom();
     showState("loading");
-    const snapshot = await fetchDevSnapshot();
+    const snapshot =
+      devSnapshotLoaded && devSnapshotCache !== null
+        ? devSnapshotCache
+        : await fetchDevSnapshot();
     if (!lifecycle.isCurrentLoad(sequence)) return;
     if (snapshot === null) {
       showState("invalid_context");
       return;
     }
-    const presets = devProfilePresets(snapshot);
-    const envelope: Envelope = {
-      community: snapshot.community,
-      personal: presets[0]?.personal ?? null,
-    };
-    currentEnvelope = envelope;
     devSnapshotLoaded = true;
-    try {
-      startStory(envelope);
-    } catch {
-      showState("unavailable");
-      return;
-    }
-    showState(envelope.personal === null ? "empty_personal" : "ready");
-    renderDevProfiles(snapshot, presets[0]?.id ?? "");
+    devSnapshotCache = snapshot;
+    const chosen = devProfilePreset(
+      snapshot,
+      presetId ??
+        (selectedDevPresetId === "" ? undefined : selectedDevPresetId),
+    );
+    const chosenId = chosen?.id ?? "";
+    selectedDevPresetId = chosenId;
+    renderDevProfiles(snapshot, chosenId);
+    applyDevPreset(snapshot, chosen?.personal ?? null);
   };
 
   const load = async (): Promise<void> => {
     if (lifecycle === null) return;
     const sequence = lifecycle.beginLoad();
-    stopLoopInternal();
-    player = null;
+    stopWaiting();
+    clearStoryDom();
     showState("loading");
     const outcome = await loadRewind({ initData });
     if (!lifecycle.isCurrentLoad(sequence)) return;
@@ -838,13 +1008,13 @@ function main(): void {
       community: outcome.envelope.community,
       personal: outcome.envelope.personal,
     };
-    try {
-      startStory(currentEnvelope);
-    } catch {
-      showState("unavailable");
-      return;
+    if (outcome.envelope.personal === null) {
+      enterWaiting(outcome.envelope.community, async () =>
+        loadRewind({ initData }),
+      );
+    } else {
+      startEnvelope(currentEnvelope);
     }
-    showState(outcome.state);
     void setupDevProfiles();
   };
 
@@ -861,6 +1031,7 @@ function main(): void {
     initData,
     devProfilesEnabled(devMetaContent(), false),
   );
+  devMode = action === "dev";
   if (action === "dev") {
     void loadDevEntry();
   } else if (action === "load") {

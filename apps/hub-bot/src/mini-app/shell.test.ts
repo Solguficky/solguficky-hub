@@ -29,7 +29,11 @@ describe("shell", () => {
     expect(ready.message).toBe("");
     expect(ready.showRetry).toBe(false);
     expect(shellHtml).toContain('id="state"');
+    expect(shellHtml).toContain('id="state-timer"');
     expect(shellHtml).toContain('id="story" class="story" hidden');
+    const storyStart = shellHtml.indexOf('<section id="story"');
+    const storyEnd = shellHtml.indexOf("</section>", storyStart);
+    expect(shellHtml.indexOf('id="dev-profiles"')).toBeGreaterThan(storyEnd);
     expect(shellHtml).not.toContain(devProfilesMetaName);
     expect(shellHtmlFor({ devProfiles: true })).toContain(devProfilesMetaName);
   });
@@ -122,6 +126,14 @@ describe("shell", () => {
     expect(shellCss).toContain("body.rw-story {");
     expect(shellCss).toContain("height: 100dvh;");
     expect(shellCss).toContain("body.rw-story .scene__bg {");
+    const progressStart = shellCss.indexOf("body.rw-story .progress {");
+    const progressBlock = shellCss.slice(
+      progressStart,
+      shellCss.indexOf("}", progressStart) + 1,
+    );
+    expect(progressBlock).toContain("position: relative;");
+    expect(progressBlock).toContain("z-index: 2;");
+    expect(progressBlock).toContain("var(--rw-safe-top)");
     expect(shellCss).toContain("aspect-ratio: 9 / 16;");
     expect(shellCss).toContain("--tg-content-safe-area-inset-top");
     expect(shellCss).toContain("env(safe-area-inset-top");
