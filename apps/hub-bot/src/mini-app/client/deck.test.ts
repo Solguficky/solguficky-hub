@@ -194,6 +194,49 @@ describe("buildDeck", () => {
     ).toBe(true);
   });
 
+  it("shows the single meetup highlight and personal auction for one meetup with auction role", () => {
+    const doc = structuredClone(fixture) as unknown as Record<string, any>;
+    const personalDoc = doc["personal_by_identity_id"][idOneMeetup];
+    personalDoc["edge_case"] = "active";
+    personalDoc["auction"] = {
+      roles: {
+        bidder: true,
+        buyer: false,
+        creator: false,
+        predictor_winner: false,
+        raffle_participant: false,
+        raffle_winner: false,
+        set_collector: false,
+      },
+      bidding: {
+        bids_count: 2,
+        lots_bid_on_count: 1,
+        purchases: [],
+        total_spent_rub: 0,
+      },
+      creator: null,
+      predictions: null,
+      raffle: null,
+      lot_sets_collected: [],
+    };
+    const parsed = parseSnapshot(JSON.stringify(doc));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const personal =
+      parsed.config.personalByIdentityId.get(idOneMeetup) ?? null;
+    const deck = buildDeck({ community: parsed.config.community, personal });
+    const kindsList = kinds(deck);
+
+    const highlight = slide(deck, "personal_single_meetup");
+    expect(highlight?.title).toBe("Начало положено");
+    expect(deckText(highlight as Slide)).toContain("Книжный клуб #2");
+    expect(kindsList).toContain("personal_auction_bidding");
+    expect(kindsList).not.toContain("personal_rhythm");
+    expect(kindsList).not.toContain("personal_streak");
+    expect(kindsList).not.toContain("personal_favorite_kind");
+    expect(kindsList).not.toContain("personal_full_kinds");
+  });
+
   it("hides the whole personal auction block for only failed predictions", () => {
     const personal = profile(idFailedPredictions);
     expect(personal.auction).not.toBeNull();

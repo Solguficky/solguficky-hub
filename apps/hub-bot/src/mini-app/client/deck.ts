@@ -548,7 +548,11 @@ function personalSlides(
   const slides: Slide[] = [];
   const meetups = personal?.meetups;
 
-  if (personal !== null && meetups !== undefined && edge === "one_meetup") {
+  if (
+    personal !== null &&
+    meetups !== undefined &&
+    (edge === "one_meetup" || meetups.single_meetup_highlight !== null)
+  ) {
     const highlight = meetups.single_meetup_highlight;
     const calendarEntry =
       highlight === null ? personal.meetups.attended_meetup_ids[0] : undefined;

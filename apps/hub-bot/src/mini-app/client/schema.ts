@@ -649,7 +649,7 @@ function validatePersonal(value: unknown): value is PersonalSnapshot {
   ) {
     return false;
   }
-  if (value["edge_case"] !== "one_meetup" && highlight !== null) {
+  if (attendedCount !== 1 && highlight !== null) {
     return false;
   }
 
