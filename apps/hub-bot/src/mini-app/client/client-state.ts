@@ -24,17 +24,12 @@ const messages: Readonly<Record<ClientState, string>> = {
   loading: "Загружаем итоги…",
   ready: "",
   empty_personal: "",
-  invalid_context: "Открой через бот сообщества",
+  invalid_context: "Открой итоги в боте сообщества",
   access_denied: "Доступ только для участников сообщества",
   unavailable: "Итоги временно недоступны. Попробуй ещё раз.",
 };
 
-const hints: Partial<Record<ClientState, string>> = {
-  invalid_context:
-    "Ссылка открыта вне Telegram или срок входа истёк — открой Rewind заново из бота сообщества.",
-  access_denied:
-    "Rewind доступен только участникам сообщества с правом доступа к хабу.",
-};
+const hints: Partial<Record<ClientState, string>> = {};
 
 export function stateView(state: ClientState): StateView {
   return {

@@ -64,11 +64,13 @@ describe("client state", () => {
       }
     }
     expect(stateView("invalid_context").message).toBe(
-      "Открой через бот сообщества",
+      "Открой итоги в боте сообщества",
     );
+    expect(stateView("invalid_context").hint).toBeNull();
     expect(stateView("access_denied").message).toBe(
       "Доступ только для участников сообщества",
     );
+    expect(stateView("access_denied").hint).toBeNull();
     expect(stateView("unavailable").message).not.toBe("");
     expect(stateView("loading").showStory).toBe(false);
   });

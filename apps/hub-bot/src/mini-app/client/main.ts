@@ -12,6 +12,7 @@ import {
   stateView,
 } from "./client-state.js";
 import { buildDeck, type SlideDeck } from "./deck.js";
+import { fitLabels } from "./fit-labels.js";
 import {
   createHaptics,
   type HapticEnvironment,
@@ -34,11 +35,29 @@ import {
   type SlideRenderContext,
 } from "./theme.js";
 
+type TelegramSafeArea = {
+  top?: number;
+  bottom?: number;
+  left?: number;
+  right?: number;
+};
+
 type TelegramWebAppLike = {
   ready?: () => void;
   expand?: () => void;
   initData?: string;
+  version?: string;
   onEvent?: (event: string, handler: () => void) => void;
+  isVersionAtLeast?: (version: string) => boolean;
+  requestFullscreen?: () => void | Promise<void>;
+  exitFullscreen?: () => void | Promise<void>;
+  disableVerticalSwipes?: () => void;
+  enableVerticalSwipes?: () => void;
+  isFullscreen?: boolean;
+  safeAreaInset?: TelegramSafeArea;
+  contentSafeAreaInset?: TelegramSafeArea;
+  viewportHeight?: number;
+  viewportStableHeight?: number;
   HapticFeedback?: TelegramHapticsLike;
   downloadFile?: (params: { url: string; file_name: string }) => void;
 };
@@ -49,37 +68,24 @@ declare global {
   }
 }
 
-const completedStorageKey = "rewind-2026-completed-interactions";
-
-function byId<T extends HTMLElement>(id: string): T | null {
-  return document.getElementById(id) as T | null;
-}
-
-function readCompleted(): string[] {
-  try {
-    const raw = window.localStorage.getItem(completedStorageKey);
-    if (raw === null) return [];
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed)
-      ? parsed.filter((item): item is string => typeof item === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
-
-function writeCompleted(ids: readonly string[]): void {
-  try {
-    window.localStorage.setItem(completedStorageKey, JSON.stringify(ids));
-  } catch {
-    // Хранилище недоступно в строгом WebView — память живёт в плеере.
-  }
-}
-
 type Envelope = {
   community: CommunitySnapshot;
   personal: PersonalSnapshot | null;
 };
+
+type TapShield = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  until: number;
+};
+
+const tapShieldMs = 350;
+
+function byId<T extends HTMLElement>(id: string): T | null {
+  return document.getElementById(id) as T | null;
+}
 
 function main(): void {
   const app = byId<HTMLElement>("app");
@@ -111,6 +117,151 @@ function main(): void {
   const initData =
     typeof telegram?.initData === "string" ? telegram.initData : "";
 
+  const versionAtLeast = (version: string): boolean => {
+    try {
+      if (typeof telegram?.isVersionAtLeast === "function") {
+        return telegram.isVersionAtLeast(version);
+      }
+    } catch {
+      return false;
+    }
+    const parse = (value: string): number[] =>
+      value.split(".").map((part) => Number.parseInt(part, 10) || 0);
+    const current = parse(telegram?.version ?? "0");
+    const required = parse(version);
+    for (let index = 0; index < required.length; index++) {
+      const left = current[index] ?? 0;
+      const right = required[index] ?? 0;
+      if (left > right) return true;
+      if (left < right) return false;
+    }
+    return true;
+  };
+
+  const isMobileViewport = (): boolean => {
+    try {
+      return (
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(max-width: 520px)").matches
+      );
+    } catch {
+      return false;
+    }
+  };
+
+  let fullscreenRequested = false;
+  let fullscreenBlocked = false;
+  let fullscreenObserved = false;
+  let verticalSwipesDisabled = false;
+
+  const safeExpand = (): void => {
+    try {
+      telegram?.expand?.();
+    } catch {
+      // Старый или урезанный SDK просто не раскрывает окно.
+    }
+  };
+
+  const requestFullscreenOnce = (): void => {
+    if (
+      fullscreenRequested ||
+      fullscreenBlocked ||
+      !versionAtLeast("8.0") ||
+      typeof telegram?.requestFullscreen !== "function"
+    ) {
+      if (!versionAtLeast("8.0")) safeExpand();
+      return;
+    }
+    fullscreenRequested = true;
+    try {
+      const result = telegram.requestFullscreen();
+      if (
+        result !== undefined &&
+        result !== null &&
+        typeof (result as Promise<void>).catch === "function"
+      ) {
+        void (result as Promise<void>).catch(() => {
+          fullscreenBlocked = true;
+          safeExpand();
+        });
+      }
+    } catch {
+      fullscreenBlocked = true;
+      safeExpand();
+    }
+  };
+
+  const restoreVerticalSwipes = (): void => {
+    if (!verticalSwipesDisabled) return;
+    verticalSwipesDisabled = false;
+    try {
+      telegram?.enableVerticalSwipes?.();
+    } catch {
+      // Восстановление не критично для просмотра.
+    }
+  };
+
+  const applyStoryChrome = (active: boolean): void => {
+    document.body.classList.toggle("rw-story", active);
+    if (active && isMobileViewport()) {
+      if (versionAtLeast("8.0")) {
+        requestFullscreenOnce();
+      } else {
+        safeExpand();
+      }
+      if (
+        !verticalSwipesDisabled &&
+        versionAtLeast("7.7") &&
+        typeof telegram?.disableVerticalSwipes === "function"
+      ) {
+        try {
+          telegram.disableVerticalSwipes();
+          verticalSwipesDisabled = true;
+        } catch {
+          // Отказ не ломает ручное листание.
+        }
+      }
+    } else {
+      restoreVerticalSwipes();
+    }
+  };
+
+  const refreshViewport = (): void => {
+    if (player !== null) {
+      player.setViewportWidth(
+        slideEl.getBoundingClientRect().width ||
+          slideEl.clientWidth ||
+          window.innerWidth ||
+          375,
+      );
+    }
+    fitLabels(slideEl);
+  };
+
+  const subscribeTelegram = (): void => {
+    if (typeof telegram?.onEvent !== "function") return;
+    telegram.onEvent("fullscreenFailed", () => {
+      fullscreenBlocked = true;
+      safeExpand();
+    });
+    telegram.onEvent("fullscreenChanged", () => {
+      const isFullscreen = telegram.isFullscreen === true;
+      if (isFullscreen) {
+        fullscreenObserved = true;
+        return;
+      }
+      if (fullscreenObserved) {
+        // Ручной выход из полноэкранного режима: не запрашиваем повторно.
+        fullscreenBlocked = true;
+        fullscreenObserved = false;
+      }
+    });
+    telegram.onEvent("safeAreaChanged", refreshViewport);
+    telegram.onEvent("contentSafeAreaChanged", refreshViewport);
+    telegram.onEvent("viewportChanged", refreshViewport);
+  };
+  subscribeTelegram();
+
   applyTheme(document.documentElement, baseDarkTheme);
 
   const hapticEnv: HapticEnvironment = {
@@ -126,15 +277,33 @@ function main(): void {
   let player: StoryPlayer | null = null;
   let deck: SlideDeck | null = null;
   let currentEnvelope: Envelope | null = null;
+  let currentState: ClientState = "loading";
   let registry = createFinalRegistry();
-  let pointerActive = false;
+  let activePointerId: number | null = null;
+  let pointerStartTarget: EventTarget | null = null;
+  let tapShields: TapShield[] = [];
   let devSnapshotLoaded = false;
+  let refitHandle = 0;
+
+  const scheduleRefit = (): void => {
+    if (typeof window.requestAnimationFrame !== "function") {
+      refreshViewport();
+      return;
+    }
+    if (refitHandle !== 0) window.cancelAnimationFrame(refitHandle);
+    refitHandle = window.requestAnimationFrame(() => {
+      refitHandle = 0;
+      refreshViewport();
+    });
+  };
+
   const startLoopInternal = (): void => {
     if (
       player === null ||
       stopLoop !== null ||
       lifecycle === null ||
-      !lifecycle.pageActive
+      !lifecycle.pageActive ||
+      !player.needsFrame
     ) {
       return;
     }
@@ -142,23 +311,39 @@ function main(): void {
       player,
       (callback) => window.requestAnimationFrame(callback),
       (handle) => window.cancelAnimationFrame(handle),
+      250,
+      () => {
+        stopLoop = null;
+      },
     );
+  };
+  const stopLoopInternal = (): void => {
+    stopLoop?.();
+    stopLoop = null;
   };
   let lifecycle: AppLifecycle | null = null;
   lifecycle = new AppLifecycle({
     setTelegramActive: (active) => {
       player?.setTelegramActive(active);
+      if (active) startLoopInternal();
     },
     stopLoop: () => {
-      stopLoop?.();
-      stopLoop = null;
+      stopLoopInternal();
     },
     startLoop: () => {
       startLoopInternal();
     },
   });
 
+  const updateStoryMode = (): void => {
+    const showStory =
+      currentState === "ready" || currentState === "empty_personal";
+    const isFinal = app.dataset["final"] === "1";
+    applyStoryChrome(showStory && !isFinal && isMobileViewport());
+  };
+
   const showState = (state: ClientState): void => {
+    currentState = state;
     const view = stateView(state);
     app.dataset["state"] = state;
     statusEl.textContent = view.message;
@@ -169,14 +354,20 @@ function main(): void {
     retryButton.disabled = state === "loading";
     stateEl.hidden = view.showStory;
     storyEl.hidden = !view.showStory;
+    updateStoryMode();
+    if (view.showStory) {
+      scheduleRefit();
+    }
   };
 
   const renderProgress = (): void => {
     if (player === null || deck === null) return;
-    const progress = player.progress();
-    if (progressEl.children.length !== deck.slides.length) {
+    const activePlayer = player;
+    const activeDeck = deck;
+    const progress = activePlayer.progress();
+    if (progressEl.children.length !== activeDeck.slides.length) {
       progressEl.replaceChildren();
-      for (const [index] of deck.slides.entries()) {
+      for (const [index] of activeDeck.slides.entries()) {
         const segment = document.createElement("div");
         segment.className = "progress__segment";
         const fill = document.createElement("div");
@@ -186,22 +377,49 @@ function main(): void {
         progressEl.append(segment);
       }
     }
+    const segments =
+      progressEl.querySelectorAll<HTMLElement>(".progress__segment");
     const fills = progressEl.querySelectorAll<HTMLElement>(".progress__fill");
     fills.forEach((fill, index) => {
       fill.style.transform = `scaleX(${progress[index] ?? 0})`;
+      const segment = segments[index];
+      if (segment !== undefined) {
+        segment.classList.toggle(
+          "progress__segment--passed",
+          !activePlayer.isFinished && index < activePlayer.index,
+        );
+        segment.classList.toggle(
+          "progress__segment--current",
+          !activePlayer.isFinished && index === activePlayer.index,
+        );
+      }
     });
-    progressEl.setAttribute("aria-valuenow", String(player.index + 1));
-    progressEl.setAttribute("aria-valuemax", String(deck.slides.length));
+    progressEl.setAttribute("aria-valuenow", String(activePlayer.index + 1));
+    progressEl.setAttribute("aria-valuemax", String(activeDeck.slides.length));
     // Удержание, скрытие вкладки и сворачивание Telegram останавливают
     // и таймер, и CSS-анимации кадра (правило 1/2).
-    slideEl.classList.toggle("freeze", player.paused);
+    slideEl.classList.toggle("freeze", activePlayer.paused);
   };
 
-  const renderSlide = (): void => {
+  const captureHotRects = (): DOMRect[] =>
+    Array.from(slideEl.querySelectorAll<HTMLElement>(".hot button")).map(
+      (button) => button.getBoundingClientRect(),
+    );
+
+  const renderSlide = (protectPreviousHot = false): void => {
     if (player === null || deck === null || currentEnvelope === null) return;
     const slide = player.current;
     if (slide === undefined) return;
-    app.dataset["final"] = slide.kind === "final_cards" ? "1" : "0";
+    const isFinal = slide.kind === "final_cards";
+    app.dataset["final"] = isFinal ? "1" : "0";
+    const oldRects = protectPreviousHot ? captureHotRects() : [];
+    const activeElement = document.activeElement;
+    const activeButton =
+      activeElement instanceof HTMLElement &&
+      activeElement.closest(".hot") !== null
+        ? activeElement
+        : null;
+    const activeAction = activeButton?.dataset["action"] ?? null;
     const renderer =
       registry.resolve(slide.kind) ?? createFinalRegistry().resolve(slide.kind);
     if (renderer === undefined) return;
@@ -247,17 +465,67 @@ function main(): void {
     slideEl.classList.remove("slide--skipped");
     renderer.render(slide, context);
     slideEl.classList.toggle("slide--animate", !reducedMotion);
+    if (protectPreviousHot && oldRects.length > 0) {
+      const until = Date.now() + tapShieldMs;
+      for (const rect of oldRects) {
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        tapShields.push({
+          left: rect.left,
+          top: rect.top,
+          right: rect.right,
+          bottom: rect.bottom,
+          until,
+        });
+      }
+    }
+    if (activeButton !== null) {
+      const buttons = Array.from(
+        slideEl.querySelectorAll<HTMLElement>(".hot button"),
+      );
+      const activeText = activeButton.textContent;
+      const next =
+        buttons.find(
+          (button) =>
+            activeAction !== null && button.dataset["action"] === activeAction,
+        ) ??
+        buttons.find((button) => button.textContent === activeText) ??
+        buttons[0];
+      next?.focus({ preventScroll: true });
+    }
+    updateStoryMode();
     renderProgress();
+    scheduleRefit();
+    startLoopInternal();
+  };
+
+  const resetPointerGesture = (): void => {
+    if (activePointerId === null && pointerStartTarget === null) return;
+    activePointerId = null;
+    pointerStartTarget = null;
+    player?.pointerCancel();
   };
 
   const handleEvent = (event: StoryEvent): void => {
     if (player === null) return;
-    if (event.type === "slide" || event.type === "replayed") {
+    if (event.type === "slide") {
+      resetPointerGesture();
+      tapShields = [];
+      renderSlide();
+      return;
+    }
+    if (event.type === "replayed") {
+      resetPointerGesture();
+      tapShields = [];
+      try {
+        window.scrollTo(0, 0);
+      } catch {
+        // В средах без scrollTo сброс не критичен.
+      }
       renderSlide();
       return;
     }
     if (event.type === "beat") {
-      renderSlide();
+      renderSlide(true);
       return;
     }
     if (event.type === "progress") {
@@ -270,15 +538,14 @@ function main(): void {
       return;
     }
     if (event.type === "interaction-updated") {
-      renderSlide();
+      renderSlide(true);
       return;
     }
     if (event.type === "interaction-completed") {
-      writeCompleted(player.completedInteractionIds);
       // Карточки финала сами обновляют предпросмотр и подсказку; полный
       // ререндер оторвал бы показанную подсказку экспорта.
       if (player.current?.kind !== "final_cards") {
-        renderSlide();
+        renderSlide(true);
       }
     }
   };
@@ -289,14 +556,14 @@ function main(): void {
         community: envelope.community,
         personal: envelope.personal,
         theme: baseDarkTheme,
-        ...(telegram === undefined ? {} : { telegramWebApp: telegram }),
       }),
     );
   };
 
   const startStory = (envelope: Envelope): void => {
-    stopLoop?.();
-    stopLoop = null;
+    stopLoopInternal();
+    resetPointerGesture();
+    tapShields = [];
     currentEnvelope = envelope;
     deck = buildDeck(
       { community: envelope.community, personal: envelope.personal },
@@ -308,7 +575,6 @@ function main(): void {
       slides: deck.slides,
       haptics,
       reducedMotion,
-      completedInteractions: readCompleted(),
       rouletteTitles: envelope.community.highlights.cinema.roulette_titles,
       viewportWidth:
         slideEl.getBoundingClientRect().width || slideEl.clientWidth || 375,
@@ -318,15 +584,30 @@ function main(): void {
     player.setHidden(document.hidden);
     renderSlide();
     renderProgress();
-    lifecycle?.startLoopIfPossible(player !== null, stopLoop !== null);
+    startLoopInternal();
   };
 
   retryButton.addEventListener("click", () => {
     void load();
   });
 
-  const isInteractiveTarget = (target: EventTarget | null): boolean =>
-    target instanceof Element && target.closest("[data-interactive]") !== null;
+  const isControlTarget = (target: EventTarget | null): boolean =>
+    target instanceof Element &&
+    target.closest(
+      ".hot, [data-interactive], button, a, input, select, textarea, .final",
+    ) !== null;
+
+  const isShieldedTap = (clientX: number, clientY: number): boolean => {
+    const now = Date.now();
+    tapShields = tapShields.filter((shield) => shield.until > now);
+    return tapShields.some(
+      (shield) =>
+        clientX >= shield.left &&
+        clientX <= shield.right &&
+        clientY >= shield.top &&
+        clientY <= shield.bottom,
+    );
+  };
 
   const pointerPoint = (
     event: PointerEvent,
@@ -342,9 +623,13 @@ function main(): void {
   };
 
   slideEl.addEventListener("pointerdown", (event) => {
-    if (player === null || isInteractiveTarget(event.target)) return;
-    if (event.button !== 0 && event.pointerType === "mouse") return;
-    pointerActive = true;
+    if (player === null || activePointerId !== null) return;
+    if (app.dataset["final"] === "1") return;
+    if (isControlTarget(event.target)) return;
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    if (isShieldedTap(event.clientX, event.clientY)) return;
+    activePointerId = event.pointerId;
+    pointerStartTarget = event.target;
     const point = pointerPoint(event);
     player.pointerDown(point.x, point.y);
     try {
@@ -354,21 +639,50 @@ function main(): void {
     }
   });
   slideEl.addEventListener("pointermove", (event) => {
-    if (!pointerActive || player === null) return;
+    if (
+      activePointerId === null ||
+      event.pointerId !== activePointerId ||
+      player === null
+    ) {
+      return;
+    }
     const point = pointerPoint(event);
     player.pointerMove(point.x, point.y);
   });
   const endPointer = (event: PointerEvent): void => {
-    if (!pointerActive || player === null) return;
-    pointerActive = false;
+    if (
+      activePointerId === null ||
+      event.pointerId !== activePointerId ||
+      player === null
+    ) {
+      return;
+    }
+    activePointerId = null;
+    pointerStartTarget = null;
+    const releaseTarget =
+      typeof document.elementFromPoint === "function"
+        ? document.elementFromPoint(event.clientX, event.clientY)
+        : null;
+    if (isControlTarget(releaseTarget)) {
+      player.pointerCancel();
+      return;
+    }
     const point = pointerPoint(event);
     player.pointerUp(point.x, point.y);
+    startLoopInternal();
   };
   slideEl.addEventListener("pointerup", endPointer);
-  slideEl.addEventListener("pointercancel", () => {
-    if (!pointerActive || player === null) return;
-    pointerActive = false;
-    player.pointerCancel();
+  slideEl.addEventListener("pointercancel", (event) => {
+    if (activePointerId === null || event.pointerId !== activePointerId) {
+      return;
+    }
+    resetPointerGesture();
+  });
+  slideEl.addEventListener("lostpointercapture", (event) => {
+    if (activePointerId === null || event.pointerId !== activePointerId) {
+      return;
+    }
+    resetPointerGesture();
   });
 
   window.addEventListener("keydown", (event) => {
@@ -389,6 +703,11 @@ function main(): void {
 
   document.addEventListener("visibilitychange", () => {
     player?.setHidden(document.hidden);
+    if (document.hidden) {
+      resetPointerGesture();
+    } else {
+      startLoopInternal();
+    }
   });
   telegram?.onEvent?.("deactivated", () => {
     lifecycle?.telegramDeactivated();
@@ -396,6 +715,21 @@ function main(): void {
   telegram?.onEvent?.("activated", () => {
     lifecycle?.telegramActivated();
   });
+  window.addEventListener("resize", () => {
+    updateStoryMode();
+    refreshViewport();
+  });
+  if (typeof window.ResizeObserver === "function") {
+    const observer = new window.ResizeObserver(() => {
+      refreshViewport();
+    });
+    observer.observe(slideEl);
+  }
+  if (typeof document.fonts?.ready?.then === "function") {
+    void document.fonts.ready.then(() => {
+      refreshViewport();
+    });
+  }
 
   const devMetaContent = (): string | null =>
     document.querySelector<HTMLMetaElement>(
@@ -462,8 +796,7 @@ function main(): void {
   const loadDevEntry = async (): Promise<void> => {
     if (lifecycle === null) return;
     const sequence = lifecycle.beginLoad();
-    stopLoop?.();
-    stopLoop = null;
+    stopLoopInternal();
     player = null;
     showState("loading");
     const snapshot = await fetchDevSnapshot();
@@ -492,8 +825,7 @@ function main(): void {
   const load = async (): Promise<void> => {
     if (lifecycle === null) return;
     const sequence = lifecycle.beginLoad();
-    stopLoop?.();
-    stopLoop = null;
+    stopLoopInternal();
     player = null;
     showState("loading");
     const outcome = await loadRewind({ initData });
@@ -517,10 +849,12 @@ function main(): void {
   };
 
   window.addEventListener("pagehide", () => {
+    resetPointerGesture();
     lifecycle?.pageHide();
   });
   window.addEventListener("pageshow", () => {
     lifecycle?.pageShow(player !== null, stopLoop !== null);
+    startLoopInternal();
   });
 
   const action = initialAction(

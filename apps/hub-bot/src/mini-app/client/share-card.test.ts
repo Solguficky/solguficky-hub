@@ -6,6 +6,7 @@ import {
   buildMyYearPayload,
   buildOurYearPayload,
   chatPhraseOptions,
+  factSummary,
   shareCardText,
 } from "./share-card.js";
 
@@ -49,6 +50,8 @@ describe("карточка «Наш год»", () => {
     const text = shareCardText(payload);
     expect(text).toContain("Наш год");
     expect(text).toContain("60 089 ₽");
+    expect(text).toContain("22 из 23 лотов продано");
+    expect(text).toContain("донат 60 000 ₽ закрыт");
     expect(text).toContain("323 ставки");
     expect(text).not.toContain("Обещание");
     expect(text).not.toContain("2027");
@@ -228,30 +231,34 @@ describe("карточка «Твой год»", () => {
     );
   });
 
-  it("креатор без ставок: все количественные метрики, но ноль sold_revenue_rub", () => {
+  it("креатор без ставок: все количественные метрики в допустимых, но ноль sold_revenue_rub", () => {
     const payload = buildMyYearPayload({
       community: fixture.community,
       personal: profile(idCreator),
+      factKeys: ["attended_count", "creator_lots", "creator_bids"],
     });
     expect(payload).not.toBeNull();
     if (payload === null) return;
     const serialized = JSON.stringify(payload);
     const keys = payload.facts.map((fact) => fact.key);
-    expect(keys).toContain("creator_lots");
-    expect(keys).toContain("creator_bids");
+    expect(keys).toEqual(["attended_count", "creator_lots", "creator_bids"]);
+    expect(payload.availableFacts.map((fact) => fact.key)).toEqual(
+      expect.arrayContaining(["creator_lots", "creator_bids"]),
+    );
     expect(serialized).not.toContain("₽");
     expect(serialized).not.toContain("sold_revenue");
     expect(serialized).not.toMatch(/\d[\d\s\u00a0]*\s*(?:₽|руб)/iu);
   });
 
-  it("настройка личных цифр: factKeys ограничивает выбор 3 фактами и не пускает пустой набор", () => {
+  it("настройка личных цифр: минимум 2, максимум 3, без молчаливой потери первой", () => {
     const personal = profile(idVeteran);
     const one = buildMyYearPayload({
       community: fixture.community,
       personal,
       factKeys: ["attended_count"],
     });
-    expect(one?.facts.map((fact) => fact.key)).toEqual(["attended_count"]);
+    expect(one?.facts).toHaveLength(2);
+    expect(one?.facts[0]?.key).toBe("attended_count");
     const tooMany = buildMyYearPayload({
       community: fixture.community,
       personal,
@@ -263,19 +270,50 @@ describe("карточка «Твой год»", () => {
         "unique_people_met",
       ],
     });
-    expect(tooMany?.facts.length).toBeLessThanOrEqual(3);
+    expect(tooMany?.facts.length).toBe(3);
+    expect(tooMany?.facts[0]?.key).toBe("attended_count");
+    expect(tooMany?.facts[1]?.key).toBe("jazz_visits");
+    expect(tooMany?.facts[2]?.key).toBe("auction_bids");
     const empty = buildMyYearPayload({
       community: fixture.community,
       personal,
       factKeys: [],
     });
-    expect(empty?.facts.length).toBeGreaterThanOrEqual(1);
+    expect(empty?.facts.length).toBe(2);
     const unknown = buildMyYearPayload({
       community: fixture.community,
       personal,
       factKeys: ["missing"],
     });
-    expect(unknown?.facts.length).toBeGreaterThanOrEqual(1);
+    expect(unknown?.facts.length).toBe(2);
+    const oneMeetup = buildMyYearPayload({
+      community: fixture.community,
+      personal: profile(idOneMeetup),
+    });
+    expect(oneMeetup?.facts).toHaveLength(2);
+  });
+
+  it("склонения любимого формата и сетов: «Книжный клуб · 2 раза», «1 собранный сет»", () => {
+    const personal = profile(idVeteran);
+    const payload = buildMyYearPayload({
+      community: fixture.community,
+      personal,
+      factKeys: ["favorite_kind", "lot_sets", "auction_bids"],
+    });
+    const favorite = payload?.facts.find(
+      (fact) => fact.key === "favorite_kind",
+    );
+    expect(favorite).toMatchObject({ unit1: "раза", unit2: "Книжный клуб" });
+    expect(favorite ? factSummary(favorite) : "").toBe("Книжный клуб · 2 раза");
+    const sets = payload?.facts.find((fact) => fact.key === "lot_sets");
+    expect(sets).toMatchObject({
+      value: "1",
+      unit1: "собранный",
+      unit2: "сет",
+    });
+    expect(sets ? factSummary(sets) : "").toBe("1 собранный сет");
+    const bids = payload?.facts.find((fact) => fact.key === "auction_bids");
+    expect(bids).toMatchObject({ value: "11", unit1: "моих", unit2: "ставок" });
   });
 
   it("отбрасывает испорченный текст портрета с суммой, @username или именем напарника", () => {

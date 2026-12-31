@@ -1,4 +1,27 @@
-import { type Slide, sanitizeStoryText } from "./deck.js";
+import {
+  personalAuctionRoles,
+  personalAuctionRowsPerBeat,
+  type Slide,
+  sanitizeStoryText,
+} from "./deck.js";
+import {
+  actorShapes,
+  armLeftPath,
+  armRightPath,
+  bowtieShapes,
+  faceShapes,
+  fistShape,
+  gloveShape,
+  hatShapes,
+  irisShapes,
+  legShapes,
+  moustacheShapes,
+  propShapes,
+  type Shape,
+  scarfShapes,
+  smileEyeShape,
+} from "./mascot.js";
+import { pluralizeFact } from "./plural.js";
 import {
   portraitPalette,
   portraitSkinOf,
@@ -51,10 +74,12 @@ export type SlideRenderView = {
 export type SlideOverlay =
   | { kind: "bars"; answered: boolean; answer: number | null }
   | { kind: "cinema"; spun: boolean }
-  | { kind: "portrait" };
+  | { kind: "portrait" }
+  | { kind: "beat" };
 
 export type RenderedSlide = {
   svg: string;
+  backgroundSvg: string;
   tone: Tone;
   overlay: SlideOverlay | null;
 };
@@ -100,10 +125,8 @@ function textEl(
   anchor: "start" | "middle" | "end" = "start",
   textLength = 0,
 ): string {
-  // Без DOM-измерения не ставим textLength на заведомо коротких строках:
-  // они сохраняют естественную ширину, а длинные сжимает fitLabels.
-  const estimatedWidth = text.length * size * 0.62;
-  const cap = textLength > 0 && estimatedWidth > textLength ? textLength : 0;
+  // Cap едет в data-атрибуте: fitLabels измеряет видимую сцену и применяет
+  // textLength только при реальном превышении (PER-983 #17).
   return `<text${attrs([
     { name: "x", value: String(x) },
     { name: "y", value: String(y) },
@@ -111,8 +134,7 @@ function textEl(
     { name: "text-anchor", value: anchor },
     { name: "fill", value: color },
     klass === "" ? false : { name: "class", value: klass },
-    cap === 0 ? false : { name: "textLength", value: String(cap) },
-    cap === 0 ? false : { name: "lengthAdjust", value: "spacingAndGlyphs" },
+    textLength > 0 ? { name: "data-cap", value: String(textLength) } : false,
   ])}>${esc(text)}</text>`;
 }
 
@@ -259,10 +281,6 @@ function svgWrap(content: string, viewBox = "0 0 360 640"): string {
   return `<svg viewBox="${viewBox}" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${content}</svg>`;
 }
 
-function background(color: string): string {
-  return rect(0, 0, 360, 640, color);
-}
-
 function rep(count: number, fn: (index: number) => string): string {
   return Array.from({ length: count }, (_, index) => fn(index)).join("");
 }
@@ -318,6 +336,91 @@ function arc(
   );
 }
 
+function transformString(transforms: Shape["transforms"]): string {
+  if (transforms === undefined || transforms.length === 0) return "";
+  return transforms
+    .map((transform) => {
+      const parts: string[] = [];
+      if (transform.tx !== undefined || transform.ty !== undefined) {
+        parts.push(`translate(${transform.tx ?? 0} ${transform.ty ?? 0})`);
+      }
+      if (transform.rotate !== undefined)
+        parts.push(`rotate(${transform.rotate})`);
+      if (transform.scale !== undefined)
+        parts.push(`scale(${transform.scale})`);
+      return parts.join(" ");
+    })
+    .filter((part) => part !== "")
+    .join(" ");
+}
+
+function shapesSvg(shapes: readonly Shape[]): string {
+  return shapes
+    .map((shape) => {
+      let element = "";
+      if (shape.kind === "path") {
+        element = path(
+          shape.d,
+          shape.fill,
+          shape.stroke ?? "",
+          shape.strokeWidth ?? 3,
+        );
+      } else if (shape.kind === "circle") {
+        element = circle(
+          shape.cx,
+          shape.cy,
+          shape.r,
+          shape.fill,
+          shape.stroke ?? "",
+          shape.strokeWidth ?? 2,
+        );
+      } else if (shape.kind === "ellipse") {
+        element = ellipse(
+          shape.cx,
+          shape.cy,
+          shape.rx,
+          shape.ry,
+          shape.fill,
+          shape.stroke ?? "",
+          shape.strokeWidth ?? 2,
+        );
+      } else if (shape.kind === "rect") {
+        element = rect(
+          shape.x,
+          shape.y,
+          shape.width,
+          shape.height,
+          shape.fill,
+          shape.radius ?? 0,
+          shape.stroke ?? "",
+          shape.strokeWidth ?? 2,
+        );
+      } else if (shape.kind === "line") {
+        element = line(
+          shape.x1,
+          shape.y1,
+          shape.x2,
+          shape.y2,
+          shape.stroke,
+          shape.strokeWidth ?? 1,
+        );
+      } else {
+        element = textEl(
+          shape.x,
+          shape.y,
+          shape.size,
+          shape.text,
+          shape.fill,
+          shape.klass ?? "strong",
+          shape.anchor ?? "start",
+        );
+      }
+      const transform = transformString(shape.transforms);
+      return transform === "" ? element : group(transform, element);
+    })
+    .join("");
+}
+
 // --- Маскот Гуфен (PER-977 §3): круглый фарфоровый Гуфен в золотом монокле ---
 export type GufenOptions = {
   look?: number;
@@ -327,185 +430,6 @@ export type GufenOptions = {
   leftItem?: string;
   rightItem?: string;
 };
-
-const propsMap: Readonly<Record<string, string>> = (() => {
-  const P = (d: string, c = "none", w = 3) => path(d, c, INK, w);
-  const glove =
-    P(
-      "M-9 5Q-20 -7 -15 -10Q-13 -12 -8 -7Q-12 -21 -7 -21Q-4 -21 -3 -12Q-2 -26 3 -23Q7 -22 5 -11Q11 -20 14 -16Q17 -13 10 -5Q18 -8 16 -2Q15 3 8 8L-8 9Z",
-      PORCELAIN,
-      2.4,
-    ) + rect(-10, 6, 20, 7, PAPER, 3, INK, 2.4);
-  const book =
-    rect(-17, -42, 34, 41, "#ca3624", 3, INK, 2.4) +
-    rect(-14, -38, 30, 6, PAPER, 2, INK, 1.3) +
-    rect(-17, -31, 34, 31, "#ed5230", 2, INK, 2) +
-    line(-11, -31, -11, -1, INK, 1.4) +
-    star(3, -16, 9, GOLD) +
-    path("M3 -37H11V-23L7 -27L3 -23Z", GOLD, INK, 1.2);
-  const map: Record<string, string> = {
-    book,
-    bluebook: book
-      .replaceAll("#ed5230", "#5bafba")
-      .replaceAll("#ca3624", "#437bd2"),
-    paddle:
-      rect(-3, -34, 6, 41, GOLD, 2, INK, 2) +
-      circle(0, -39, 18, RED, INK, 2.3) +
-      circle(0, -39, 14, "none", PAPER, 1.4) +
-      textEl(0, -34, 15, "№7", PAPER, "strong", "middle"),
-    brush:
-      rect(-3, -32, 7, 44, GOLD, 3, INK, 2) +
-      rect(-6, -38, 12, 10, SKY, 2, INK, 2) +
-      path("M-6 -38Q-17 -48 4 -61Q3 -53 8 -48Q11 -42 6 -38Z", RED, INK, 2.5),
-    drink:
-      P("M-18 -44H18L3 -22H-3Z", PAPER, 2.4) +
-      path("M-12 -39H12L2 -24H-2Z", RED) +
-      line(0, -22, 0, -1, INK, 3) +
-      line(-10, 1, 10, 1, INK, 3) +
-      line(3, -32, 11, -54, INK, 2) +
-      circle(7, -43, 5, "#91d777", INK, 1.5),
-    die:
-      path("M0 -47L20 -34L17 -13L0 -3L-18 -13L-20 -34Z", "#e05131", INK, 2.2) +
-      path(
-        "M-20 -34L0 -28L20 -34M0 -28V-3M-18 -13L-10 -31L0 -47L10 -31L17 -13",
-        "none",
-        INK,
-        1.4,
-      ) +
-      textEl(0, -31, 10, "20", PAPER, "strong", "middle"),
-    crystal:
-      circle(0, -27, 22, "#ac89eb", INK, 2.5) +
-      path("M-17 -32Q-16 -42 -7 -43", "none", PAPER, 2.4) +
-      star(3, -26, 12, PAPER) +
-      rect(-16, -9, 32, 8, GOLD, 3, INK, 2.4),
-    horn:
-      path(
-        "M-2 2Q-10 -13 -3 -20L-18 -39L4 -48L3 -25Q15 -16 7 -3Z",
-        GOLD,
-        INK,
-        2,
-      ) +
-      path("M-20 -40L7 -51", "none", INK, 5) +
-      circle(3, -12, 3, INK),
-    tree:
-      path(
-        "M-3 -5V-13H-21L-10 -30H-15L0 -56L16 -29H10L21 -13H3V-5Z",
-        "#67c799",
-        INK,
-        2.4,
-      ) + line(0, -6, 0, -38, INK, 2),
-    question:
-      rect(-15, -46, 30, 40, GOLD, 4, INK, 2.5) +
-      textEl(0, -17, 27, "?", INK, "print", "middle"),
-    mug:
-      path("M10 -31Q34 -32 23 -18L14 -15", PAPER, INK, 3) +
-      rect(-16, -35, 31, 29, RED, 6, INK, 2.4) +
-      ellipse(0, -34, 15, 4, "#814330", INK, 2) +
-      star(-1, -22, 7, PAPER) +
-      path("M-5 -41q-6 -4 0 -10M5 -42q-6 -4 0 -10", "none", PAPER, 2),
-    bat:
-      P(
-        "M0 -32Q-16 -49 -25 -34L-20 -24L-14 -26L-8 -18L0 -25L8 -18L14 -26L22 -24L27 -35Q14 -47 0 -32Z",
-        INK,
-      ) +
-      circle(0, -31, 8, INK) +
-      circle(-3, -32, 1.7, PAPER) +
-      circle(3, -32, 1.7, PAPER) +
-      line(0, -22, 0, -3, INK, 3),
-    ticket:
-      rect(-13, -49, 26, 44, GOLD, 3, INK, 2.4) +
-      rect(-10, -45, 20, 23, RED, 2) +
-      star(0, -34, 8, PAPER) +
-      rep(4, (index) =>
-        line(-9 + 5 * index, -18, -7 + 5 * index, -18, INK, 1.2),
-      ),
-    pad:
-      path(
-        "M-15 -39Q-25 -37 -24 -15Q-22 -8 -11 -19H11Q24 -7 24 -17Q24 -36 15 -39Z",
-        SKY,
-        INK,
-        2.6,
-      ) +
-      path("M-16 -29H-6M-11 -34V-24", "none", INK, 3) +
-      circle(10, -30, 3, RED) +
-      circle(16, -26, 2.5, INK) +
-      line(0, -18, 0, 1, INK, 3),
-    hammer:
-      rect(-3, -37, 6, 40, GOLD, 2, INK, 2.2) +
-      rect(-22, -45, 44, 19, RED, 4, INK, 2.6) +
-      rep(2, (index) => rect(index ? 11 : -16, -47, 5, 23, PAPER, 2, INK, 1.6)),
-    target:
-      line(0, -1, 0, -30, INK, 4) +
-      circle(0, -31, 20, RED, INK, 2.3) +
-      circle(0, -31, 14, PAPER) +
-      circle(0, -31, 9, RED) +
-      circle(0, -31, 4, PAPER) +
-      path("M0 -31L20 -51M12 -51H20V-43", "none", INK, 3),
-    box:
-      rect(-19, -38, 38, 33, "#f8a155", 2, INK, 2.5) +
-      rect(-4, -38, 8, 14, PAPER, 1, INK, 1) +
-      path("M-12 -14H2M-12 -10H-4", "none", INK, 1.7),
-    gift:
-      rect(-18, -35, 36, 29, RED, 2, INK, 2) +
-      rect(-21, -40, 42, 10, GOLD, 2, INK, 2.3) +
-      rect(-4, -39, 8, 33, GOLD, 0, INK, 1.5) +
-      path(
-        "M0 -40Q-22 -44 -14 -51Q-8 -57 0 -40Q7 -58 14 -52Q22 -45 0 -40Z",
-        RED,
-        INK,
-        2.2,
-      ),
-    key:
-      circle(0, -38, 11, GOLD, INK, 2.4) +
-      circle(0, -38, 4, PAPER, INK, 1.4) +
-      path("M-3 -28V-5H11V-11H4V-17H10V-22H3V-28Z", GOLD, INK, 2.3),
-    ribbon:
-      path("M-9 -24L-17 -3L-6 -9L0 -2L7 -10L17 -3L9 -25Z", RED, INK, 2) +
-      circle(0, -33, 17, GOLD, INK, 2.4) +
-      star(0, -33, 11, INK),
-    map:
-      path(
-        "M-20 -38L-6 -45L7 -38L21 -45V-13L7 -6L-6 -13L-20 -6Z",
-        PAPER,
-        INK,
-        2.4,
-      ) +
-      path("M-6 -45V-13M7 -38V-6", "none", INK, 1.5) +
-      path("M-14 -17Q-5 -36 2 -25T15 -33", "none", RED, 3) +
-      circle(14, -34, 3, RED),
-    compass:
-      circle(0, -26, 20, GOLD, INK, 2.3) +
-      circle(0, -26, 16, PAPER, INK, 1.5) +
-      path("M-9 -13L-4 -30L9 -39L4 -22Z", RED, INK, 2) +
-      circle(0, -26, 2, INK),
-    light:
-      path("M-14 -6L-8 -42H8L14 -6Z", PAPER, INK, 2.5) +
-      rect(-10, -47, 20, 11, GOLD, 1, INK, 2) +
-      path("M-14 -47H14L0 -56Z", RED, INK, 2) +
-      rect(-9, -32, 18, 8, RED) +
-      rect(-11, -18, 22, 8, RED),
-    pumpkin:
-      ellipse(0, -24, 22, 17, "#f9802a", INK, 2.4) +
-      path(
-        "M-15 -29L-5 -24L-13 -21ZM15 -29L5 -24L13 -21ZM-10 -18Q0 -7 10 -18Z",
-        INK,
-      ) +
-      path("M0 -41L6 -50", "none", INK, 4),
-    tag:
-      path("M-16 -13V-35L0 -49L16 -35V-8H-16Z", GOLD, INK, 2.4) +
-      circle(0, -40, 2.6, INK) +
-      star(0, -24, 10, RED),
-    calendar:
-      rect(-18, -42, 36, 36, PAPER, 4, INK, 2.4) +
-      rect(-18, -42, 36, 11, RED, 2, INK, 2) +
-      textEl(0, -12, 18, "21", INK, "strong", "middle"),
-    music:
-      ellipse(-6, -19, 10, 7, INK) +
-      path("M4 -18V-49Q20 -43 18 -33L6 -38V-18Z", INK),
-  };
-  void glove;
-  return map;
-})();
 
 export function renderGufen(
   x: number,
@@ -530,24 +454,16 @@ export function renderGufen(
   const greeting = mode === "greet";
   const dj = hatKey === "phones";
   const cal = mode === "cal";
-  const bow = summer ? INK : RED;
 
-  const glove =
-    P(
-      "M-9 5Q-20 -7 -15 -10Q-13 -12 -8 -7Q-12 -21 -7 -21Q-4 -21 -3 -12Q-2 -26 3 -23Q7 -22 5 -11Q11 -20 14 -16Q17 -13 10 -5Q18 -8 16 -2Q15 3 8 8L-8 9Z",
-      PORCELAIN,
-      2.4,
-    ) + rect(-10, 6, 20, 7, PAPER, 3, INK, 2.4);
-  const fist =
-    circle(0, 0, 10, PORCELAIN, INK, 2.7) +
-    path("M-8 -3Q-2 -5 1 1", "none", INK, 1.8);
+  const glove = shapesSvg(gloveShape());
+  const fist = shapesSvg(fistShape());
 
   let armL = at(
     -38,
     6,
     node(
       greeting ? "helloArm" : dj ? "cueArm" : jazz ? "tempoL" : "idleL",
-      P("M0 0Q-25 16 -37 -11", "none", 5) +
+      shapesSvg([armLeftPath()]) +
         at(-37, -12, greeting ? node("helloWrist", glove) : fist, 1, -17),
     ),
   );
@@ -558,13 +474,14 @@ export function renderGufen(
       jazz ? "tempoR" : "idleR",
       node(
         jazz ? "" : dj ? "nodHand" : "flick",
-        P("M0 0Q23 19 34 -7", "none", 5) + at(34, -8, fist),
+        shapesSvg([armRightPath()]) + at(34, -8, fist),
       ),
     ),
   );
-  if (cal)
+  if (cal) {
     armL =
       P("M-37 4Q-53 3 -60 -30", "none", 5) + at(-61, -32, glove, 0.88, -19);
+  }
   if (special) {
     armR = at(
       40,
@@ -586,8 +503,8 @@ export function renderGufen(
       ),
     );
   }
-  const LProp = propsMap[leftItem] ?? "";
-  const RProp = propsMap[rightItem] ?? "";
+  const LProp = shapesSvg(propShapes(leftItem));
+  const RProp = shapesSvg(propShapes(rightItem));
   if (LProp !== "") {
     armL = at(
       -38,
@@ -611,7 +528,7 @@ export function renderGufen(
   }
 
   const feet = rep(2, (index) => {
-    const side = index ? 1 : -1;
+    const side: 1 | -1 = index ? 1 : -1;
     return at(
       side * 20,
       34,
@@ -625,40 +542,14 @@ export function renderGufen(
             : index
               ? "toeR"
               : "toeL",
-        P(`M0 0Q${side * 6} 15 ${side * 13} 24`, "none", 5) +
-          at(
-            side * 15,
-            25,
-            ellipse(0, 0, 15, 7, INK) + line(-5, -3, 3, -3, PAPER, 1.1),
-            1,
-            side * 10,
-          ),
+        shapesSvg(legShapes(side, jazz ? "kick" : index ? "toe" : "static")),
       ),
     );
   });
 
-  const face =
-    circle(0, 0, 51, INK) +
-    circle(0, 0, 48.2, PORCELAIN) +
-    path("M-47 7Q-18 58 47 7A47 47 0 0 1 -47 7", SHADOW) +
-    P("M30 -1C61 -1 64 48 32 41", "none", 1.7) +
-    rep(2, (index) =>
-      at(
-        index ? 37 : -37,
-        12,
-        ellipse(0, 0, 6, 3.8, ROSE) +
-          rep(3, (q) => line(q * 3 - 4, -1, q * 3 - 5, 1, RED, 0.8)),
-      ),
-    ) +
-    circle(0, -6, 32, GOLD, INK, 3) +
-    circle(0, -6, 26, PORCELAIN, INK, 2) +
-    P("M-27 -12 Q-24 -26 -12 -31", "none", 1.5);
+  const face = shapesSvg(faceShapes());
 
-  const iris =
-    circle(0, 0, 15.2, "#548ad3", INK, 1.7) +
-    circle(0, 0, 9, INK) +
-    circle(-4, -5, 4, PORCELAIN) +
-    circle(5, 3, 1.6, GOLD);
+  const iris = shapesSvg(irisShapes());
   const eye =
     at(
       0,
@@ -670,15 +561,8 @@ export function renderGufen(
           at(look, 0, iris),
         ),
       ),
-    ) + node("smileEye", P("M-14 -3Q0 -18 14 -3", "none", 4));
-  const moustache = node(
-    "whisk",
-    P(
-      "M0 29C-13 9 -34 39 -45 18Q-43 45 -10 36Q-3 34 0 30C9 42 39 40 45 18C33 38 14 8 0 29Z",
-      INK,
-      2,
-    ) + line(-30, 30, -21, 28, "#4971a1", 1.4),
-  );
+    ) + node("smileEye", shapesSvg([smileEyeShape()]));
+  const moustache = node("whisk", shapesSvg(moustacheShapes()));
 
   let trimmings = "";
   if (jazz || hatKey === "hat") {
@@ -687,127 +571,16 @@ export function renderGufen(
       46,
       node(
         "bowtie",
-        P("M0 0L-17 -9Q-25 0 -18 10L0 3L17 10Q23 2 17 -9Z", bow, 2.5) +
-          circle(0, 1, 5, summer ? GOLD : RED, INK, 2),
+        shapesSvg(bowtieShapes(summer ? INK : RED, summer ? GOLD : RED)),
       ),
     );
   }
   if (greeting) {
-    trimmings = at(
-      0,
-      44,
-      node(
-        "scarf",
-        P("M-19 6L-31 25L-19 28L-7 9Z", RED, 2.2) +
-          P("M-27 -2Q0 9 26 -2L23 7Q0 17 -25 6Z", RED, 2) +
-          line(-26, 18, -17, 21, PAPER, 3),
-      ),
-    );
+    trimmings = at(0, 44, node("scarf", shapesSvg(scarfShapes())));
   }
 
-  let hat = "";
-  if (hatKey === "cap") {
-    hat =
-      P("M-47 -40Q-31 -103 30 -80Q56 -73 63 -48Q34 -62 35 -42Z", RED) +
-      P(
-        "M-48 -48Q-9 -60 40 -48Q55 -45 46 -30Q7 -40 -48 -30Q-56 -37 -48 -48",
-        PORCELAIN,
-      ) +
-      P("M-20 -62Q-12 -73 2 -74", "none", 2) +
-      at(
-        59,
-        -50,
-        node(
-          "tuft",
-          circle(0, 0, 13, PORCELAIN, INK, 2.8) + star(-3, 0, 6, GOLD),
-        ),
-      );
-  }
-  if (hatKey === "hat") {
-    hat = summer
-      ? P("M-38 -43Q-38 -85 -25 -82Q-6 -75 18 -82Q38 -85 38 -43Z", PAPER) +
-        rect(-38, -60, 76, 15, RED, 2, INK, 2) +
-        ellipse(0, -42, 60, 8, GOLD, INK, 3) +
-        path("M26 -57Q44 -93 48 -88Q47 -70 26 -57", RED, INK, 2)
-      : P("M-32 -42L-39 -92Q0 -99 38 -92L33 -42Z", INK) +
-        rect(-35, -62, 70, 15, RED) +
-        ellipse(0, -42, 59, 8, INK) +
-        line(-28, -83, -25, -67, PAPER, 2) +
-        star(23, -72, 8, GOLD);
-  }
-  if (hatKey === "beret") {
-    hat = at(
-      -2,
-      -41,
-      P(
-        "M-46 6Q-75 -32 -12 -36L-14 -45L-5 -45L-3 -36C46 -43 65 -9 40 6Z",
-        RED,
-      ) +
-        rect(-43, -3, 85, 8, INK, 4) +
-        pPath("M-40 -15Q-34 -25 -15 -26", "none", PAPER, 2.5),
-      1,
-      12,
-    );
-  }
-  if (hatKey === "phones") {
-    hat =
-      P("M-53 -3V-20C-53 -91 53 -91 53 -20V-3", "none", 8) +
-      rep(2, (index) =>
-        at(
-          index ? 53 : -53,
-          -3,
-          rect(-11, -20, 22, 40, RED, 9, INK, 3) +
-            line(-5, -10, -5, 9, GOLD, 2),
-        ),
-      );
-  }
-  if (hatKey === "witch") {
-    hat =
-      P("M-43 -45L23 -102L52 -80L28 -85L38 -41Z", INK) +
-      ellipse(0, -42, 65, 10, INK) +
-      P("M-25 -53L31 -57", "none", 7) +
-      line(-28, -53, 31, -57, RED, 6) +
-      star(14, -70, 10, GOLD);
-  }
-
-  if (actor === "books" || actor === "bookworm") {
-    hat += at(
-      22,
-      -54,
-      P("M0 0Q-7 -34 26 -41Q31 -9 0 0", GOLD, 2) +
-        line(-5, 5, 21, -33, INK, 2) +
-        line(9, -15, 19, -16, INK, 1.8),
-    );
-  }
-  if (actor === "spooky") {
-    hat += at(
-      -39,
-      -58,
-      P(
-        "M0 0Q-18 -14 -26 -4L-21 2L-15 1L-14 8L0 4L15 10L17 2L23 3L29 -4Q20 -12 0 0",
-        RED,
-        2,
-      ) + circle(1, 1, 5, INK),
-    );
-  }
-  if (actor === "maker" || actor === "artisan") {
-    hat += at(
-      18,
-      -56,
-      P("M-3 -38L4 -38L4 0L0 9L-3 0Z", GOLD, 2) +
-        rect(-3, -42, 7, 8, RED, 1, INK, 2),
-      1,
-      28,
-    );
-  }
-  if (actor === "oracle") {
-    hat += at(
-      -2,
-      -69,
-      path("M-3 -15Q-22 8 9 10Q-6 15 -13 3Q-18 -10 -3 -15Z", GOLD) +
-        star(6, -1, 6, PAPER),
-    );
-  }
+  const hat =
+    shapesSvg(hatShapes(hatKey, { summer })) + shapesSvg(actorShapes(actor));
 
   const crown = node(jazz ? "tipHat" : greeting ? "bobHat" : "lightHat", hat);
   const figure =
@@ -830,15 +603,6 @@ export function renderGufen(
     size,
     rotate,
   );
-}
-
-function pPath(
-  d: string,
-  fill: string,
-  strokeColor: string,
-  width: number,
-): string {
-  return path(d, fill, strokeColor, width);
 }
 
 // --- Карточка портрета (сторис, «Твой год», каталог) ---
@@ -881,12 +645,13 @@ export function renderPortraitSvg(
     uid?: string;
     personalFacts?: readonly PersonalFact[] | null;
     showHeader?: boolean;
+    flip?: boolean;
   } = {},
 ): string {
   const uid = opts.uid ?? "p0";
   const showHeader = opts.showHeader !== false;
   const skin = portraitSkinOf(portrait);
-  const [c1, c2, c3] = portraitPalette(portrait);
+  const [, , c3] = portraitPalette(portrait);
   const [titleA, titleB] = portraitTitleLines(portrait.title);
   const caption = wrapQuote(portrait.subtitle, 26, 3);
   const tag = clean(portrait.tag);
@@ -898,13 +663,9 @@ export function renderPortraitSvg(
         : "idle";
 
   let v = `<defs>
-    <linearGradient id="pg-${esc(uid)}" x1="0" x2=".35" y1="0" y2="1"><stop stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>
     <pattern id="pd-${esc(uid)}" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" fill="${INK}"/></pattern>
-    <filter id="pf-${esc(uid)}"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3"/></filter>
   </defs>`;
-  v +=
-    background(`url(#pg-${esc(uid)})`) +
-    rect(10, 10, 340, 620, "none", 5, INK, 1.8);
+  v += rect(10, 10, 340, 620, "none", 5, INK, 1.8);
   if (showHeader) {
     v +=
       middle(43, 14, FULL_TITLE.toUpperCase(), INK, "tiny", 268) +
@@ -1013,8 +774,41 @@ export function renderPortraitSvg(
       line(104, 607, 157, 607, INK, 1) +
       line(201, 607, 254, 607, INK, 1);
   }
-  v += `<rect width="360" height="640" filter="url(#pf-${esc(uid)})" opacity=".16" class="paper-grain"/>`;
+  if (opts.flip === true) {
+    v = group("", v, "flip");
+  }
   return svgWrap(v);
+}
+
+// Фоновый слой сцены (PER-983 #6): вынесен из центрального SVG в отдельный
+// абсолютный слой inset:0 на весь экран; для открытого портрета — его
+// portraitPalette, паттерн и зерно.
+export function renderSceneBackground(
+  tone: Tone,
+  palette?: readonly [string, string, string] | null,
+  uid = "scene",
+): string {
+  if (palette !== undefined && palette !== null) {
+    const [c1, c2] = palette;
+    const defs = `<defs>
+    <linearGradient id="bgp-${esc(uid)}" x1="0" x2=".35" y1="0" y2="1"><stop stop-color="${c1}"/><stop offset="1" stop-color="${c2}"/></linearGradient>
+    <pattern id="bgpd-${esc(uid)}" width="5" height="5" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".9" fill="${INK}"/></pattern>
+    <filter id="bgpf-${esc(uid)}"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3"/></filter>
+  </defs>`;
+    return `<svg viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}${rect(0, 0, 360, 640, `url(#bgp-${esc(uid)})`)}<rect width="360" height="640" filter="url(#bgpf-${esc(uid)})" opacity=".16" class="paper-grain"/></svg>`;
+  }
+  const [ga, gc, gd] = gradientByTone[tone] ?? gradientByTone.Q;
+  const defs = `<defs>
+    <linearGradient id="bgw-${esc(uid)}" x1="0" y1="0" x2=".66" y2="1"><stop stop-color="${ga}"/><stop offset=".59" stop-color="${gc}"/><stop offset="1" stop-color="${gd}"/></linearGradient>
+    <radialGradient id="bgs-${esc(uid)}" cx=".2" cy=".35" r=".61"><stop stop-color="#fff5c3" stop-opacity=".48"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <filter id="bgf-${esc(uid)}"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/></filter>
+  </defs>`;
+  const rings = group(
+    "",
+    rep(7, (index) => circle(406, 657, 230 + 9 * index, "none", PAPER, 1.5)),
+    "rings",
+  );
+  return `<svg viewBox="0 0 360 640" preserveAspectRatio="xMidYMid slice" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">${defs}${rect(0, 0, 360, 640, `url(#bgw-${esc(uid)})`)}${rect(0, 0, 360, 640, `url(#bgs-${esc(uid)})`)}${rings}<rect width="360" height="640" filter="url(#bgf-${esc(uid)})" opacity=".21" class="paper-grain"/></svg>`;
 }
 
 // --- Иллюстрация коттеджа ---
@@ -1189,25 +983,13 @@ export function renderSlideSvg(
   const community = view.community;
   const personal = view.personal;
   const tone = slide.tone ?? "Q";
-  const [ga, gc, gd] = gradientByTone[tone] ?? gradientByTone.Q;
   const ink = tone === "I" ? PAPER : INK;
   const uid = `s-${slide.id}`;
   const beat = view.beat === 1;
   let extraDefs = "";
   let out = `<defs>
-    <linearGradient id="wash-${esc(uid)}" x1="0" y1="0" x2=".66" y2="1"><stop stop-color="${ga}"/><stop offset=".59" stop-color="${gc}"/><stop offset="1" stop-color="${gd}"/></linearGradient>
-    <radialGradient id="sun-${esc(uid)}" cx=".2" cy=".35" r=".61"><stop stop-color="#fff5c3" stop-opacity=".48"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
     <pattern id="dots-${esc(uid)}" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".75" fill="${INK}"/></pattern>
-    <filter id="fib-${esc(uid)}"><feTurbulence type="fractalNoise" baseFrequency=".67" numOctaves="3" stitchTiles="stitch"/></filter>
   </defs>`;
-  out +=
-    background(`url(#wash-${esc(uid)})`) +
-    background(`url(#sun-${esc(uid)})`) +
-    group(
-      "",
-      rep(7, (index) => circle(406, 657, 230 + 9 * index, "none", PAPER, 1.5)),
-      "rings",
-    );
   const header =
     line(18, 54, 342, 54, ink, 1.5) +
     textEl(
@@ -1399,17 +1181,26 @@ export function renderSlideSvg(
         const y = rowsY + index * 52;
         out += rect(28, y, 304, 46, PAPER, 14, INK, 2);
         const avatar = companion.avatarDataUrl;
+        // Инициалы лежат под изображением: если картинка не декодировалась,
+        // остаётся читаемая буквенная подложка (PER-983 #9).
+        out +=
+          circle(58, y + 23, 17, SKY, INK, 2) +
+          textEl(58, y + 29, 16, companion.initials, INK, "strong", "middle");
         if (avatar !== null && avatar !== undefined) {
           out += `<defs><clipPath id="av-${index}-${esc(uid)}"><circle cx="58" cy="${y + 23}" r="17"/></clipPath></defs>`;
           out += `<image href="${esc(avatar)}" x="41" y="${y + 6}" width="34" height="34" clip-path="url(#av-${index}-${esc(uid)})"/>`;
-          out += circle(58, y + 23, 17, "none", INK, 2);
-        } else {
-          out +=
-            circle(58, y + 23, 17, SKY, INK, 2) +
-            textEl(58, y + 29, 16, companion.initials, INK, "strong", "middle");
         }
         out +=
-          textEl(90, y + 20, 18, companion.displayName, INK, "strong") +
+          textEl(
+            90,
+            y + 20,
+            18,
+            companion.displayName,
+            INK,
+            "strong",
+            "start",
+            230,
+          ) +
           textEl(
             90,
             y + 37,
@@ -1419,14 +1210,7 @@ export function renderSlideSvg(
             "pen",
           );
       });
-      out += middle(
-        618,
-        13,
-        "Напарники не попадают на экспортируемую карточку 9:16",
-        INK,
-        "tiny",
-        316,
-      );
+      out += middle(618, 13, "Эти имена видишь только ты", INK, "tiny", 316);
       break;
     }
     case "memory_jazz": {
@@ -1737,7 +1521,16 @@ export function renderSlideSvg(
               "fly",
               rect(0, 0, 316, 42, PAPER, 3, INK, 1.8) +
                 rect(1, 1, barWidth, 40, GOLD, 2) +
-                textEl(10, 27, 16, clean(genre.label), INK, "strong") +
+                textEl(
+                  10,
+                  27,
+                  16,
+                  shortGenreLabel(genre.label),
+                  INK,
+                  "strong",
+                  "start",
+                  240,
+                ) +
                 textEl(305, 27, 17, `${genre.share_pct}%`, INK, "tiny", "end"),
               index + 1,
             ),
@@ -1800,15 +1593,8 @@ export function renderSlideSvg(
         out += node(
           "filmResult",
           middle(503, 15, "ИЗ ПРЕДЛОЖЕННЫХ", INK, "tiny") +
-            middle(
-              546,
-              28,
-              pick,
-              INK,
-              "print",
-              Math.min(311, pick.length * 16.5),
-            ),
-          2,
+            middle(546, 28, pick, INK, "print", 311),
+          0,
         );
       }
       overlay = { kind: "cinema", spun };
@@ -1850,8 +1636,8 @@ export function renderSlideSvg(
       if (!struck) {
         out +=
           middle(159, 57, "Аукцион", INK, "print") +
-          arc(180, 500, 266, 56, -4, GOLD, "Ударить молотком", 23) +
           middle(584, 23, "Раз, два…", INK, "pen");
+        overlay = { kind: "beat" };
       } else {
         out +=
           node(
@@ -1884,14 +1670,14 @@ export function renderSlideSvg(
             middle(
               532,
               24,
-              `${auction.lots_sold} лота обрели хозяев.`,
+              `${auction.lots_sold} из ${auction.lots_total} лотов обрели хозяев.`,
               INK,
               "print",
             ) +
               middle(
                 563,
                 15,
-                `${auction.participants_count} участников · ${auction.buyers_count} покупателей · ${auction.bids_total} ставки`,
+                `${auction.participants_count} участников · ${auction.buyers_count} покупателей · ${auction.bids_total} ${pluralizeFact(auction.bids_total, "ставка", "ставки", "ставок")} · ${auction.donation_goal_reached ? "донат" : "цель"} ${formatCount(auction.donation_goal_rub)} ₽ ${auction.donation_goal_reached ? "закрыт" : ""}`.trim(),
                 INK,
                 "",
                 308,
@@ -1906,67 +1692,25 @@ export function renderSlideSvg(
       const auction = personal?.auction ?? null;
       const creator = auction?.creator ?? null;
       const bidding = auction?.bidding ?? null;
-      const predictions = auction?.predictions ?? null;
-      const raffle = auction?.raffle ?? null;
-      const sets = auction?.lot_sets_collected ?? [];
-      const hasBids =
-        (bidding !== null && bidding.bids_count > 0) ||
-        (bidding !== null && bidding.purchases.length > 0);
-      const isWorksOnly = creator !== null && !hasBids;
+      const hasBids = bidding !== null && bidding.bids_count > 0;
+      const hasAnyBidding =
+        bidding !== null &&
+        (bidding.bids_count > 0 || bidding.purchases.length > 0);
+      const isWorksOnly = creator !== null && !hasAnyBidding;
       out += lead(isWorksOnly ? "Твои работы" : "Твой аукцион");
-      if (!isWorksOnly) out += middle(176, 21, "Ставки сделаны!", INK, "pen");
+      if (!isWorksOnly && hasBids) {
+        out += middle(176, 21, "Ставки сделаны!", INK, "pen");
+      }
       out += circle(180, 314, 122, PAPER, INK, 1.6);
       out += renderGufen(180, 326, 1.18, -6, isWorksOnly ? "beret" : "hat", {
         actor: isWorksOnly ? "artisan" : "",
         leftItem: isWorksOnly ? "brush" : "-",
         rightItem: isWorksOnly ? "-" : "paddle",
       });
-      const badges: string[] = [];
-      const lines: string[] = [];
-      if (creator !== null) {
-        badges.push(`${creator.lots_count} ${pluralLots(creator.lots_count)}`);
-        lines.push(
-          `Лотов: ${creator.lots_count} · ставок на лоты: ${creator.bids_count}`,
-        );
-        lines.push(`выручка: ${formatCount(creator.sold_revenue_rub)} ₽`);
-      }
-      if (
-        bidding !== null &&
-        (bidding.bids_count > 0 || bidding.purchases.length > 0)
-      ) {
-        badges.push(`${bidding.bids_count} ставок`);
-        lines.push(
-          `Ставок: ${bidding.bids_count} · лотов в борьбе: ${bidding.lots_bid_on_count}`,
-        );
-        if (bidding.purchases.length > 0) {
-          lines.push(`покупок: ${bidding.purchases.length}`);
-        }
-      }
-      if (predictions !== null && predictions.guessed_count > 0) {
-        badges.push(
-          `${predictions.guessed_count} ${pluralHits(predictions.guessed_count)}`,
-        );
-        if (predictions.is_prophet) {
-          lines.push("Максимум попаданий —");
-          lines.push("номинация «Пророк Аукциона»");
-        } else {
-          lines.push(`Точных прогнозов: ${predictions.guessed_count}`);
-        }
-      }
-      if (raffle !== null) {
-        badges.push(
-          raffle.won ? "Победа в розыгрыше" : `Билет №${raffle.ticket_number}`,
-        );
-        lines.push(
-          raffle.won
-            ? `Билет №${raffle.ticket_number} — счастливый`
-            : `Билет розыгрыша №${raffle.ticket_number}`,
-        );
-      }
-      if (sets.length > 0) {
-        badges.push(`Сетов: ${sets.length}`);
-        lines.push(`Собрано сетов: ${sets.length}`);
-      }
+      const roles =
+        auction === null
+          ? { badges: [] as string[], rows: [] as string[] }
+          : personalAuctionRoles(auction);
       const creatorAsset =
         creator?.lots.find(
           (lot) => isValidImageAsset(lot.image_asset) && lot.sold,
@@ -1976,22 +1720,32 @@ export function renderSlideSvg(
       );
       const imageAsset =
         creatorAsset?.image_asset ?? purchaseAsset?.image_asset ?? null;
-      const imageBox = { x: 268, y: 474, size: 76, radius: 12 } as const;
+      const imageBox = { x: 268, y: 486, size: 74, radius: 12 } as const;
       if (imageAsset !== null) {
         extraDefs += `<clipPath id="auc-pic-${esc(uid)}"><rect x="${imageBox.x}" y="${imageBox.y}" width="${imageBox.size}" height="${imageBox.size}" rx="${imageBox.radius}"/></clipPath>`;
         out += `<image href="${esc(imageAsset)}" x="${imageBox.x}" y="${imageBox.y}" width="${imageBox.size}" height="${imageBox.size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#auc-pic-${esc(uid)})"/>`;
       }
-      const badge = badges[0] ?? "Участник аукциона";
-      out += arc(184, 436, 240, 56, -4, SKY, clean(badge), 24);
-      const metricRows = lines.slice(0, 6).map((row) => clean(row));
+      const badgeText =
+        roles.badges.length > 0
+          ? clean(roles.badges.join(" · "))
+          : "Участник аукциона";
+      out += arc(184, 430, 246, 54, -4, SKY, badgeText, 22);
+      const allRows = roles.rows.map((row) => clean(row));
+      const overflow = allRows.length > personalAuctionRowsPerBeat;
+      const metricRows =
+        slide.twoBeats === true && overflow
+          ? beat
+            ? allRows.slice(personalAuctionRowsPerBeat)
+            : allRows.slice(0, personalAuctionRowsPerBeat)
+          : allRows;
       const metricX = imageAsset === null ? 180 : 16;
       const metricWidth = imageAsset === null ? 312 : 232;
       const metricAnchor = imageAsset === null ? "middle" : "start";
       metricRows.forEach((row, index) => {
         out += textEl(
           metricX,
-          492 + index * 24,
-          22,
+          500 + index * 21,
+          21,
           row,
           INK,
           "pen",
@@ -2090,7 +1844,7 @@ export function renderSlideSvg(
           middle(525, 32, "Узнаем", INK, "print") +
             middle(569, 33, "в следующем году.", INK, "print", 301) +
             path("M98 584Q205 578 309 584", "none", RED, 4),
-          3,
+          0,
         );
       break;
     }
@@ -2135,7 +1889,13 @@ export function renderSlideSvg(
         svg: renderPortraitSvg(mainPortrait, {
           uid: "story-portrait",
           showHeader: true,
+          flip: true,
         }),
+        backgroundSvg: renderSceneBackground(
+          tone,
+          portraitPalette(mainPortrait),
+          "story-portrait",
+        ),
         tone,
         overlay: null,
       };
@@ -2182,24 +1942,28 @@ export function renderSlideSvg(
     out = out.replace("</defs>", () => `${extraDefs}</defs>`);
   }
   out += header;
-  out += `<rect width="360" height="640" filter="url(#fib-${esc(uid)})" opacity=".21" class="paper-grain"/>`;
-  return { svg: svgWrap(out), tone, overlay };
+  return {
+    svg: svgWrap(out),
+    backgroundSvg: renderSceneBackground(tone),
+    tone,
+    overlay,
+  };
 }
 
-function pluralLots(count: number): string {
-  if (count % 10 === 1 && count % 100 !== 11) return "лот";
-  if ([2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100)) {
-    return "лота";
+function shortGenreLabel(label: string): string {
+  const cleaned = clean(label).trim();
+  if (cleaned.length <= 24) return cleaned;
+  const parts = cleaned
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  if (parts.length >= 3) {
+    const last = (parts[2] ?? "").split("-")[0] ?? "";
+    return [...parts.slice(0, 2), last]
+      .filter((part) => part !== "")
+      .join(" / ");
   }
-  return "лотов";
-}
-
-function pluralHits(count: number): string {
-  if (count % 10 === 1 && count % 100 !== 11) return "точный прогноз";
-  if ([2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100)) {
-    return "точных прогноза";
-  }
-  return "точных прогнозов";
+  return `${cleaned.slice(0, 23).trimEnd()}…`;
 }
 
 function monthCounts(community: CommunitySnapshot): number[] {

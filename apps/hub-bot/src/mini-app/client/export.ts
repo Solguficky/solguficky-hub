@@ -1,9 +1,8 @@
 // Локальный экспорт PNG-карточки 9:16 (ADR-090 A5-А1 + Вариант А, PER-981/978):
-// Web Share API с файлом → скачивание data: URL через <a download> →
-// Telegram.WebApp.downloadFile только при явном HTTPS URL → безопасная
-// подсказка для iOS/Android Telegram WebView. Никаких сетевых вызовов,
-// отправки картинки на сервер, публичных URL и временных URL-объектов модуль
-// не делает.
+// зафиксированный Blob → data: URL из него же для скачивания/запасного <img>,
+// Web Share API с готовым File и сохранением получателя navigator. Никаких
+// сетевых вызовов, отправки картинки на сервер, публичных URL и временных
+// URL-объектов модуль не делает (PER-983 #13–#14).
 export type ExportPlatform = "ios" | "android" | "desktop";
 
 export type ExportOutcome = {
@@ -12,6 +11,7 @@ export type ExportOutcome = {
   cancelled?: boolean;
   fileName?: string;
   hint?: string;
+  dataUrl?: string;
 };
 
 export type ShareFileLike = File;
@@ -67,17 +67,20 @@ export function detectExportPlatform(userAgent: string): ExportPlatform {
 }
 
 export function fallbackHintFor(platform: ExportPlatform): string {
-  if (platform === "ios") {
-    return "Нажми и удерживай картинку, затем выбери «Сохранить изображение».";
-  }
-  if (platform === "android") {
-    return "Удерживай картинку выше, чтобы сохранить её.";
+  if (platform === "ios" || platform === "android") {
+    return "Если файл не появился, открой картинку и удерживай её.";
   }
   return "Нажми правой кнопкой по картинке и выбери «Сохранить изображение».";
 }
 
 function isHttpsUrl(url: string | null | undefined): url is string {
   return typeof url === "string" && /^https:\/\//i.test(url);
+}
+
+function errorNameOf(cause: unknown): string {
+  return typeof cause === "object" && cause !== null && "name" in cause
+    ? String((cause as { name?: unknown }).name)
+    : "";
 }
 
 function makeShareFile(content: Blob, fileName: string): ShareFileLike {
@@ -98,12 +101,84 @@ async function blobToDataUrl(content: Blob): Promise<string | null> {
   }
 }
 
+// Share из готового File: вызывается прямо в обработчике клика, чтобы
+// не потерять transient activation; navigator.share вызывается методом
+// объекта navigator (receiver сохранён).
+export function sharePreparedFile(
+  file: File,
+  env: ExportEnvironment = {},
+): Promise<ExportOutcome> {
+  const nav = env.navigator;
+  if (nav === undefined || typeof nav.share !== "function") {
+    return Promise.resolve({
+      method: "share",
+      shared: false,
+      hint: "Поделиться сейчас недоступно.",
+    });
+  }
+  try {
+    if (
+      typeof nav.canShare === "function" &&
+      !nav.canShare({ files: [file] })
+    ) {
+      return Promise.resolve({
+        method: "share",
+        shared: false,
+        hint: "Поделиться файлом сейчас недоступно.",
+      });
+    }
+    const result = nav.share({ files: [file], title: shareCardTitle });
+    return Promise.resolve(result).then(
+      () => ({ method: "share", shared: true }),
+      (cause: unknown) => {
+        if (errorNameOf(cause) === "AbortError") {
+          return {
+            method: "share",
+            shared: false,
+            cancelled: true,
+            hint: "Отправка отменена.",
+          };
+        }
+        return {
+          method: "share",
+          shared: false,
+          hint: "Не удалось поделиться. Попробуй ещё раз.",
+        };
+      },
+    );
+  } catch (cause) {
+    if (errorNameOf(cause) === "AbortError") {
+      return Promise.resolve({
+        method: "share",
+        shared: false,
+        cancelled: true,
+        hint: "Отправка отменена.",
+      });
+    }
+    return Promise.resolve({
+      method: "share",
+      shared: false,
+      hint: "Не удалось поделиться. Попробуй ещё раз.",
+    });
+  }
+}
+
 export async function exportShareCardPng(
   content: Blob,
   env: ExportEnvironment = {},
 ): Promise<ExportOutcome> {
   const fileName = env.fileName ?? defaultShareCardFileName;
   const platform = detectExportPlatform(env.userAgent ?? "");
+  let resolvedDataUrl: string | null = null;
+  const dataUrlFromBlob = async (): Promise<string | null> => {
+    if (resolvedDataUrl !== null) return resolvedDataUrl;
+    if (typeof env.dataUrl === "string" && env.dataUrl.startsWith("data:")) {
+      resolvedDataUrl = env.dataUrl;
+    } else {
+      resolvedDataUrl = await blobToDataUrl(content);
+    }
+    return resolvedDataUrl;
+  };
 
   let file: File | null = null;
   try {
@@ -122,16 +197,12 @@ export async function exportShareCardPng(
         return { method: "share", shared: true };
       }
     } catch (cause) {
-      const name =
-        typeof cause === "object" && cause !== null && "name" in cause
-          ? String((cause as { name?: unknown }).name)
-          : "";
-      if (name === "AbortError") {
+      if (errorNameOf(cause) === "AbortError") {
         return {
           method: "share",
           shared: false,
           cancelled: true,
-          hint: "Сохранение отменено.",
+          hint: "Отправка отменена.",
         };
       }
     }
@@ -139,10 +210,7 @@ export async function exportShareCardPng(
 
   const anchor = env.document?.createElement("a") ?? null;
   if (anchor !== null) {
-    const href =
-      typeof env.dataUrl === "string" && env.dataUrl.startsWith("data:")
-        ? env.dataUrl
-        : await blobToDataUrl(content);
+    const href = await dataUrlFromBlob();
     if (href !== null) {
       try {
         anchor.href = href;
@@ -154,6 +222,7 @@ export async function exportShareCardPng(
         return {
           method: "download",
           fileName,
+          dataUrl: href,
           ...(platform === "desktop"
             ? {}
             : { hint: fallbackHintFor(platform) }),
@@ -178,8 +247,10 @@ export async function exportShareCardPng(
     }
   }
 
+  const fallbackDataUrl = await dataUrlFromBlob();
   return {
     method: "fallback",
     hint: fallbackHintFor(platform),
+    ...(fallbackDataUrl === null ? {} : { dataUrl: fallbackDataUrl }),
   };
 }

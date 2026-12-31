@@ -2,19 +2,23 @@ import {
   type CanvasLike,
   renderMyYearToCanvas,
   renderOurYearToCanvas,
-  shareCardSize,
 } from "./canvas-card.js";
-import type { ExportDocumentLike, ShareNavigatorLike } from "./export.js";
 import {
   defaultShareCardFileName,
+  detectExportPlatform,
+  type ExportDocumentLike,
+  type ExportOutcome,
   exportShareCardPng,
   myYearCardFileName,
+  type ShareNavigatorLike,
+  sharePreparedFile,
 } from "./export.js";
 import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
 import {
   buildMyYearPayload,
   buildOurYearPayload,
   type ChatPhraseId,
+  factSummary,
   type MyYearPayload,
   type OurYearPayload,
 } from "./share-card.js";
@@ -24,10 +28,9 @@ export type ShareCardUiDeps = {
   community: CommunitySnapshot;
   personal: PersonalSnapshot | null;
   theme: RewindTheme;
-  telegramWebApp?: {
-    downloadFile?: (params: { url: string; file_name: string }) => void;
-  };
 };
+
+const exportErrorMessage = "Не удалось подготовить открытку. Попробуй ещё раз.";
 
 function make<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -46,6 +49,28 @@ function platformUserAgent(): string {
     : "";
 }
 
+type CardStatus = "idle" | "preparing" | "ready" | "failed";
+
+type CardController = {
+  kind: "our" | "my";
+  canvas: HTMLCanvasElement;
+  article: HTMLElement;
+  save: HTMLButtonElement;
+  share: HTMLButtonElement | null;
+  retry: HTMLButtonElement;
+  hint: HTMLParagraphElement;
+  fallback: HTMLImageElement;
+  fileName: string;
+  revision: number;
+  content: Blob | null;
+  file: File | null;
+  status: CardStatus;
+  draw: () => boolean;
+  prepare: () => void;
+  resetPresentation: () => void;
+  syncButtons: () => void;
+};
+
 export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
   let phraseId: ChatPhraseId = "ya_ne_pridu";
   let portraitIndex = 0;
@@ -62,56 +87,6 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
       ...(factKeys === null ? {} : { factKeys }),
     });
 
-  const drawOur = (canvas: HTMLCanvasElement): void => {
-    renderOurYearToCanvas(canvas as unknown as CanvasLike, ourPayload());
-  };
-
-  const drawMy = (canvas: HTMLCanvasElement, payload: MyYearPayload): void => {
-    renderMyYearToCanvas(canvas as unknown as CanvasLike, payload);
-  };
-
-  const saveCard = (
-    canvas: HTMLCanvasElement,
-    fileName: string,
-    setHint: (text: string | null) => void,
-    share: boolean,
-  ): void => {
-    if (typeof canvas.toBlob !== "function") {
-      setHint(
-        "Нажми и удерживай картинку выше, чтобы сохранить её на устройстве.",
-      );
-      return;
-    }
-    try {
-      canvas.toBlob((blob) => {
-        if (blob === null) {
-          setHint("Не удалось собрать карточку. Попробуй ещё раз.");
-          return;
-        }
-        const nav = window.navigator as unknown as ShareNavigatorLike;
-        void exportShareCardPng(blob, {
-          ...(share ? { navigator: nav } : {}),
-          document: document as unknown as ExportDocumentLike,
-          userAgent: platformUserAgent(),
-          dataUrl: canvas.toDataURL("image/png"),
-          ...(deps.telegramWebApp === undefined
-            ? {}
-            : { telegramWebApp: deps.telegramWebApp }),
-          httpsUrl: null,
-          fileName,
-        })
-          .then((outcome) => {
-            setHint(outcome.hint ?? null);
-          })
-          .catch(() => {
-            setHint("Не удалось сохранить карточку. Попробуй ещё раз.");
-          });
-      }, "image/png");
-    } catch {
-      setHint("Не удалось сохранить карточку. Попробуй ещё раз.");
-    }
-  };
-
   return {
     kind: "final_cards",
     render(slide, context) {
@@ -120,90 +95,313 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
       wrap.dataset["interactive"] = "true";
       wrap.append(make("div", "slide__chapter", "На память"));
       wrap.append(make("h1", "slide__title", "Итоги года"));
+
+      const initialMy = myPayload();
+      const hasMy = initialMy !== null;
       wrap.append(
         make(
           "p",
           "final__intro",
-          "Две независимые карточки 9:16 (1080×1920). Финальный экран без таймера: настраивай и сохраняй каждую отдельно.",
+          hasMy
+            ? "Выбери, что оставить на память"
+            : "Выбери фразу для нашей открытки",
         ),
       );
 
       const nav =
-        typeof window.navigator === "object" && window.navigator !== null
+        typeof window !== "undefined" &&
+        typeof window.navigator === "object" &&
+        window.navigator !== null
           ? (window.navigator as unknown as ShareNavigatorLike)
           : undefined;
-      const canShare =
+      const canShareApi =
         nav !== undefined &&
         typeof nav.share === "function" &&
         typeof nav.canShare === "function";
+      const userAgent = platformUserAgent();
 
       const grid = make("div", "final-grid");
-      const hasMy = myPayload() !== null;
+      let ourArticle: HTMLElement | null = null;
+      let myArticle: HTMLElement | null = null;
 
-      const makeCardActions = (
-        canvas: HTMLCanvasElement,
+      if (hasMy) {
+        const jumps = make("div", "final-jumps");
+        for (const [target, label] of [
+          ["our", "Наш год"],
+          ["my", "Твой год"],
+        ] as const) {
+          const jump = make("button", "button", label);
+          jump.type = "button";
+          jump.dataset["interactive"] = "true";
+          jump.dataset["jump"] = target;
+          jump.addEventListener("click", () => {
+            const article = target === "our" ? ourArticle : myArticle;
+            if (article === null) return;
+            try {
+              article.scrollIntoView({
+                behavior: context.reducedMotion ? "auto" : "smooth",
+                block: "start",
+              });
+            } catch {
+              // В среде без scrollIntoView кнопка просто ничего не делает.
+            }
+          });
+          jumps.append(jump);
+        }
+        wrap.append(jumps);
+      }
+
+      const setHint = (card: CardController, text: string | null): void => {
+        card.hint.textContent = text ?? "";
+        card.hint.hidden = text === null;
+      };
+
+      const clearTransient = (card: CardController): void => {
+        setHint(card, null);
+        card.fallback.hidden = true;
+        card.fallback.removeAttribute("src");
+        card.retry.hidden = true;
+      };
+
+      const failCard = (card: CardController, revision: number): void => {
+        if (card.revision !== revision) return;
+        card.status = "failed";
+        card.content = null;
+        card.file = null;
+        setHint(card, exportErrorMessage);
+        card.retry.hidden = false;
+        card.syncButtons();
+      };
+
+      const makeCard = (
+        kind: "our" | "my",
         fileName: string,
-        hint: HTMLParagraphElement,
-      ): HTMLElement => {
+        ariaLabel: string,
+        draw: () => boolean,
+      ): CardController => {
+        const article = make("article", "card-col");
+        article.dataset["card"] = kind;
+        const cap = make("div", "card-cap");
+        cap.append(
+          make("b", undefined, kind === "our" ? "Наш год" : "Твой год"),
+        );
+        if (kind === "my") {
+          cap.append(make("span", undefined, "Только твои итоги"));
+        }
+        const canvas = make("canvas", "card-preview");
+        canvas.setAttribute("aria-label", ariaLabel);
+        const hint = make("p", "card-hint");
+        hint.hidden = true;
+        const fallback = make("img", "card-fallback");
+        fallback.alt = "Готовая открытка";
+        fallback.hidden = true;
         const actions = make("div", "card-actions");
-        const save = make("button", "button primary", "Сохранить PNG");
+        const save = make("button", "button primary", "Сохранить");
         save.type = "button";
         save.dataset["interactive"] = "true";
-        save.addEventListener("click", () =>
-          saveCard(
-            canvas,
-            fileName,
-            (text) => {
-              hint.textContent = text ?? "";
-              hint.hidden = text === null;
-            },
-            false,
-          ),
-        );
-        actions.append(save);
-        if (canShare) {
-          const share = make("button", "button", "Поделиться…");
+        save.disabled = true;
+        let share: HTMLButtonElement | null = null;
+        if (canShareApi) {
+          share = make("button", "button", "Поделиться…");
           share.type = "button";
           share.dataset["interactive"] = "true";
-          share.addEventListener("click", () =>
-            saveCard(
-              canvas,
-              fileName,
-              (text) => {
-                hint.textContent = text ?? "";
-                hint.hidden = text === null;
-              },
-              true,
-            ),
-          );
-          actions.append(share);
+          share.disabled = true;
         }
-        return actions;
+        const retry = make("button", "button", "Повторить");
+        retry.type = "button";
+        retry.dataset["interactive"] = "true";
+        retry.hidden = true;
+        actions.append(save);
+        if (share !== null) actions.append(share);
+        actions.append(retry);
+
+        const card: CardController = {
+          kind,
+          canvas,
+          article,
+          save,
+          share,
+          retry,
+          hint,
+          fallback,
+          fileName,
+          revision: 0,
+          content: null,
+          file: null,
+          status: "idle",
+          draw,
+          prepare: () => {
+            const revision = ++card.revision;
+            card.content = null;
+            card.file = null;
+            card.status = "preparing";
+            card.fallback.hidden = true;
+            card.fallback.removeAttribute("src");
+            card.retry.hidden = true;
+            card.syncButtons();
+            const ok = card.draw();
+            if (!ok) {
+              failCard(card, revision);
+              return;
+            }
+            if (typeof card.canvas.toBlob !== "function") {
+              failCard(card, revision);
+              return;
+            }
+            try {
+              card.canvas.toBlob((blob) => {
+                try {
+                  if (card.revision !== revision) return;
+                  if (blob === null) {
+                    failCard(card, revision);
+                    return;
+                  }
+                  card.content = blob;
+                  try {
+                    card.file = new File([blob], card.fileName, {
+                      type: "image/png",
+                    });
+                  } catch {
+                    card.file = null;
+                  }
+                  if (card.file === null) {
+                    failCard(card, revision);
+                    return;
+                  }
+                  card.status = "ready";
+                  card.syncButtons();
+                } catch {
+                  failCard(card, revision);
+                }
+              }, "image/png");
+            } catch {
+              failCard(card, revision);
+            }
+          },
+          resetPresentation: () => {
+            clearTransient(card);
+            card.prepare();
+          },
+          syncButtons: () => {
+            const ready =
+              card.status === "ready" &&
+              card.file !== null &&
+              card.content !== null;
+            card.save.disabled = !ready;
+            if (card.share === null) return;
+            let canShare = false;
+            if (
+              ready &&
+              card.file !== null &&
+              nav !== undefined &&
+              typeof nav.canShare === "function"
+            ) {
+              try {
+                canShare = nav.canShare({ files: [card.file] }) === true;
+              } catch {
+                canShare = false;
+              }
+            }
+            card.share.disabled = !canShare;
+          },
+        };
+
+        save.addEventListener("click", () => {
+          if (card.status !== "ready" || card.content === null) return;
+          const revision = card.revision;
+          const content = card.content;
+          setHint(card, null);
+          void exportShareCardPng(content, {
+            document: document as unknown as ExportDocumentLike,
+            userAgent,
+            fileName: card.fileName,
+          })
+            .then((outcome) => {
+              try {
+                if (card.revision !== revision) return;
+                setHint(card, outcome.hint ?? null);
+                const platform = detectExportPlatform(userAgent);
+                if (
+                  outcome.dataUrl !== undefined &&
+                  outcome.dataUrl.startsWith("data:image/png") &&
+                  (platform !== "desktop" || outcome.method === "fallback")
+                ) {
+                  card.fallback.src = outcome.dataUrl;
+                  card.fallback.hidden = false;
+                }
+              } catch {
+                if (card.revision === revision) {
+                  setHint(card, exportErrorMessage);
+                }
+              }
+            })
+            .catch(() => {
+              if (card.revision !== revision) return;
+              setHint(card, exportErrorMessage);
+            });
+        });
+        share?.addEventListener("click", () => {
+          if (
+            card.status !== "ready" ||
+            card.file === null ||
+            nav === undefined
+          ) {
+            return;
+          }
+          const revision = card.revision;
+          const file = card.file;
+          setHint(card, null);
+          let pending: Promise<ExportOutcome>;
+          try {
+            pending = sharePreparedFile(file, { navigator: nav });
+          } catch {
+            setHint(card, exportErrorMessage);
+            return;
+          }
+          void pending
+            .then((outcome) => {
+              try {
+                if (card.revision !== revision) return;
+                setHint(card, outcome.hint ?? null);
+              } catch {
+                if (card.revision === revision) {
+                  setHint(card, exportErrorMessage);
+                }
+              }
+            })
+            .catch(() => {
+              if (card.revision !== revision) return;
+              setHint(card, exportErrorMessage);
+            });
+        });
+        retry.addEventListener("click", () => {
+          clearTransient(card);
+          card.prepare();
+        });
+
+        article.append(cap, canvas, actions, fallback, hint);
+        return card;
       };
 
       // --- Карточка «Наш год» ---
-      const ourCard = make("article", "card-col");
-      ourCard.dataset["card"] = "our";
-      const ourCap = make("div", "card-cap");
-      ourCap.append(make("b", undefined, "Наш год"));
-      ourCap.append(
-        make("span", undefined, "Общие итоги сообщества · 1080×1920"),
+      const ourDraw = (): boolean =>
+        renderOurYearToCanvas(
+          ourCard.canvas as unknown as CanvasLike,
+          ourPayload(),
+        );
+      const ourCard = makeCard(
+        "our",
+        defaultShareCardFileName,
+        "Карточка Наш год",
+        ourDraw,
       );
-      const ourCanvas = make("canvas", "card-preview");
-      ourCanvas.setAttribute("aria-label", "Карточка Наш год");
-      const ourHint = make("p", "card-hint");
-      ourHint.hidden = true;
-      ourCard.append(
-        ourCap,
-        ourCanvas,
-        makeCardActions(ourCanvas, defaultShareCardFileName, ourHint),
-        ourHint,
-      );
+      ourArticle = ourCard.article;
+      grid.append(ourCard.article);
+
       const phraseBlock = make("div", "field-block");
       phraseBlock.append(make("b", undefined, "Фраза из чата"));
       const phraseButtons = make("div", "field-btns");
-      const phrases = ourPayload().phrases;
-      for (const phrase of phrases) {
+      for (const phrase of ourPayload().phrases) {
         const button = make("button", undefined, phrase.label);
         button.type = "button";
         button.dataset["interactive"] = "true";
@@ -214,52 +412,42 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
         };
         sync();
         button.addEventListener("click", () => {
+          if (phraseId === phrase.id) return;
           phraseId = phrase.id;
-          drawOur(ourCanvas);
           for (const sibling of phraseButtons.querySelectorAll("button")) {
             const id = sibling.dataset["phrase"];
             sibling.classList.toggle("on", id === phraseId);
             sibling.setAttribute("aria-pressed", String(id === phraseId));
           }
+          ourCard.resetPresentation();
         });
         phraseButtons.append(button);
       }
       phraseBlock.append(phraseButtons);
-      ourCard.append(phraseBlock);
-      grid.append(ourCard);
+      ourCard.article.append(phraseBlock);
 
       // --- Карточка «Твой год» ---
-      const initialMy = myPayload();
-      let myCanvasEl: HTMLCanvasElement | null = null;
+      let myCard: CardController | null = null;
       if (initialMy !== null) {
-        const myCard = make("article", "card-col");
-        myCard.dataset["card"] = "my";
-        const myCap = make("div", "card-cap");
-        myCap.append(make("b", undefined, "Твой год"));
-        myCap.append(
-          make("span", undefined, "Личные итоги · без сумм и чужих имён"),
+        const myDraw = (): boolean => {
+          const payload = myPayload();
+          if (myCard === null || payload === null) return false;
+          return renderMyYearToCanvas(
+            myCard.canvas as unknown as CanvasLike,
+            payload,
+          );
+        };
+        myCard = makeCard(
+          "my",
+          myYearCardFileName,
+          "Карточка Твой год",
+          myDraw,
         );
-        const myCanvas = make("canvas", "card-preview");
-        myCanvasEl = myCanvas;
-        myCanvas.setAttribute("aria-label", "Карточка Твой год");
-        const myHint = make("p", "card-hint");
-        myHint.hidden = true;
-        myCard.append(
-          myCap,
-          myCanvas,
-          makeCardActions(myCanvas, myYearCardFileName, myHint),
-          myHint,
-        );
+        myArticle = myCard.article;
 
         if (initialMy.candidates.length > 1) {
           const portraitBlock = make("div", "field-block");
-          portraitBlock.append(
-            make(
-              "b",
-              undefined,
-              `Выбери портрет (${initialMy.candidates.length} подходящих · личные цифры не меняются)`,
-            ),
-          );
+          portraitBlock.append(make("b", undefined, "Выбери портрет"));
           const picks = make("div", "portrait-picks");
           const buttons: HTMLButtonElement[] = [];
           initialMy.candidates.forEach((candidate, index) => {
@@ -271,6 +459,9 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
             title.append(make("b", undefined, candidate.title));
             title.append(make("small", undefined, candidate.tag));
             button.append(title);
+            const check = make("span", "pick-check", "✓");
+            check.setAttribute("aria-hidden", "true");
+            button.append(check);
             const sync = (): void => {
               const active = index === portraitIndex;
               button.classList.toggle("on", active);
@@ -279,35 +470,45 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
             sync();
             button.addEventListener("click", () => {
               portraitIndex = index;
-              const payload = myPayload();
-              if (payload !== null) drawMy(myCanvas, payload);
               buttons.forEach((entry) => {
                 const active =
                   Number(entry.dataset["portrait"]) === portraitIndex;
                 entry.classList.toggle("on", active);
                 entry.setAttribute("aria-pressed", String(active));
               });
+              const activeButton = buttons[portraitIndex];
+              try {
+                activeButton?.scrollIntoView({ block: "nearest" });
+              } catch {
+                // Прокрутка пункта не критична для выбора.
+              }
+              myCard?.resetPresentation();
             });
             buttons.push(button);
             picks.append(button);
           });
           portraitBlock.append(picks);
-          myCard.append(portraitBlock);
-        } else {
-          myCard.append(
-            make(
-              "p",
-              "card-note",
-              "Подходит ровно 1 портрет — переключатель образов скрыт.",
-            ),
-          );
+          myCard.article.append(portraitBlock);
+          const selected = buttons[portraitIndex];
+          if (typeof window.requestAnimationFrame === "function") {
+            window.requestAnimationFrame(() => {
+              try {
+                selected?.scrollIntoView({ block: "nearest" });
+              } catch {
+                // Прокрутка выбранного пункта не критична.
+              }
+            });
+          }
         }
 
-        if (initialMy.availableFacts.length > 1) {
+        if (initialMy.availableFacts.length > 2) {
           const factsBlock = make("div", "field-block");
-          factsBlock.append(make("b", undefined, "Личные цифры (до 3)"));
+          factsBlock.append(make("b", undefined, "Выбери 2–3 факта"));
           const factBtns = make("div", "field-btns");
           const activeKeys = new Set(initialMy.facts.map((fact) => fact.key));
+          const minimum = Math.min(2, initialMy.availableFacts.length);
+          const factsNote = make("p", "card-note");
+          factsNote.hidden = true;
           const sync = (): void => {
             for (const sibling of factBtns.querySelectorAll("button")) {
               const key = sibling.dataset["fact"] ?? "";
@@ -316,37 +517,42 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
             }
           };
           for (const fact of initialMy.availableFacts) {
-            const button = make(
-              "button",
-              undefined,
-              `${fact.value} ${fact.unit1} ${fact.unit2}`.trim(),
-            );
+            const button = make("button", undefined, factSummary(fact));
             button.type = "button";
             button.dataset["interactive"] = "true";
             button.dataset["fact"] = fact.key;
             button.addEventListener("click", () => {
               if (activeKeys.has(fact.key)) {
-                if (activeKeys.size <= 1) return;
+                if (activeKeys.size <= minimum) {
+                  factsNote.textContent = "Нужно оставить минимум 2 факта.";
+                  factsNote.hidden = false;
+                  return;
+                }
                 activeKeys.delete(fact.key);
               } else {
                 if (activeKeys.size >= 3) {
-                  const first = activeKeys.values().next().value;
-                  if (typeof first === "string") activeKeys.delete(first);
+                  factsNote.textContent = "Можно выбрать до 3 фактов.";
+                  factsNote.hidden = false;
+                  return;
                 }
                 activeKeys.add(fact.key);
               }
+              factsNote.hidden = true;
               factKeys = [...activeKeys];
-              const payload = myPayload();
-              if (payload !== null) drawMy(myCanvas, payload);
               sync();
+              myCard?.resetPresentation();
             });
             factBtns.append(button);
           }
           sync();
-          factsBlock.append(factBtns);
-          myCard.append(factsBlock);
+          factsBlock.append(factBtns, factsNote);
+          myCard.article.append(factsBlock);
         }
-        grid.append(myCard);
+
+        myCard.article.append(
+          make("p", "card-note", "На открытке нет имён и личных сумм."),
+        );
+        grid.append(myCard.article);
       }
 
       if (!hasMy) {
@@ -355,36 +561,16 @@ export function createFinalCardsRenderer(deps: ShareCardUiDeps): SlideRenderer {
       wrap.append(grid);
 
       const footer = make("div", "final-footer");
-      footer.append(
-        make(
-          "p",
-          "final-footer__text",
-          hasMy
-            ? "Каждая карточка настраивается и сохраняется в PNG 1080×1920 отдельно. В личной карточке нет денежных сумм, чужих имён и напарников."
-            : "Для профиля 0/0 или personal = null доступна полноценная общая карточка «Наш год». Вымышленная личная роль не назначается.",
-        ),
-      );
       const restart = make("button", "button primary", "↻ Смотреть сначала");
       restart.type = "button";
       restart.dataset["interactive"] = "true";
       restart.addEventListener("click", () => context.replay());
       footer.append(restart);
       wrap.append(footer);
-      wrap.append(
-        make(
-          "p",
-          "card-note",
-          `${shareCardSize.width}×${shareCardSize.height} · карточки собираются локально на устройстве`,
-        ),
-      );
-
-      drawOur(ourCanvas);
-      const currentMy = myPayload();
-      if (myCanvasEl !== null && currentMy !== null) {
-        drawMy(myCanvasEl, currentMy);
-      }
 
       (context.container as unknown as RenderContainer).replaceChildren(wrap);
+      ourCard.prepare();
+      myCard?.prepare();
     },
   };
 }

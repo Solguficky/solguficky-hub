@@ -1,8 +1,8 @@
 // Оболочка Mini App Rewind 2026: статика без данных снимка (ADR-090).
 // HTML и CSS — чистые строки, клиентский TS собирается обычным `tsc` и
 // раздаётся из `/app/rewind/client/*.js` (без бандлера, PER-981).
-// Финальный визуал, типографика и анимации — PER-977/PER-978; внешних
-// зависимостей нет, кроме официального telegram-web-app.js (ADR-090 §2).
+// Финальный визуал, типографика и анимации — PER-977/PER-978/PER-983;
+// внешних зависимостей нет, кроме официального telegram-web-app.js (ADR-090 §2).
 export const shellCsp =
   "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
 
@@ -60,6 +60,7 @@ export const shellCss = `:root {
   --rw-accent-soft: rgba(125, 211, 252, 0.16);
   --rw-warning: #fbbf24;
   --rw-gold: #ffc947;
+  --rw-gold-soft: #ffdc7a;
   --rw-red: #e83b25;
   --rw-ink: #142e57;
   --rw-paper: #fff2d6;
@@ -71,6 +72,10 @@ export const shellCss = `:root {
   --rw-card-text: #f8fafc;
   --rw-card-accent: #7dd3fc;
   --rw-card-muted: #94a3b8;
+  --rw-safe-top: calc(max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px)) + var(--tg-content-safe-area-inset-top, 0px) + 6px);
+  --rw-safe-bottom: calc(max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) + var(--tg-content-safe-area-inset-bottom, 0px));
+  --rw-safe-left: calc(max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px)) + var(--tg-content-safe-area-inset-left, 0px));
+  --rw-safe-right: calc(max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px)) + var(--tg-content-safe-area-inset-right, 0px));
   font-family: var(--rw-font);
 }
 * {
@@ -104,23 +109,30 @@ select {
 button {
   cursor: pointer;
   background: var(--rw-surface);
+  color: var(--rw-text);
   border: 1px solid var(--rw-border);
   border-radius: 10px;
   padding: 7px 11px;
   font-weight: 700;
   font-size: 12px;
-  transition: background 0.15s, border-color 0.15s, transform 0.12s;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: transform 0.12s;
 }
-button:hover:not(:disabled) {
-  background: var(--rw-surface-strong);
-  border-color: rgba(125, 211, 252, 0.48);
+@media (hover: hover) and (pointer: fine) {
+  :where(button:not(:disabled):not(.on):not(.primary):not([aria-pressed="true"]):not(.button):not(.hot button):hover) {
+    background: var(--rw-surface-strong);
+    border-color: rgba(125, 211, 252, 0.48);
+    color: var(--rw-text);
+  }
 }
 button:active:not(:disabled) {
   transform: scale(0.97);
 }
 button:focus-visible,
 input:focus-visible,
-select:focus-visible {
+select:focus-visible,
+a:focus-visible {
   outline: 2px solid var(--rw-accent);
   outline-offset: 2px;
 }
@@ -128,15 +140,43 @@ button:disabled {
   opacity: 0.38;
   cursor: default;
 }
-button.on {
+button.on,
+button[aria-pressed="true"] {
   background: var(--rw-accent);
   color: #071222;
   border-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.on:hover:not(:disabled),
+  button[aria-pressed="true"]:hover:not(:disabled) {
+    background: var(--rw-accent);
+    color: #071222;
+    border-color: transparent;
+  }
 }
 button.primary {
   background: var(--rw-gold);
   color: var(--rw-ink);
   border-color: transparent;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.primary:hover:not(:disabled) {
+    background: var(--rw-gold-soft);
+    color: var(--rw-ink);
+    border-color: transparent;
+  }
+}
+#app,
+#slide,
+.scene,
+.scene__stage,
+.hot,
+.hot button,
+a,
+input,
+select,
+textarea {
+  -webkit-tap-highlight-color: transparent;
 }
 #app {
   margin: 0 auto;
@@ -179,10 +219,22 @@ button.primary {
   font-weight: 700;
   padding: 12px 22px;
 }
+@media (hover: hover) and (pointer: fine) {
+  .button:hover:not(:disabled) {
+    background: var(--rw-gold-soft);
+    color: var(--rw-ink);
+  }
+}
 .button--ghost {
   background: transparent;
   border: 1px solid var(--rw-surface-strong);
   color: var(--rw-text);
+}
+@media (hover: hover) and (pointer: fine) {
+  .button--ghost:hover:not(:disabled) {
+    background: var(--rw-surface-strong);
+    color: var(--rw-text);
+  }
 }
 .story {
   display: flex;
@@ -192,9 +244,7 @@ button.primary {
   min-height: 100dvh;
   padding: 10px 0 16px;
   position: relative;
-  user-select: none;
-  -webkit-user-select: none;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .progress {
   display: flex;
@@ -214,6 +264,12 @@ button.primary {
   transform-origin: left center;
   transform: scaleX(0);
   width: 100%;
+}
+.progress__segment--passed .progress__fill {
+  background: var(--rw-paper);
+}
+.progress__segment--current .progress__fill {
+  background: var(--rw-gold);
 }
 .slide {
   display: flex;
@@ -244,14 +300,40 @@ button.primary {
   background: #142e57;
   isolation: isolate;
   cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
 }
-.scene > svg {
+.scene__bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.scene__bg > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.scene__stage {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  container-type: inline-size;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.scene__stage > svg {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   display: block;
   pointer-events: none;
+}
+.slide--skipped .scene__stage > svg * {
+  animation: none !important;
+  transition: none !important;
 }
 svg {
   font-family: Arial, sans-serif;
@@ -301,13 +383,19 @@ svg {
   top: 74%;
 }
 .hot--cinema {
+  top: 80%;
+}
+.hot--cinema--spun {
   top: 89%;
 }
 .hot--portrait {
   top: 79%;
 }
 .hot--wide {
-  top: 80%;
+  width: 88%;
+}
+.hot--hammer {
+  top: 73.5%;
 }
 .hot button {
   border: 2px solid #11264a;
@@ -323,10 +411,22 @@ svg {
   background: #162e58;
   color: #fff9de;
   box-shadow: 0 4px #db3726;
+  touch-action: manipulation;
 }
-.hot button:hover {
-  transform: translateY(-2px);
-  background: #1f3d70;
+@media (hover: hover) and (pointer: fine) {
+  .hot button:hover:not(:disabled) {
+    transform: translateY(-2px);
+    background: #1f3d70;
+    color: #fff9de;
+  }
+  .hot button.right:hover:not(:disabled) {
+    background: #c9ff57;
+    color: #142e57;
+  }
+}
+.hot button:active:not(:disabled) {
+  background: #0e2042;
+  color: #fff9de;
 }
 .hot button.right {
   background: #c9ff57;
@@ -342,16 +442,46 @@ svg {
   min-width: 68%;
   font-size: 4.6cqw;
 }
+.hot--hammer button {
+  min-width: 72%;
+  font-size: 4.4cqw;
+  background: var(--rw-gold);
+  color: var(--rw-ink);
+  border-color: var(--rw-ink);
+  box-shadow: 0 4px var(--rw-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  .hot--hammer button:hover:not(:disabled) {
+    background: var(--rw-gold-soft);
+    color: var(--rw-ink);
+  }
+}
+.hot--hammer button:active:not(:disabled) {
+  background: var(--rw-gold-soft);
+  color: var(--rw-ink);
+}
 .final {
   display: grid;
   gap: 14px;
   padding: 8px 2px 16px;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: auto;
 }
 .final__intro {
   color: var(--rw-text-muted);
   font-size: 13px;
   line-height: 1.45;
   margin: 0;
+}
+.final-jumps {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.final-jumps button {
+  flex: 1;
+  min-width: 140px;
 }
 .final-grid {
   display: grid;
@@ -370,6 +500,7 @@ svg {
   padding: 12px;
   display: grid;
   gap: 10px;
+  scroll-margin-top: 12px;
 }
 .card-cap {
   display: flex;
@@ -393,6 +524,17 @@ svg {
   border: 1px solid var(--rw-border);
   background: #142e57;
 }
+.card-fallback {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--rw-border);
+  background: #142e57;
+  -webkit-user-select: auto;
+  user-select: auto;
+  -webkit-touch-callout: default;
+  touch-action: auto;
+}
 .card-actions {
   display: flex;
   gap: 6px;
@@ -408,7 +550,7 @@ svg {
   display: grid;
   gap: 7px;
 }
-.field-block b {
+.field-block > b {
   font-size: 12px;
   color: var(--rw-text-muted);
   text-transform: uppercase;
@@ -425,23 +567,52 @@ svg {
 }
 .portrait-picks {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
   max-height: 240px;
   overflow: auto;
   padding-right: 2px;
 }
 .portrait-picks button {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
   text-align: left;
-  padding: 6px 9px;
+  padding: 6px 8px;
   white-space: normal;
 }
-.portrait-picks em {
-  margin-left: auto;
-  font-style: normal;
+.portrait-picks button.on,
+.portrait-picks button[aria-pressed="true"] {
+  background: var(--rw-accent);
+  color: #071222;
+  border-color: transparent;
+}
+.portrait-picks button > span:first-child {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.portrait-picks b,
+.portrait-picks small {
+  color: inherit;
+}
+.portrait-picks b {
+  font-size: 12px;
+  line-height: 1.25;
+}
+.portrait-picks small {
+  font-size: 11px;
+  line-height: 1.25;
+}
+.portrait-picks .pick-check {
+  opacity: 0;
   font-size: 15px;
+  font-weight: 800;
+}
+.portrait-picks button.on .pick-check,
+.portrait-picks button[aria-pressed="true"] .pick-check {
+  opacity: 1;
 }
 .card-note {
   color: var(--rw-text-muted);
@@ -503,6 +674,87 @@ svg {
     width: 100%;
   }
 }
+@media (max-width: 520px) {
+  body.rw-story {
+    padding: 0;
+    margin: 0;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    background: #0c1018;
+  }
+  body.rw-story #app {
+    max-width: none;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  body.rw-story #story {
+    min-height: 0;
+    height: 100%;
+    gap: 0;
+    padding: 0;
+    touch-action: pan-y pinch-zoom;
+  }
+  body.rw-story .progress {
+    flex: 0 0 auto;
+    padding: var(--rw-safe-top) calc(var(--rw-safe-right) + 12px) 6px calc(var(--rw-safe-left) + 12px);
+    background: rgba(12, 16, 24, 0.35);
+  }
+  body.rw-story .progress__segment {
+    background: rgba(12, 16, 24, 0.45);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
+  }
+  body.rw-story .slide {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 0;
+    container-type: size;
+  }
+  body.rw-story .scene {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+    background: transparent;
+    overflow: visible;
+    cursor: default;
+  }
+  body.rw-story .scene__bg {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+  }
+  body.rw-story .scene__stage {
+    position: relative;
+    inset: auto;
+    z-index: 1;
+    width: min(calc(100cqw - var(--rw-safe-left) - var(--rw-safe-right)), calc((100cqh - var(--rw-safe-bottom)) * 9 / 16));
+    max-width: 100%;
+    aspect-ratio: 9 / 16;
+    container-type: inline-size;
+    margin: auto;
+    flex: 0 0 auto;
+  }
+  body.rw-story .scene__stage > svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  body.rw-story .scene__stage .hot {
+    width: 88%;
+    left: 6%;
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .rise,.stamp,.pop,.flip,.fly,.lid,.curious,.watchTool,.sideEye,.scan,.whisk,.smileEye,.bowtie,.tipHat,.bobHat,.lightHat,.greetBody,.swingBody,.musicBody,.braced,.still,.impactLines,.scarf,.noteHop,.glint,.mark,.spinVinyl,.swayAll,.filmSpin,.filmWait,.filmResult,.smoke,.bulb,.ticketIn {
     transform-box: fill-box;
@@ -513,7 +765,6 @@ svg {
     transform-origin: 0 0;
   }
   .rise { animation: rise 0.52s cubic-bezier(0.15, 0.7, 0.21, 1) both; }
-  .answerPause { animation: rise 0.52s cubic-bezier(0.15, 0.7, 0.21, 1) 2.2s both; }
   .stamp { animation: print 0.54s cubic-bezier(0.24, 0.86, 0.29, 1.3) both; }
   .pop { animation: pop 0.42s cubic-bezier(0.15, 0.78, 0.26, 1.27) both; }
   .flip { animation: flip 0.5s ease-out both; }
@@ -552,7 +803,6 @@ svg {
   .swayAll { animation: roll 3.8s ease-in-out infinite; }
   .filmSpin { animation: spinReel 1.48s cubic-bezier(0.12, 0.45, 0.2, 1) both; }
   .filmWait { animation: waitReel 4s ease-in-out infinite alternate; }
-  .filmResult { animation: rise 0.37s both; }
   .smoke { animation: puff 3.5s ease-out infinite; }
   .bulb { animation: shine 1.4s infinite alternate; }
   .toeL { animation: toe 5.2s ease-in-out infinite; }
@@ -570,6 +820,8 @@ svg {
   .ad8 { animation-delay: 1.2s; }
   .ad9 { animation-delay: 1.35s; }
   .ad10 { animation-delay: 1.5s; }
+  .answerPause { animation: rise 0.52s cubic-bezier(0.15, 0.7, 0.21, 1) 0.9s both; }
+  .filmResult { animation: rise 0.37s both 1.1s; }
   @keyframes rise { from { transform: translateY(32px); opacity: 0; } }
   @keyframes print { from { transform: scale(1.65) rotate(-8deg); opacity: 0; } }
   @keyframes pop { from { transform: scale(0.4); opacity: 0; } }

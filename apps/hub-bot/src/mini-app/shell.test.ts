@@ -97,6 +97,48 @@ describe("shell", () => {
     expect(shellCss).toContain("transform: rotate(55deg);");
   });
 
+  it("P0/P1 CSS: кинорулетка, контраст, вспышка, full-bleed и тайминги", () => {
+    const block = (selector: string): string => {
+      const start = shellCss.indexOf(selector);
+      if (start < 0) return "";
+      return shellCss.slice(start, shellCss.indexOf("}", start) + 1);
+    };
+    const wide = block(".hot--wide {");
+    expect(wide).not.toContain("top:");
+    expect(block(".hot--cinema {")).toContain("top: 80%;");
+    expect(block(".hot--cinema--spun {")).toContain("top: 89%;");
+    expect(block(".hot--portrait {")).toContain("top: 79%;");
+    expect(block(".hot--hammer {")).toContain("top: 73.5%;");
+    expect(shellCss).toContain("@media (hover: hover) and (pointer: fine)");
+    expect(shellCss).toContain(":where(button:not(:disabled)");
+    expect(shellCss).toContain(".field-block > b {");
+    expect(shellCss).toContain(
+      ".portrait-picks b,\n.portrait-picks small {\n  color: inherit;",
+    );
+    expect(shellCss).not.toMatch(/\nbutton:hover:not\(:disabled\) \{/u);
+    expect(shellCss).toContain("-webkit-tap-highlight-color: transparent;");
+    expect(shellCss).toContain("touch-action: pan-y pinch-zoom;");
+    expect(shellCss).toContain("touch-action: manipulation;");
+    expect(shellCss).toContain("body.rw-story {");
+    expect(shellCss).toContain("height: 100dvh;");
+    expect(shellCss).toContain("body.rw-story .scene__bg {");
+    expect(shellCss).toContain("aspect-ratio: 9 / 16;");
+    expect(shellCss).toContain("--tg-content-safe-area-inset-top");
+    expect(shellCss).toContain("env(safe-area-inset-top");
+    expect(shellCss).toContain(
+      "grid-template-columns: repeat(2, minmax(0, 1fr));",
+    );
+    expect(shellCss).toContain("gap: 3px;");
+    expect(shellCss).toContain(
+      ".answerPause { animation: rise 0.52s cubic-bezier(0.15, 0.7, 0.21, 1) 0.9s both; }",
+    );
+    expect(shellCss).toContain(
+      ".filmResult { animation: rise 0.37s both 1.1s; }",
+    );
+    expect(shellCss).toContain(".card-fallback {");
+    expect(shellCss).toContain(".final-jumps {");
+  });
+
   it("типографика Georgia/Arial, анимации и prefers-reduced-motion", () => {
     expect(shellCss).toContain("Georgia, serif");
     expect(shellCss).toContain("Arial, sans-serif");

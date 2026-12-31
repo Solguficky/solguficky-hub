@@ -1,3 +1,4 @@
+import { pluralizeFact } from "./plural.js";
 import type {
   ArchetypeAccent,
   CommunitySnapshot,
@@ -109,6 +110,7 @@ export type Slide = {
   interactive?: SlideInteraction | undefined;
   twoBeats?: boolean | undefined;
   beatLabels?: readonly [string, string] | undefined;
+  beatAtMs?: number | undefined;
 };
 
 export type DeckChapter = {
@@ -178,6 +180,31 @@ function displayNameWithoutUsername(name: string): string {
     .trim();
 }
 
+export function truncateGraphemes(
+  text: string,
+  maxGraphemes: number,
+  ellipsis = "…",
+): string {
+  const trimmed = text.trim();
+  if (maxGraphemes <= 0) return "";
+  let segments: string[];
+  try {
+    if (typeof Intl.Segmenter === "function") {
+      segments = Array.from(
+        new Intl.Segmenter("ru", { granularity: "grapheme" }).segment(trimmed),
+        (entry) => entry.segment,
+      );
+    } else {
+      segments = Array.from(trimmed);
+    }
+  } catch {
+    segments = Array.from(trimmed);
+  }
+  if (segments.length <= maxGraphemes) return trimmed;
+  const head = segments.slice(0, Math.max(1, maxGraphemes - 1)).join("");
+  return `${head}${ellipsis}`;
+}
+
 function initialsOf(name: string): string {
   const words = name
     .split(/\s+/)
@@ -202,8 +229,9 @@ export function companionsForStory(
     const initials =
       Array.from(companion.initials.trim()).slice(0, 2).join("") ||
       (displayName !== "" ? initialsOf(displayName) : "•");
+    const safeName = displayName !== "" ? displayName : initials;
     companions.push({
-      displayName: displayName !== "" ? displayName : initials,
+      displayName: truncateGraphemes(safeName, 18),
       initials,
       sharedMeetups: companion.shared_meetups,
       avatarDataUrl: isValidAvatarDataUrl(companion.avatar_data_url)
@@ -282,6 +310,96 @@ export function resolveArchetype(
     subtitle: portrait.subtitle,
     accentSlug: portrait.accent_slug ?? "community",
   };
+}
+
+export type PersonalAuctionRoles = {
+  badges: string[];
+  rows: string[];
+};
+
+function formatRub(value: number): string {
+  return `${value.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽`;
+}
+
+// Роли личного аукциона: бейджи-плашки и строки метрик без потери ролей
+// (PER-983 #8). Повторяющиеся числа объединены в одну строку одной роли.
+export function personalAuctionRoles(
+  auction: NonNullable<PersonalSnapshot["auction"]>,
+): PersonalAuctionRoles {
+  const badges: string[] = [];
+  const rows: string[] = [];
+  const creator = auction.creator;
+  const bidding = auction.bidding;
+  const predictions = auction.predictions;
+  const raffle = auction.raffle;
+  const sets = auction.lot_sets_collected ?? [];
+
+  if (creator !== null) {
+    badges.push(
+      `${creator.lots_count} ${pluralizeFact(creator.lots_count, "лот", "лота", "лотов")}`,
+    );
+    rows.push(
+      `Лотов: ${creator.lots_count} · ставок на лоты: ${creator.bids_count}`,
+    );
+    rows.push(`выручка: ${formatRub(creator.sold_revenue_rub)}`);
+  }
+  if (
+    bidding !== null &&
+    (bidding.bids_count > 0 || bidding.purchases.length > 0)
+  ) {
+    if (bidding.bids_count > 0) {
+      badges.push(
+        `${bidding.bids_count} ${pluralizeFact(bidding.bids_count, "ставка", "ставки", "ставок")}`,
+      );
+      const purchases =
+        bidding.purchases.length > 0
+          ? ` · покупок: ${bidding.purchases.length}`
+          : "";
+      rows.push(
+        `Ставок: ${bidding.bids_count} · лотов в борьбе: ${bidding.lots_bid_on_count}${purchases}`,
+      );
+    } else if (bidding.purchases.length > 0) {
+      badges.push(
+        `${bidding.purchases.length} ${pluralizeFact(bidding.purchases.length, "покупка", "покупки", "покупок")}`,
+      );
+      rows.push(`покупок: ${bidding.purchases.length}`);
+    }
+  }
+  if (predictions !== null && predictions.guessed_count > 0) {
+    badges.push(
+      `${predictions.guessed_count} ${pluralizeFact(predictions.guessed_count, "точный прогноз", "точных прогноза", "точных прогнозов")}`,
+    );
+    rows.push(`Точных прогнозов: ${predictions.guessed_count}`);
+    if (predictions.is_prophet) {
+      rows.push("Максимум попаданий —");
+      rows.push("номинация «Пророк Аукциона»");
+    }
+  }
+  if (raffle !== null) {
+    if (raffle.won) {
+      badges.push("Победа в розыгрыше");
+      rows.push(`Билет №${raffle.ticket_number} — счастливый`);
+    } else {
+      badges.push(`Билет №${raffle.ticket_number}`);
+    }
+  }
+  if (sets.length > 0) {
+    badges.push(
+      `${sets.length} ${pluralizeFact(sets.length, "сет", "сета", "сетов")}`,
+    );
+    rows.push(
+      `Собрано: ${sets.length} ${pluralizeFact(sets.length, "сет", "сета", "сетов")}`,
+    );
+  }
+  return { badges, rows };
+}
+
+export const personalAuctionRowsPerBeat = 6;
+
+export function personalAuctionHasOverflow(
+  auction: NonNullable<PersonalSnapshot["auction"]>,
+): boolean {
+  return personalAuctionRoles(auction).rows.length > personalAuctionRowsPerBeat;
 }
 
 export function personalAuctionHasVisibleRoles(
@@ -594,6 +712,9 @@ function buildSlides(input: DeckInput, options: DeckOptions): Slide[] {
       "Y",
       duration(durationSec(5.8), options),
       worksOnly ? "Твои работы" : "Твой аукцион",
+      personalAuctionHasOverflow(auction)
+        ? { twoBeats: true, beatLabels: ["Роли", "Подробно"] as const }
+        : {},
     );
   }
 
@@ -664,7 +785,12 @@ function buildSlides(input: DeckInput, options: DeckOptions): Slide[] {
 
   return slides
     .filter((slide) => slide.kind !== undefined)
-    .map((slide) => slide);
+    .map((slide) => {
+      if (slide.twoBeats === true && slide.beatAtMs === undefined) {
+        slide.beatAtMs = slide.kind === "community_chat" ? 4300 : 3450;
+      }
+      return slide;
+    });
 }
 
 function durationSec(seconds: number): number {
