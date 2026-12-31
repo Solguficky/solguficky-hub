@@ -45,7 +45,7 @@ type MatchInput = {
   purchasesCount: number;
   creator: boolean;
   guessedCount: number;
-  nominationsGuessed: number;
+  isProphet: boolean;
 };
 
 type PortraitDefinition = {
@@ -285,13 +285,10 @@ const CATALOG: readonly PortraitDefinition[] = [
     palette: "auction",
     accent_slug: "auction",
     group: "auction",
-    // Источник — auction_result (participant_id = identity_id, guessed = true):
-    // в снимке это непустой predictions.nominations_guessed; имя участника
-    // есть в списке победителей хотя бы одной номинации по итогам торгов.
-    matches: (i) =>
-      i.auction?.predictions !== null &&
-      i.auction?.predictions !== undefined &&
-      i.nominationsGuessed >= 1,
+    // Источник — predictions.is_prophet === true: «Пророк Аукциона»,
+    // единственная личная номинация участника в схеме v1. Вне-БД номинации
+    // назначаются через archetype_overrides.
+    matches: (i) => i.isProphet,
   },
   {
     number: "16",
@@ -763,7 +760,7 @@ function matchInput(context: ArchetypeContext): MatchInput {
     purchasesCount,
     creator: auction?.creator !== null && auction?.creator !== undefined,
     guessedCount: predictions?.guessed_count ?? 0,
-    nominationsGuessed: predictions?.nominations_guessed.length ?? 0,
+    isProphet: predictions?.is_prophet === true,
   };
 }
 

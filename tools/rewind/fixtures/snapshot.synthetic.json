@@ -1006,17 +1006,6 @@
           "tag": "1 покупка"
         },
         {
-          "code": "nomination_hero",
-          "source": "generated",
-          "title": "Герой номинации",
-          "subtitle": "А теперь читаю номинации. О, знакомое имя! Твоё.",
-          "accent_slug": "auction",
-          "hat": "цилиндр",
-          "props": ["розетка со звездой"],
-          "palette": "auction",
-          "tag": "Номинация аукциона"
-        },
-        {
           "code": "lot_hunter",
           "source": "generated",
           "title": "Охотник за лотами",

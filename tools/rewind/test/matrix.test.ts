@@ -6,9 +6,11 @@ import { runCli } from "../src/cli.js";
 import {
   buildFramePlan,
   buildMatrix,
+  closingPhrase,
   formatMatrixText,
 } from "../src/matrix.js";
 import { parseSnapshot } from "../src/snapshot.js";
+import type { PersonalSnapshot } from "../src/types.js";
 import { identityIds } from "./support/synthetic.js";
 
 const fixturePath = fileURLToPath(
@@ -143,6 +145,56 @@ describe("локальная диагностическая матрица (К-5
     expect(zeroAddress?.label).toContain(
       "Спасибо за этот год. Увидимся на сходках в следующем?",
     );
+  });
+
+  it("одна сходка даёт first_meetup без дублирующего meetups_summary", async () => {
+    const snapshot = await loadFixture();
+    const vera = Object.values(snapshot.personal_by_identity_id).find(
+      (personal) => personal.profile.display_name === "Вера",
+    )!;
+    expect(vera.edge_case).toBe("one_meetup");
+    const ids = buildFramePlan(vera).map((frame) => frame.id);
+    expect(ids).toContain("first_meetup");
+    expect(ids).not.toContain("meetups_summary");
+  });
+
+  it("0 сходок + только билет розыгрыша: auction_personal, address(0) и наш год без портрета", async () => {
+    const snapshot = await loadFixture();
+    const zero = Object.values(snapshot.personal_by_identity_id).find(
+      (personal) =>
+        personal.edge_case === "zero_activity" && personal.auction === null,
+    )!;
+    const ticketOnly: PersonalSnapshot = {
+      ...zero,
+      edge_case: "auction_only",
+      auction: {
+        roles: {
+          bidder: false,
+          buyer: false,
+          creator: false,
+          predictor_winner: false,
+          raffle_participant: true,
+          raffle_winner: false,
+          set_collector: false,
+        },
+        bidding: null,
+        creator: null,
+        predictions: null,
+        raffle: { ticket_number: 1, won: false },
+        lot_sets_collected: [],
+      },
+      archetype: null,
+      portrait_candidates: [],
+    };
+    const frames = buildFramePlan(ticketOnly);
+    const ids = frames.map((frame) => frame.id);
+    expect(ids).toContain("auction_personal");
+    expect(ids).toContain("address");
+    expect(ids).toContain("our_year_card");
+    expect(ids).not.toContain("portrait");
+    expect(ids).not.toContain("your_year_card");
+    const address = frames.find((frame) => frame.id === "address");
+    expect(address?.label).toContain(closingPhrase(0));
   });
 
   it("CLI matrix и diagnose печатают отчёт и JSON", async () => {

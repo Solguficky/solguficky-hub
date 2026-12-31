@@ -357,7 +357,7 @@ describe("каталог 40 портретов (PER-982)", () => {
       [12, context({ auction: auctionWith({ guessed: 1 }) })],
       [13, context({ auction: auctionWith({ purchases: 2 }) })],
       [14, context({ auction: auctionWith({ purchases: 1 }) })],
-      [15, context({ auction: auctionWith({ guessed: 1 }) })],
+      [15, context({ auction: auctionWith({ guessed: 1, isProphet: true }) })],
       [16, context({ auction: auctionWith({ bids: 1 }) })],
       [17, context({ attendedMeetups: meetupsByNumber([2, 16]) })],
       [18, context({ attendedMeetups: meetupsByNumber([10, 18]) })],
@@ -505,13 +505,32 @@ describe("каталог 40 портретов (PER-982)", () => {
     ]);
   });
 
-  it("№ 15 «Герой номинации» опирается на подтверждённую личную номинацию (auction_result.guessed = true → predictions.nominations_guessed)", () => {
-    const guessed = buildPortraitCandidates(
+  it("№ 15 «Герой номинации» опирается на личную номинацию «Пророк Аукциона» (predictions.is_prophet === true)", () => {
+    const prophet = buildPortraitCandidates(
       context({
-        auction: auctionWith({ guessed: 1, bids: 1 }),
+        auction: auctionWith({ guessed: 1, isProphet: true }),
       }),
     );
-    expect(guessed.map((item) => item.code)).toEqual([
+    expect(prophet.map((item) => item.code)).toEqual([
+      "sure_eye",
+      "nomination_hero",
+    ]);
+    const example = buildPortraitCandidates(
+      context({
+        auction: auctionWith({ bids: 1, guessed: 1, isProphet: false }),
+      }),
+    );
+    expect(example.map((item) => item.code)).toEqual([
+      "sure_eye",
+      "lot_hunter",
+    ]);
+    expect(example.map((item) => item.code)).not.toContain("nomination_hero");
+    const exampleProphet = buildPortraitCandidates(
+      context({
+        auction: auctionWith({ bids: 1, guessed: 1, isProphet: true }),
+      }),
+    );
+    expect(exampleProphet.map((item) => item.code)).toEqual([
       "sure_eye",
       "nomination_hero",
       "lot_hunter",

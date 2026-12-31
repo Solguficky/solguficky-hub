@@ -178,7 +178,7 @@ export function buildFramePlan(personal: PersonalSnapshot | null): Frame[] {
       duration_seconds: 10,
     });
   }
-  if (meetups.attended_count >= 1) {
+  if (meetups.attended_count >= 2) {
     frames.push({
       id: "meetups_summary",
       label: "Личные сходки",

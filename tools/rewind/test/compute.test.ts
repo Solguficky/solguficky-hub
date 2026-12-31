@@ -831,7 +831,6 @@ describe("сборка снимка из синтетического среза
     });
     expect(personal.portrait_candidates?.map((item) => item.code)).toEqual([
       "sure_eye",
-      "nomination_hero",
     ]);
     expect(personal.edge_case).toBe("auction_only");
   });

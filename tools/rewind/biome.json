@@ -27,7 +27,7 @@
   },
   "overrides": [
     {
-      "includes": ["fixtures/**", "config/**"],
+      "includes": ["fixtures/snapshot.synthetic.json"],
       "json": {
         "formatter": {
           "trailingNewline": false
