@@ -24,7 +24,7 @@ export function shellHtmlFor(options: ShellOptions = {}): string {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}
     <title>Солегуфики: Распаковка 2026</title>
     <link rel="stylesheet" href="/app/rewind/style.css">
-    <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script async src="https://telegram.org/js/telegram-web-app.js"></script>
     <script type="module" src="/app/rewind/app.js"></script>
   </head>
   <body>

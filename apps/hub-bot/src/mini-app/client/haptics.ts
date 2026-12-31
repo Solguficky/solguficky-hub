@@ -47,17 +47,19 @@ export function createHaptics(env: HapticEnvironment): HapticPort {
       // Сбой HapticFeedback не должен ронять плеер.
     }
   };
-  const feedback = env.webApp?.HapticFeedback;
   return {
     impact(style = "light") {
+      const feedback = env.webApp?.HapticFeedback;
       if (feedback?.impactOccurred === undefined) return;
       call(() => feedback.impactOccurred?.(style));
     },
     selectionChanged() {
+      const feedback = env.webApp?.HapticFeedback;
       if (feedback?.selectionChanged === undefined) return;
       call(() => feedback.selectionChanged?.());
     },
     notification(type) {
+      const feedback = env.webApp?.HapticFeedback;
       if (feedback?.notificationOccurred === undefined) return;
       call(() => feedback.notificationOccurred?.(type));
     },
