@@ -31,6 +31,7 @@ import {
 import { createFinalRegistry } from "./renderers.js";
 import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
 import { createFinalCardsRenderer } from "./share-card-ui.js";
+import { resolveTelegramInitData, type StorageLike } from "./telegram-init.js";
 import {
   applyTheme,
   baseDarkTheme,
@@ -86,6 +87,15 @@ type TapShield = {
 };
 
 const tapShieldMs = 350;
+const telegramSdkSrc = "https://telegram.org/js/telegram-web-app.js";
+
+function safeSessionStorage(): StorageLike | null {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
 
 function byId<T extends HTMLElement>(id: string): T | null {
   return document.getElementById(id) as T | null;
@@ -117,11 +127,13 @@ function main(): void {
     return;
   }
 
-  const telegram = window.Telegram?.WebApp;
-  if (typeof telegram?.ready === "function") telegram.ready();
-  if (typeof telegram?.expand === "function") telegram.expand();
-  const initData =
-    typeof telegram?.initData === "string" ? telegram.initData : "";
+  let telegram: TelegramWebAppLike | undefined;
+  let telegramAttached = false;
+  let initData = resolveTelegramInitData({
+    webAppInitData: window.Telegram?.WebApp?.initData,
+    locationHash: window.location.hash,
+    storage: safeSessionStorage(),
+  });
 
   const versionAtLeast = (version: string): boolean => {
     try {
@@ -245,13 +257,14 @@ function main(): void {
   };
 
   const subscribeTelegram = (): void => {
-    if (typeof telegram?.onEvent !== "function") return;
-    telegram.onEvent("fullscreenFailed", () => {
+    const activeTelegram = telegram;
+    if (typeof activeTelegram?.onEvent !== "function") return;
+    activeTelegram.onEvent("fullscreenFailed", () => {
       fullscreenBlocked = true;
       safeExpand();
     });
-    telegram.onEvent("fullscreenChanged", () => {
-      const isFullscreen = telegram.isFullscreen === true;
+    activeTelegram.onEvent("fullscreenChanged", () => {
+      const isFullscreen = activeTelegram.isFullscreen === true;
       if (isFullscreen) {
         fullscreenObserved = true;
         return;
@@ -262,16 +275,20 @@ function main(): void {
         fullscreenObserved = false;
       }
     });
-    telegram.onEvent("safeAreaChanged", refreshViewport);
-    telegram.onEvent("contentSafeAreaChanged", refreshViewport);
-    telegram.onEvent("viewportChanged", refreshViewport);
+    activeTelegram.onEvent("safeAreaChanged", refreshViewport);
+    activeTelegram.onEvent("contentSafeAreaChanged", refreshViewport);
+    activeTelegram.onEvent("viewportChanged", refreshViewport);
+    activeTelegram.onEvent("deactivated", () => {
+      lifecycle?.telegramDeactivated();
+    });
+    activeTelegram.onEvent("activated", () => {
+      lifecycle?.telegramActivated();
+    });
   };
-  subscribeTelegram();
 
   applyTheme(document.documentElement, baseDarkTheme);
 
   const hapticEnv: HapticEnvironment = {
-    ...(telegram === undefined ? {} : { webApp: telegram }),
     ...(typeof window.matchMedia === "function"
       ? { matchMedia: (query: string) => window.matchMedia(query) }
       : {}),
@@ -839,12 +856,6 @@ function main(): void {
       startLoopInternal();
     }
   });
-  telegram?.onEvent?.("deactivated", () => {
-    lifecycle?.telegramDeactivated();
-  });
-  telegram?.onEvent?.("activated", () => {
-    lifecycle?.telegramActivated();
-  });
   window.addEventListener("resize", () => {
     updateStoryMode();
     refreshViewport();
@@ -1018,6 +1029,32 @@ function main(): void {
     void setupDevProfiles();
   };
 
+  const attachTelegramWebApp = (sdk: TelegramWebAppLike | undefined): void => {
+    if (sdk === undefined || telegramAttached) return;
+    telegramAttached = true;
+    telegram = sdk;
+    hapticEnv.webApp = sdk;
+    if (typeof sdk.ready === "function") sdk.ready();
+    if (typeof sdk.expand === "function") sdk.expand();
+    subscribeTelegram();
+    applyStoryChrome(document.body.classList.contains("rw-story"));
+    refreshViewport();
+    if (
+      initData === "" &&
+      typeof sdk.initData === "string" &&
+      sdk.initData.trim() !== ""
+    ) {
+      initData = resolveTelegramInitData({
+        webAppInitData: sdk.initData,
+        locationHash: window.location.hash,
+        storage: safeSessionStorage(),
+      });
+      if (!devMode && currentEnvelope === null && player === null) {
+        void load();
+      }
+    }
+  };
+
   window.addEventListener("pagehide", () => {
     resetPointerGesture();
     lifecycle?.pageHide();
@@ -1026,6 +1063,21 @@ function main(): void {
     lifecycle?.pageShow(player !== null, stopLoop !== null);
     startLoopInternal();
   });
+
+  attachTelegramWebApp(window.Telegram?.WebApp);
+  if (!telegramAttached) {
+    const sdkScript = document.querySelector<HTMLScriptElement>(
+      `script[src="${telegramSdkSrc}"]`,
+    );
+    sdkScript?.addEventListener(
+      "load",
+      () => {
+        attachTelegramWebApp(window.Telegram?.WebApp);
+      },
+      { once: true },
+    );
+    attachTelegramWebApp(window.Telegram?.WebApp);
+  }
 
   const action = initialAction(
     initData,
