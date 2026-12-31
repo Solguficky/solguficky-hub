@@ -135,9 +135,9 @@ describe("buildShareCardLayout", () => {
       )
       .map((op) => op.text)
       .join("\n");
-    expect(text).toContain("Солегуфики: итоги 2026");
+    expect(text).toContain("Солегуфики: Распаковка 2026");
     expect(text).toContain("2026");
-    expect(text).toContain("Муринский книголюб");
+    expect(text).toContain("Книжный барон");
     expect(text).toContain("Обещание на 2027: Прийти на первую сходку 2027");
     expect(text).not.toContain("@");
     expect(text).not.toContain("Анна");
@@ -170,9 +170,7 @@ describe("buildShareCardLayout", () => {
     expect(canvas.width).toBe(1080);
     expect(canvas.height).toBe(1920);
     expect(rects.length).toBeGreaterThan(5);
-    expect(texts.some((entry) => entry.text === "Муринский книголюб")).toBe(
-      true,
-    );
+    expect(texts.some((entry) => entry.text === "Книжный барон")).toBe(true);
 
     const direct = fakeContext();
     drawShareCardOps(direct.ctx, buildShareCardLayout(payload, baseDarkTheme));

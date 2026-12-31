@@ -4,27 +4,72 @@
   "generated_at": "2026-12-30T21:00:00Z",
   "community": {
     "cover": {
-      "working_title": "Солегуфики: итоги 2026",
+      "working_title": "Солегуфики: Распаковка 2026",
       "frozen_at": "2026-12-30"
     },
     "meetups": {
       "total_count": 20,
       "active_months_count": 11,
       "by_month": [
-        { "month": 1, "count": 2 },
-        { "month": 2, "count": 4 },
-        { "month": 3, "count": 1 },
-        { "month": 4, "count": 1 },
-        { "month": 5, "count": 2 },
-        { "month": 6, "count": 2 },
-        { "month": 7, "count": 1 },
-        { "month": 8, "count": 3 },
-        { "month": 9, "count": 2 },
-        { "month": 10, "count": 1 },
-        { "month": 11, "count": 0 },
-        { "month": 12, "count": 1 }
+        {
+          "month": 1,
+          "count": 2
+        },
+        {
+          "month": 2,
+          "count": 4
+        },
+        {
+          "month": 3,
+          "count": 1
+        },
+        {
+          "month": 4,
+          "count": 1
+        },
+        {
+          "month": 5,
+          "count": 2
+        },
+        {
+          "month": 6,
+          "count": 2
+        },
+        {
+          "month": 7,
+          "count": 1
+        },
+        {
+          "month": 8,
+          "count": 3
+        },
+        {
+          "month": 9,
+          "count": 2
+        },
+        {
+          "month": 10,
+          "count": 1
+        },
+        {
+          "month": 11,
+          "count": 0
+        },
+        {
+          "month": 12,
+          "count": 1
+        }
       ],
-      "peak_months": [{ "month": 2, "count": 4 }, { "month": 8, "count": 3 }],
+      "peak_months": [
+        {
+          "month": 2,
+          "count": 4
+        },
+        {
+          "month": 8,
+          "count": 3
+        }
+      ],
       "by_kind": [
         {
           "slug": "quiz",
@@ -277,7 +322,11 @@
       },
       "cinema": {
         "total_films": 24,
-        "by_event": { "cottage": 10, "halloween": 8, "new_year_stream": 6 },
+        "by_event": {
+          "cottage": 10,
+          "halloween": 8,
+          "new_year_stream": 6
+        },
         "roulette_titles": [
           "Пример фильма 1",
           "Пример фильма 2",
@@ -287,26 +336,61 @@
       "music": {
         "total_tracks": 93,
         "unique_tracks": 92,
-        "playlists": { "cottage": 55, "halloween": 38 },
+        "playlists": {
+          "cottage": 55,
+          "halloween": 38
+        },
         "top_artists": [
-          { "name": "Enter Shikari", "count": 6 },
-          { "name": "Ходьба", "count": 5 },
-          { "name": "BETWEEN FRIENDS", "count": 5 },
-          { "name": "Misfits", "count": 3 }
+          {
+            "name": "Enter Shikari",
+            "count": 6
+          },
+          {
+            "name": "Ходьба",
+            "count": 5
+          },
+          {
+            "name": "BETWEEN FRIENDS",
+            "count": 5
+          },
+          {
+            "name": "Misfits",
+            "count": 3
+          }
         ],
         "crossover_track": "ALESTORM — P.A.R.T.Y.",
         "crossover_artists": ["ALESTORM", "RUMAHOY"],
         "genres_overall": [
-          { "label": "Рок / панк / метал", "count": 23, "share_pct": 25 },
-          { "label": "Инди и альт-поп", "count": 17, "share_pct": 18 },
-          { "label": "Мемы и мэшапы", "count": 16, "share_pct": 17 },
-          { "label": "Игровые и аниме-OST", "count": 15, "share_pct": 16 },
+          {
+            "label": "Рок / панк / метал",
+            "count": 23,
+            "share_pct": 25
+          },
+          {
+            "label": "Инди и альт-поп",
+            "count": 17,
+            "share_pct": 18
+          },
+          {
+            "label": "Мемы и мэшапы",
+            "count": 16,
+            "share_pct": 17
+          },
+          {
+            "label": "Игровые и аниме-OST",
+            "count": 15,
+            "share_pct": 16
+          },
           {
             "label": "Электроника / синт / поп-ностальгия",
             "count": 15,
             "share_pct": 16
           },
-          { "label": "Японская сцена", "count": 7, "share_pct": 8 }
+          {
+            "label": "Японская сцена",
+            "count": 7,
+            "share_pct": 8
+          }
         ],
         "genres_by_playlist": null
       },
@@ -321,7 +405,12 @@
     },
     "chat": {
       "counters": [
-        { "key": "beglov", "label": "Беглов", "count": 39, "note": null },
+        {
+          "key": "beglov",
+          "label": "Беглов",
+          "count": 39,
+          "note": null
+        },
         {
           "key": "ya_ne_pridu",
           "label": "«Я не приду»",
@@ -333,6 +422,18 @@
           "label": "«И без нас»",
           "count": 33,
           "note": null
+        },
+        {
+          "key": "top_drop",
+          "label": "«Топ дроп»",
+          "count": 9,
+          "note": "общие совпадения поиска по чату, не число обзоров"
+        },
+        {
+          "key": "do_in_advance",
+          "label": "«Делай всё заранее»",
+          "count": 13,
+          "note": "Последнее — 25 декабря"
         }
       ],
       "dates_rhetorical": {
@@ -382,7 +483,7 @@
           "История аукционов",
           "Аналоговый VHS-хоррор"
         ],
-        "food_story": "Заказали пироги — не приехали — заказали пиццу — приехало всё"
+        "food_story": ""
       },
       "dnd": {
         "players_count": 6,
@@ -393,7 +494,9 @@
   "personal_by_identity_id": {
     "0190c0de-0000-7000-8000-000000000001": {
       "edge_case": "active",
-      "profile": { "display_name": "Алиса" },
+      "profile": {
+        "display_name": "Алиса"
+      },
       "meetups": {
         "attended_count": 13,
         "attended_meetup_ids": [
@@ -412,36 +515,101 @@
           "01940000-0000-7000-8000-000000000020"
         ],
         "by_month": [
-          { "month": 1, "count": 2 },
-          { "month": 2, "count": 1 },
-          { "month": 3, "count": 1 },
-          { "month": 4, "count": 1 },
-          { "month": 5, "count": 1 },
-          { "month": 7, "count": 1 },
-          { "month": 8, "count": 3 },
-          { "month": 9, "count": 1 },
-          { "month": 10, "count": 1 },
-          { "month": 12, "count": 1 }
+          {
+            "month": 1,
+            "count": 2
+          },
+          {
+            "month": 2,
+            "count": 1
+          },
+          {
+            "month": 3,
+            "count": 1
+          },
+          {
+            "month": 4,
+            "count": 1
+          },
+          {
+            "month": 5,
+            "count": 1
+          },
+          {
+            "month": 7,
+            "count": 1
+          },
+          {
+            "month": 8,
+            "count": 3
+          },
+          {
+            "month": 9,
+            "count": 1
+          },
+          {
+            "month": 10,
+            "count": 1
+          },
+          {
+            "month": 12,
+            "count": 1
+          }
         ],
-        "peak_month": { "month": 8, "count": 3 },
+        "peak_month": {
+          "month": 8,
+          "count": 3
+        },
         "favorite_kinds": [
-          { "slug": "book_club", "label": "Книжный клуб", "count": 2 },
-          { "slug": "jazz", "label": "Джазогуфики", "count": 2 },
-          { "slug": "seasonal", "label": "Сезонная сходка", "count": 2 },
-          { "slug": "quiz", "label": "Квизы", "count": 2 },
-          { "slug": "barhopping", "label": "Бархоппинг", "count": 2 }
+          {
+            "slug": "book_club",
+            "label": "Книжный клуб",
+            "count": 2
+          },
+          {
+            "slug": "jazz",
+            "label": "Джазогуфики",
+            "count": 2
+          },
+          {
+            "slug": "seasonal",
+            "label": "Сезонная сходка",
+            "count": 2
+          },
+          {
+            "slug": "quiz",
+            "label": "Квизы",
+            "count": 2
+          },
+          {
+            "slug": "barhopping",
+            "label": "Бархоппинг",
+            "count": 2
+          }
         ],
         "unique_people_met": 18,
         "consecutive_months_streak": 5,
         "full_kinds": [
-          { "slug": "book_club", "label": "Книжный клуб", "total_in_year": 2 },
-          { "slug": "jazz", "label": "Джазогуфики", "total_in_year": 2 },
+          {
+            "slug": "book_club",
+            "label": "Книжный клуб",
+            "total_in_year": 2
+          },
+          {
+            "slug": "jazz",
+            "label": "Джазогуфики",
+            "total_in_year": 2
+          },
           {
             "slug": "seasonal",
             "label": "Сезонная сходка",
             "total_in_year": 2
           },
-          { "slug": "barhopping", "label": "Бархоппинг", "total_in_year": 2 }
+          {
+            "slug": "barhopping",
+            "label": "Бархоппинг",
+            "total_in_year": 2
+          }
         ],
         "single_meetup_highlight": null
       },
@@ -522,19 +690,26 @@
           "nominations_guessed": ["Самый дорогой лот", "Всего ставок"],
           "is_prophet": true
         },
-        "raffle": { "ticket_number": 7, "won": true },
+        "raffle": {
+          "ticket_number": 7,
+          "won": true
+        },
         "lot_sets_collected": ["Новогодний сет"]
       },
       "archetype": {
-        "code": "murino_book_club",
+        "code": "book_baron",
         "source": "generated",
-        "title": "Муринский книголюб",
-        "subtitle": "Знает толк в книгах и домашних посиделках",
-        "accent_slug": "book_club"
+        "title": "Книжный барон",
+        "subtitle": "Книги — от корки до корки. А бархоппинг? От бара до бара!",
+        "accent_slug": "book_club",
+        "hat": "берет с пером",
+        "props": ["книга", "бокал"],
+        "palette": "book_club",
+        "tag": "2 клуба · 2 маршрута"
       },
       "share_card_defaults": {
-        "headline": "Муринский книголюб",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Книжный барон",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -585,15 +760,211 @@
             "default_enabled": false
           }
         ]
-      }
+      },
+      "portrait_candidates": [
+        {
+          "code": "book_baron",
+          "source": "generated",
+          "title": "Книжный барон",
+          "subtitle": "Книги — от корки до корки. А бархоппинг? От бара до бара!",
+          "accent_slug": "book_club",
+          "hat": "берет с пером",
+          "props": ["книга", "бокал"],
+          "palette": "book_club",
+          "tag": "2 клуба · 2 маршрута"
+        },
+        {
+          "code": "murino_mage",
+          "source": "generated",
+          "title": "Муринский маг",
+          "subtitle": "В субботу — бросок на ловкость. В воскресенье — бросок на диван.",
+          "accent_slug": "murino",
+          "hat": "колпак",
+          "props": ["двадцатигранник"],
+          "palette": "murino",
+          "tag": "D&D · Мурино"
+        },
+        {
+          "code": "jack_of_all_trades",
+          "source": "generated",
+          "title": "Мастер на все руки",
+          "subtitle": "Одной рукой делаешь лоты. А другой? Ставишь через бота!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть", "номерок"],
+          "palette": "auction",
+          "tag": "Лоты и ставки"
+        },
+        {
+          "code": "jazz_barhopper",
+          "source": "generated",
+          "title": "Джазовый бархоппер",
+          "subtitle": "Сначала идём в такт. Потом — по маршруту. Бабочку оставим?",
+          "accent_slug": "jazz",
+          "hat": "цилиндр",
+          "props": ["труба", "бокал"],
+          "palette": "jazz",
+          "tag": "Джаз · бархоппинг"
+        },
+        {
+          "code": "murino_book_lover",
+          "source": "generated",
+          "title": "Муринский книголюб",
+          "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["книга", "кружка"],
+          "palette": "book_club",
+          "tag": "Мурино · книги"
+        },
+        {
+          "code": "spell_connoisseur",
+          "source": "generated",
+          "title": "Знаток заклинаний",
+          "subtitle": "На квизе вспоминай ответ. А если выпадет двадцать? Ой, это за другим столом.",
+          "accent_slug": "community",
+          "hat": "колпак",
+          "props": ["кубик", "геймпад"],
+          "palette": "community",
+          "tag": "D&D · игровой квиз"
+        },
+        {
+          "code": "finale_guest",
+          "source": "generated",
+          "title": "Гость финала",
+          "subtitle": "В боте — твои ставки. На Хэллоуине — ты. Полный комплект!",
+          "accent_slug": "auction",
+          "hat": "ведьмин колпак",
+          "props": ["номерок", "молоток"],
+          "palette": "auction",
+          "tag": "Хэллоуин · торги"
+        },
+        {
+          "code": "golden_hands",
+          "source": "generated",
+          "title": "Золотые руки",
+          "subtitle": "Вижу знакомый почерк. Это ведь твоя работа? Спасибо за неё!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть"],
+          "palette": "auction",
+          "tag": "Автор лотов"
+        },
+        {
+          "code": "jazz_dandy",
+          "source": "generated",
+          "title": "Джазовый франт",
+          "subtitle": "Два раза джаз. Два раза приоделись. Я вот бабочку так и не снял.",
+          "accent_slug": "jazz",
+          "hat": "цилиндр",
+          "props": ["бабочка", "труба"],
+          "palette": "jazz",
+          "tag": "2 джазовых вечера"
+        },
+        {
+          "code": "bar_helmsman",
+          "source": "generated",
+          "title": "Штурман баров",
+          "subtitle": "Весной на карте восемь точек. Осенью ещё семь. Мне уже нужен атлас.",
+          "accent_slug": "barhopping",
+          "hat": "берет",
+          "props": ["карта", "компас"],
+          "palette": "barhopping",
+          "tag": "2 маршрута"
+        },
+        {
+          "code": "book_soul",
+          "source": "generated",
+          "title": "Книжная душа",
+          "subtitle": "В этом году у нас с тобой уже две главы. Когда пишем третью?",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["две книги"],
+          "palette": "book_club",
+          "tag": "2 книжных клуба"
+        },
+        {
+          "code": "two_seasons_guest",
+          "source": "generated",
+          "title": "Гость двух сезонов",
+          "subtitle": "Летом сняли целый дом. Осенью — квартиру. Ты с нами оба раза!",
+          "accent_slug": "seasonal",
+          "hat": "наушники",
+          "props": ["ключ", "тыква"],
+          "palette": "seasonal",
+          "tag": "Коттедж · Хэллоуин"
+        },
+        {
+          "code": "auction_oracle",
+          "source": "generated",
+          "title": "Оракул аукциона",
+          "subtitle": "Я ещё молоток не поднял, а ты уже знаешь, чем всё закончится.",
+          "accent_slug": "auction",
+          "hat": "колпак с месяцем",
+          "props": ["хрустальный шар"],
+          "palette": "auction",
+          "tag": "Точные прогнозы"
+        },
+        {
+          "code": "lucky_buyer",
+          "source": "generated",
+          "title": "Счастливый покупатель",
+          "subtitle": "Слышу «Продано!». Смотрю, кому досталось. Так это же тебе!",
+          "accent_slug": "auction",
+          "hat": "берет",
+          "props": ["коробка", "ключ"],
+          "palette": "auction",
+          "tag": "1 покупка"
+        },
+        {
+          "code": "nomination_hero",
+          "source": "generated",
+          "title": "Герой номинации",
+          "subtitle": "А теперь читаю номинации. О, знакомое имя! Твоё.",
+          "accent_slug": "auction",
+          "hat": "цилиндр",
+          "props": ["розетка со звездой"],
+          "palette": "auction",
+          "tag": "Номинация аукциона"
+        },
+        {
+          "code": "lot_hunter",
+          "source": "generated",
+          "title": "Охотник за лотами",
+          "subtitle": "Раз… Два… О, твоя ставка! Тогда считаю заново.",
+          "accent_slug": "auction",
+          "hat": "цилиндр с бабочкой",
+          "props": ["номерок"],
+          "palette": "auction",
+          "tag": "Участник торгов"
+        },
+        {
+          "code": "own_person",
+          "source": "generated",
+          "title": "Свой человек",
+          "subtitle": "Я уже по привычке оставляю тебе место. Вот тут, рядом.",
+          "accent_slug": "community",
+          "hat": "новогодняя шапка",
+          "props": ["шарф", "машущая рука"],
+          "palette": "community",
+          "tag": "На наших сходках"
+        }
+      ]
     },
     "0190c0de-0000-7000-8000-000000000002": {
       "edge_case": "one_meetup",
-      "profile": { "display_name": "Борис" },
+      "profile": {
+        "display_name": "Борис"
+      },
       "meetups": {
         "attended_count": 1,
         "attended_meetup_ids": ["01940000-0000-7000-8000-000000000015"],
-        "by_month": [{ "month": 8, "count": 1 }],
+        "by_month": [
+          {
+            "month": 8,
+            "count": 1
+          }
+        ],
         "peak_month": null,
         "favorite_kinds": [],
         "unique_people_met": 7,
@@ -617,15 +988,19 @@
       },
       "auction": null,
       "archetype": {
-        "code": "fallback_one_meetup",
-        "source": "fallback",
-        "title": "Начало положено",
-        "subtitle": "Первая сходка года — с неё всё и начинается",
-        "accent_slug": "book_club"
+        "code": "bookmark_person",
+        "source": "generated",
+        "title": "Человек с закладкой",
+        "subtitle": "На какой странице закончилась книга? А разговор-то ещё идёт.",
+        "accent_slug": "book_club",
+        "hat": "берет с пером",
+        "props": ["книга"],
+        "palette": "book_club",
+        "tag": "Книжный клуб"
       },
       "share_card_defaults": {
-        "headline": "Начало положено",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Человек с закладкой",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -640,11 +1015,26 @@
             "default_enabled": false
           }
         ]
-      }
+      },
+      "portrait_candidates": [
+        {
+          "code": "bookmark_person",
+          "source": "generated",
+          "title": "Человек с закладкой",
+          "subtitle": "На какой странице закончилась книга? А разговор-то ещё идёт.",
+          "accent_slug": "book_club",
+          "hat": "берет с пером",
+          "props": ["книга"],
+          "palette": "book_club",
+          "tag": "Книжный клуб"
+        }
+      ]
     },
     "0190c0de-0000-7000-8000-000000000003": {
       "edge_case": "zero_activity",
-      "profile": { "display_name": "Вера" },
+      "profile": {
+        "display_name": "Вера"
+      },
       "meetups": {
         "attended_count": 0,
         "attended_meetup_ids": [],
@@ -666,16 +1056,10 @@
         "cottage_2026_07_18": false
       },
       "auction": null,
-      "archetype": {
-        "code": "fallback_start_2027",
-        "source": "fallback",
-        "title": "Новый согуфик",
-        "subtitle": "Впереди — первая сходка и целый год вместе",
-        "accent_slug": "community"
-      },
+      "archetype": null,
       "share_card_defaults": {
-        "headline": "Мой старт в 2027",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "community_meetups",
@@ -690,11 +1074,14 @@
             "default_enabled": true
           }
         ]
-      }
+      },
+      "portrait_candidates": []
     },
     "0190c0de-0000-7000-8000-000000000004": {
       "edge_case": "auction_only",
-      "profile": { "display_name": "Глеб" },
+      "profile": {
+        "display_name": "Глеб"
+      },
       "meetups": {
         "attended_count": 0,
         "attended_meetup_ids": [],
@@ -744,19 +1131,26 @@
           "nominations_guessed": ["Всего ставок"],
           "is_prophet": false
         },
-        "raffle": { "ticket_number": 3, "won": false },
+        "raffle": {
+          "ticket_number": 3,
+          "won": false
+        },
         "lot_sets_collected": []
       },
       "archetype": {
-        "code": "fallback_auction_only",
-        "source": "fallback",
-        "title": "Меценат аукциона",
-        "subtitle": "Поддержал аукцион сообщества — до встречи на сходке",
-        "accent_slug": "auction"
+        "code": "sure_eye",
+        "source": "generated",
+        "title": "Верный глаз",
+        "subtitle": "Я тут глазом моргнуть не успел. А у тебя уже попадание в точку!",
+        "accent_slug": "auction",
+        "hat": "цилиндр",
+        "props": ["мишень"],
+        "palette": "auction",
+        "tag": "1 точный прогноз"
       },
       "share_card_defaults": {
-        "headline": "Меценат аукциона",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Верный глаз",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "auction_badge",
@@ -771,11 +1165,48 @@
             "default_enabled": false
           }
         ]
-      }
+      },
+      "portrait_candidates": [
+        {
+          "code": "sure_eye",
+          "source": "generated",
+          "title": "Верный глаз",
+          "subtitle": "Я тут глазом моргнуть не успел. А у тебя уже попадание в точку!",
+          "accent_slug": "auction",
+          "hat": "цилиндр",
+          "props": ["мишень"],
+          "palette": "auction",
+          "tag": "1 точный прогноз"
+        },
+        {
+          "code": "lucky_buyer",
+          "source": "generated",
+          "title": "Счастливый покупатель",
+          "subtitle": "Слышу «Продано!». Смотрю, кому досталось. Так это же тебе!",
+          "accent_slug": "auction",
+          "hat": "берет",
+          "props": ["коробка", "ключ"],
+          "palette": "auction",
+          "tag": "1 покупка"
+        },
+        {
+          "code": "lot_hunter",
+          "source": "generated",
+          "title": "Охотник за лотами",
+          "subtitle": "Раз… Два… О, твоя ставка! Тогда считаю заново.",
+          "accent_slug": "auction",
+          "hat": "цилиндр с бабочкой",
+          "props": ["номерок"],
+          "palette": "auction",
+          "tag": "Участник торгов"
+        }
+      ]
     },
     "0190c0de-0000-7000-8000-000000000005": {
       "edge_case": "zero_activity",
-      "profile": { "display_name": "Григорий" },
+      "profile": {
+        "display_name": "Григорий"
+      },
       "meetups": {
         "attended_count": 0,
         "attended_meetup_ids": [],
@@ -812,16 +1243,10 @@
         "raffle": null,
         "lot_sets_collected": []
       },
-      "archetype": {
-        "code": "fallback_start_2027",
-        "source": "fallback",
-        "title": "Новый согуфик",
-        "subtitle": "Впереди — первая сходка и целый год вместе",
-        "accent_slug": "community"
-      },
+      "archetype": null,
       "share_card_defaults": {
-        "headline": "Мой старт в 2027",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "community_meetups",
@@ -830,11 +1255,14 @@
             "default_enabled": true
           }
         ]
-      }
+      },
+      "portrait_candidates": []
     },
     "0190c0de-0000-7000-8000-000000000006": {
       "edge_case": "active",
-      "profile": { "display_name": "Дарья" },
+      "profile": {
+        "display_name": "Дарья"
+      },
       "meetups": {
         "attended_count": 5,
         "attended_meetup_ids": [
@@ -845,22 +1273,56 @@
           "01940000-0000-7000-8000-000000000020"
         ],
         "by_month": [
-          { "month": 1, "count": 1 },
-          { "month": 7, "count": 1 },
-          { "month": 8, "count": 1 },
-          { "month": 10, "count": 1 },
-          { "month": 12, "count": 1 }
+          {
+            "month": 1,
+            "count": 1
+          },
+          {
+            "month": 7,
+            "count": 1
+          },
+          {
+            "month": 8,
+            "count": 1
+          },
+          {
+            "month": 10,
+            "count": 1
+          },
+          {
+            "month": 12,
+            "count": 1
+          }
         ],
-        "peak_month": { "month": 1, "count": 1 },
+        "peak_month": {
+          "month": 1,
+          "count": 1
+        },
         "favorite_kinds": [
-          { "slug": "seasonal", "label": "Сезонная сходка", "count": 2 },
-          { "slug": "jazz", "label": "Джазогуфики", "count": 2 }
+          {
+            "slug": "seasonal",
+            "label": "Сезонная сходка",
+            "count": 2
+          },
+          {
+            "slug": "jazz",
+            "label": "Джазогуфики",
+            "count": 2
+          }
         ],
         "unique_people_met": 11,
         "consecutive_months_streak": null,
         "full_kinds": [
-          { "slug": "jazz", "label": "Джазогуфики", "total_in_year": 2 },
-          { "slug": "seasonal", "label": "Сезонная сходка", "total_in_year": 2 }
+          {
+            "slug": "jazz",
+            "label": "Джазогуфики",
+            "total_in_year": 2
+          },
+          {
+            "slug": "seasonal",
+            "label": "Сезонная сходка",
+            "total_in_year": 2
+          }
         ],
         "single_meetup_highlight": null
       },
@@ -924,15 +1386,19 @@
         "lot_sets_collected": []
       },
       "archetype": {
-        "code": "seasonal_jazz",
+        "code": "golden_hands",
         "source": "generated",
-        "title": "Сезонная джазвумен",
-        "subtitle": "Собирает лучшие вечера года и делает их своими руками",
-        "accent_slug": "jazz"
+        "title": "Золотые руки",
+        "subtitle": "Вижу знакомый почерк. Это ведь твоя работа? Спасибо за неё!",
+        "accent_slug": "auction",
+        "hat": "берет с карандашом",
+        "props": ["кисть"],
+        "palette": "auction",
+        "tag": "Автор лотов"
       },
       "share_card_defaults": {
-        "headline": "Сезонная джазвумен",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Золотые руки",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -953,7 +1419,53 @@
             "default_enabled": true
           }
         ]
-      }
+      },
+      "portrait_candidates": [
+        {
+          "code": "golden_hands",
+          "source": "generated",
+          "title": "Золотые руки",
+          "subtitle": "Вижу знакомый почерк. Это ведь твоя работа? Спасибо за неё!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть"],
+          "palette": "auction",
+          "tag": "Автор лотов"
+        },
+        {
+          "code": "jazz_dandy",
+          "source": "generated",
+          "title": "Джазовый франт",
+          "subtitle": "Два раза джаз. Два раза приоделись. Я вот бабочку так и не снял.",
+          "accent_slug": "jazz",
+          "hat": "цилиндр",
+          "props": ["бабочка", "труба"],
+          "palette": "jazz",
+          "tag": "2 джазовых вечера"
+        },
+        {
+          "code": "two_seasons_guest",
+          "source": "generated",
+          "title": "Гость двух сезонов",
+          "subtitle": "Летом сняли целый дом. Осенью — квартиру. Ты с нами оба раза!",
+          "accent_slug": "seasonal",
+          "hat": "наушники",
+          "props": ["ключ", "тыква"],
+          "palette": "seasonal",
+          "tag": "Коттедж · Хэллоуин"
+        },
+        {
+          "code": "own_person",
+          "source": "generated",
+          "title": "Свой человек",
+          "subtitle": "Я уже по привычке оставляю тебе место. Вот тут, рядом.",
+          "accent_slug": "community",
+          "hat": "новогодняя шапка",
+          "props": ["шарф", "машущая рука"],
+          "palette": "community",
+          "tag": "На наших сходках"
+        }
+      ]
     }
   }
 }

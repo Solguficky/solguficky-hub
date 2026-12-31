@@ -11,11 +11,20 @@ export type Frame = {
   duration_seconds: number;
 };
 
+export type MatrixPortrait = {
+  code: string;
+  title: string;
+};
+
 export type MatrixRow = {
   participant: string;
   edge_case: EdgeCase | "missing";
   meetups_bucket: "0" | "1" | "2+";
   auction_present: boolean;
+  portrait: {
+    primary: MatrixPortrait | null;
+    candidates: MatrixPortrait[];
+  };
   frames: Frame[];
   frame_count: number;
   estimated_duration_seconds: number;
@@ -31,10 +40,18 @@ export type MatrixReport = {
   participants: MatrixRow[];
 };
 
+export const REWIND_2026_TITLE = "Солегуфики: Распаковка 2026";
+
+export function closingPhrase(attendedCount: number): string {
+  return attendedCount === 0
+    ? "Спасибо за этот год. Увидимся на сходках в следующем?"
+    : "Спасибо за этот год. А куда ты нас позовёшь в следующем?";
+}
+
 const COMMON_FRAMES: readonly Frame[] = [
   {
     id: "cover",
-    label: "Обложка «Солегуфики: итоги 2026»",
+    label: `Обложка «${REWIND_2026_TITLE}»`,
     duration_seconds: 6,
   },
   {
@@ -64,21 +81,45 @@ function pctHash(identityId: string): string {
   return createHash("sha256").update(identityId).digest("hex").slice(0, 8);
 }
 
+function hasSignificantAuction(personal: PersonalSnapshot): boolean {
+  const auction = personal.auction;
+  if (auction === null) return false;
+  if (auction.creator !== null) return true;
+  if (auction.predictions !== null && auction.predictions.guessed_count > 0) {
+    return true;
+  }
+  if ((auction.bidding?.bids_count ?? 0) > 0) return true;
+  if ((auction.bidding?.purchases.length ?? 0) > 0) return true;
+  if (auction.lot_sets_collected.length > 0) return true;
+  return false;
+}
+
+function showOurYearCard(): Frame {
+  return {
+    id: "our_year_card",
+    label: "Карточка 9:16 «Наш год»",
+    duration_seconds: 12,
+  };
+}
+
+function showYourYearCard(): Frame {
+  return {
+    id: "your_year_card",
+    label: "Карточка 9:16 «Твой год»",
+    duration_seconds: 12,
+  };
+}
+
 export function buildFramePlan(personal: PersonalSnapshot | null): Frame[] {
   const frames: Frame[] = [...COMMON_FRAMES];
   if (personal === null) {
     frames.push(
       {
-        id: "invitation_2027",
-        label: "Приглашение в 2027",
+        id: "address",
+        label: `Обращение: «${closingPhrase(0)}»`,
         duration_seconds: 8,
       },
-      {
-        id: "archetype",
-        label: "Тёплый типаж нового года",
-        duration_seconds: 10,
-      },
-      { id: "share_card", label: "Карточка 9:16", duration_seconds: 12 },
+      showOurYearCard(),
     );
     return frames;
   }
@@ -137,7 +178,7 @@ export function buildFramePlan(personal: PersonalSnapshot | null): Frame[] {
       duration_seconds: 10,
     });
   }
-  if (meetups.attended_count >= 1) {
+  if (meetups.attended_count >= 2) {
     frames.push({
       id: "meetups_summary",
       label: "Личные сходки",
@@ -193,24 +234,24 @@ export function buildFramePlan(personal: PersonalSnapshot | null): Frame[] {
       duration_seconds: 12,
     });
   }
-  if (
-    personal.edge_case === "auction_only" ||
-    personal.edge_case === "zero_activity"
-  ) {
+  if (personal.archetype !== null) {
     frames.push({
-      id: "invitation_2027",
-      label: "Приглашение на живые встречи 2027",
-      duration_seconds: 8,
+      id: "portrait",
+      label: `Портрет: ${personal.archetype.title}`,
+      duration_seconds: 10,
     });
   }
-  frames.push(
-    {
-      id: "archetype",
-      label: `Типаж: ${personal.archetype.title}`,
-      duration_seconds: 10,
-    },
-    { id: "share_card", label: "Карточка 9:16", duration_seconds: 12 },
-  );
+  frames.push({
+    id: "address",
+    label: `Обращение: «${closingPhrase(meetups.attended_count)}»`,
+    duration_seconds: 8,
+  });
+  frames.push(showOurYearCard());
+  const personalFacts =
+    meetups.attended_count >= 1 || hasSignificantAuction(personal);
+  if (personal.archetype !== null && personalFacts) {
+    frames.push(showYourYearCard());
+  }
   return frames;
 }
 
@@ -218,6 +259,22 @@ function bucketOf(count: number): "0" | "1" | "2+" {
   if (count === 0) return "0";
   if (count === 1) return "1";
   return "2+";
+}
+
+function portraitOf(personal: PersonalSnapshot): MatrixRow["portrait"] {
+  const candidates =
+    personal.portrait_candidates ??
+    (personal.archetype === null ? [] : [personal.archetype]);
+  const mapped = candidates.map((item) => ({
+    code: item.code,
+    title: item.title,
+  }));
+  const primarySource = personal.archetype ?? candidates[0] ?? null;
+  const primary =
+    primarySource === null
+      ? null
+      : { code: primarySource.code, title: primarySource.title };
+  return { primary, candidates: mapped };
 }
 
 export function buildMatrix(snapshot: SnapshotV1): MatrixReport {
@@ -243,6 +300,7 @@ export function buildMatrix(snapshot: SnapshotV1): MatrixReport {
       edge_case: personal.edge_case,
       meetups_bucket: bucket,
       auction_present: personal.auction !== null,
+      portrait: portraitOf(personal),
       frames,
       frame_count: frames.length,
       estimated_duration_seconds: duration,
@@ -260,6 +318,18 @@ export function buildMatrix(snapshot: SnapshotV1): MatrixReport {
   return { distribution, participants };
 }
 
+function formatPortraitLine(row: MatrixRow): string {
+  const primary =
+    row.portrait.primary === null
+      ? "нет"
+      : `${row.portrait.primary.title} (${row.portrait.primary.code})`;
+  const alternatives = row.portrait.candidates
+    .slice(1)
+    .map((item) => `${item.title} (${item.code})`)
+    .join(", ");
+  return `  портрет: ${primary} | альтернативы: ${alternatives === "" ? "нет" : alternatives}`;
+}
+
 export function formatMatrixText(report: MatrixReport): string {
   const lines: string[] = [];
   lines.push(
@@ -274,6 +344,7 @@ export function formatMatrixText(report: MatrixReport): string {
     lines.push(
       `${row.participant} | ${row.edge_case} | сходки ${row.meetups_bucket} | аукцион ${row.auction_present ? "да" : "нет"} | кадров ${row.frame_count} | ~${row.estimated_duration_seconds}с`,
     );
+    lines.push(formatPortraitLine(row));
     lines.push(`  ветки: ${row.frames.map((frame) => frame.id).join(", ")}`);
   }
   return `${lines.join("\n")}\n`;

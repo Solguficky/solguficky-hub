@@ -350,7 +350,7 @@ describe("buildDeck", () => {
     const halloween = slide(deck, "memory_halloween");
     expect(halloween?.title).toContain("20");
     expect(halloween?.lines).toHaveLength(4);
-    expect(halloween?.body).toContain("пироги");
+    expect(halloween?.body ?? "").not.toContain("пироги");
     expect(slide(deck, "memory_jazz")?.subtitle).toBe("Оба раза с тобой");
     expect(slide(deck, "memory_dnd")?.body).toContain("6 игроков и ГМ");
   });
@@ -392,7 +392,7 @@ describe("buildDeck", () => {
 
   it("never mentions forbidden patient or banned auction lot records", () => {
     const personal = profile(idVeteran);
-    personal.archetype.subtitle = "Любитель «Безмолвного пациента»";
+    personal.archetype!.subtitle = "Любитель «Безмолвного пациента»";
     const community = structuredClone(fixture.community);
     community.meetups.calendar[7] = {
       ...community.meetups.calendar[7]!,
@@ -536,7 +536,7 @@ describe("companionsForStory", () => {
 
   it("resolveArchetype returns snapshot archetype or warm fallback without observer label", () => {
     expect(resolveArchetype(profile(idVeteran), "active").title).toBe(
-      "Муринский книголюб",
+      "Книжный барон",
     );
     const fallback = resolveArchetype(null, "zero_activity");
     expect(fallback.source).toBe("fallback");
@@ -549,7 +549,7 @@ describe("companionsForStory", () => {
     const archetypeSlide = slide(deck, "personal_archetype");
     expect(archetypeSlide?.body).toBeUndefined();
     expect(archetypeSlide?.lines).toEqual([]);
-    expect(archetypeSlide?.title).toBe("Муринский книголюб");
+    expect(archetypeSlide?.title).toBe("Книжный барон");
   });
 });
 

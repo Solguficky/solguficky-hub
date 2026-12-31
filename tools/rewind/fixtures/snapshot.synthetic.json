@@ -4,7 +4,7 @@
   "generated_at": "2026-12-30T21:00:00Z",
   "community": {
     "cover": {
-      "working_title": "Солегуфики: итоги 2026",
+      "working_title": "Солегуфики: Распаковка 2026",
       "frozen_at": "2026-12-30"
     },
     "meetups": {
@@ -418,6 +418,18 @@
           "label": "«И без нас»",
           "count": 33,
           "note": null
+        },
+        {
+          "key": "top_drop",
+          "label": "«Топ дроп»",
+          "count": 9,
+          "note": "общие совпадения поиска по чату, не число обзоров"
+        },
+        {
+          "key": "do_in_advance",
+          "label": "«Делай всё заранее»",
+          "count": 13,
+          "note": "Последнее — 25 декабря"
         }
       ],
       "dates_rhetorical": {
@@ -467,7 +479,7 @@
           "История аукционов",
           "Аналоговый VHS-хоррор"
         ],
-        "food_story": "Заказали пироги — не приехали — заказали пиццу — приехало всё"
+        "food_story": ""
       },
       "dnd": {
         "players_count": 6,
@@ -624,15 +636,87 @@
         "lot_sets_collected": []
       },
       "archetype": {
-        "code": "auction_creator_jazz",
+        "code": "jazz_barhopper",
         "source": "generated",
-        "title": "Аукционный джазмен",
-        "subtitle": "Любит джаз и красивые вечера",
-        "accent_slug": "jazz"
+        "title": "Джазовый бархоппер",
+        "subtitle": "Сначала идём в такт. Потом — по маршруту. Бабочку оставим?",
+        "accent_slug": "jazz",
+        "hat": "цилиндр",
+        "props": ["труба", "бокал"],
+        "palette": "jazz",
+        "tag": "Джаз · бархоппинг"
       },
+      "portrait_candidates": [
+        {
+          "code": "jazz_barhopper",
+          "source": "generated",
+          "title": "Джазовый бархоппер",
+          "subtitle": "Сначала идём в такт. Потом — по маршруту. Бабочку оставим?",
+          "accent_slug": "jazz",
+          "hat": "цилиндр",
+          "props": ["труба", "бокал"],
+          "palette": "jazz",
+          "tag": "Джаз · бархоппинг"
+        },
+        {
+          "code": "murino_book_lover",
+          "source": "generated",
+          "title": "Муринский книголюб",
+          "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["книга", "кружка"],
+          "palette": "book_club",
+          "tag": "Мурино · книги"
+        },
+        {
+          "code": "golden_hands",
+          "source": "generated",
+          "title": "Золотые руки",
+          "subtitle": "Вижу знакомый почерк. Это ведь твоя работа? Спасибо за неё!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть"],
+          "palette": "auction",
+          "tag": "Автор лотов"
+        },
+        {
+          "code": "jazz_dandy",
+          "source": "generated",
+          "title": "Джазовый франт",
+          "subtitle": "Два раза джаз. Два раза приоделись. Я вот бабочку так и не снял.",
+          "accent_slug": "jazz",
+          "hat": "цилиндр",
+          "props": ["бабочка", "труба"],
+          "palette": "jazz",
+          "tag": "2 джазовых вечера"
+        },
+        {
+          "code": "book_soul",
+          "source": "generated",
+          "title": "Книжная душа",
+          "subtitle": "В этом году у нас с тобой уже две главы. Когда пишем третью?",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["две книги"],
+          "palette": "book_club",
+          "tag": "2 книжных клуба"
+        },
+        {
+          "code": "own_person",
+          "source": "generated",
+          "title": "Свой человек",
+          "subtitle": "Я уже по привычке оставляю тебе место. Вот тут, рядом.",
+          "accent_slug": "community",
+          "hat": "новогодняя шапка",
+          "props": ["шарф", "машущая рука"],
+          "palette": "community",
+          "tag": "На наших сходках"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Аукционный джазмен",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Джазовый бархоппер",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -833,15 +917,120 @@
         "lot_sets_collected": []
       },
       "archetype": {
-        "code": "auction_creator_book_club",
+        "code": "jack_of_all_trades",
         "source": "generated",
-        "title": "Аукционный книголюб",
-        "subtitle": "Знает толк в книгах и домашних посиделках",
-        "accent_slug": "book_club"
+        "title": "Мастер на все руки",
+        "subtitle": "Одной рукой делаешь лоты. А другой? Ставишь через бота!",
+        "accent_slug": "auction",
+        "hat": "берет с карандашом",
+        "props": ["кисть", "номерок"],
+        "palette": "auction",
+        "tag": "Лоты и ставки"
       },
+      "portrait_candidates": [
+        {
+          "code": "jack_of_all_trades",
+          "source": "generated",
+          "title": "Мастер на все руки",
+          "subtitle": "Одной рукой делаешь лоты. А другой? Ставишь через бота!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть", "номерок"],
+          "palette": "auction",
+          "tag": "Лоты и ставки"
+        },
+        {
+          "code": "murino_book_lover",
+          "source": "generated",
+          "title": "Муринский книголюб",
+          "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["книга", "кружка"],
+          "palette": "book_club",
+          "tag": "Мурино · книги"
+        },
+        {
+          "code": "finale_guest",
+          "source": "generated",
+          "title": "Гость финала",
+          "subtitle": "В боте — твои ставки. На Хэллоуине — ты. Полный комплект!",
+          "accent_slug": "auction",
+          "hat": "ведьмин колпак",
+          "props": ["номерок", "молоток"],
+          "palette": "auction",
+          "tag": "Хэллоуин · торги"
+        },
+        {
+          "code": "golden_hands",
+          "source": "generated",
+          "title": "Золотые руки",
+          "subtitle": "Вижу знакомый почерк. Это ведь твоя работа? Спасибо за неё!",
+          "accent_slug": "auction",
+          "hat": "берет с карандашом",
+          "props": ["кисть"],
+          "palette": "auction",
+          "tag": "Автор лотов"
+        },
+        {
+          "code": "book_soul",
+          "source": "generated",
+          "title": "Книжная душа",
+          "subtitle": "В этом году у нас с тобой уже две главы. Когда пишем третью?",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["две книги"],
+          "palette": "book_club",
+          "tag": "2 книжных клуба"
+        },
+        {
+          "code": "sure_eye",
+          "source": "generated",
+          "title": "Верный глаз",
+          "subtitle": "Я тут глазом моргнуть не успел. А у тебя уже попадание в точку!",
+          "accent_slug": "auction",
+          "hat": "цилиндр",
+          "props": ["мишень"],
+          "palette": "auction",
+          "tag": "1 точный прогноз"
+        },
+        {
+          "code": "lucky_buyer",
+          "source": "generated",
+          "title": "Счастливый покупатель",
+          "subtitle": "Слышу «Продано!». Смотрю, кому досталось. Так это же тебе!",
+          "accent_slug": "auction",
+          "hat": "берет",
+          "props": ["коробка", "ключ"],
+          "palette": "auction",
+          "tag": "1 покупка"
+        },
+        {
+          "code": "lot_hunter",
+          "source": "generated",
+          "title": "Охотник за лотами",
+          "subtitle": "Раз… Два… О, твоя ставка! Тогда считаю заново.",
+          "accent_slug": "auction",
+          "hat": "цилиндр с бабочкой",
+          "props": ["номерок"],
+          "palette": "auction",
+          "tag": "Участник торгов"
+        },
+        {
+          "code": "own_person",
+          "source": "generated",
+          "title": "Свой человек",
+          "subtitle": "Я уже по привычке оставляю тебе место. Вот тут, рядом.",
+          "accent_slug": "community",
+          "hat": "новогодняя шапка",
+          "props": ["шарф", "машущая рука"],
+          "palette": "community",
+          "tag": "На наших сходках"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Аукционный книголюб",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Мастер на все руки",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -931,15 +1120,32 @@
       },
       "auction": null,
       "archetype": {
-        "code": "fallback_first_meetup",
-        "source": "fallback",
-        "title": "Начало положено",
-        "subtitle": "Первая встреча уже вписана в итоги года",
-        "accent_slug": "concert"
+        "code": "concert_guest",
+        "source": "generated",
+        "title": "Концертный гость",
+        "subtitle": "Люблю этот момент, когда со сцены кричат… «Теперь вы!»",
+        "accent_slug": "concert",
+        "hat": "наушники",
+        "props": ["билет"],
+        "palette": "concert",
+        "tag": "Концерт"
       },
+      "portrait_candidates": [
+        {
+          "code": "concert_guest",
+          "source": "generated",
+          "title": "Концертный гость",
+          "subtitle": "Люблю этот момент, когда со сцены кричат… «Теперь вы!»",
+          "accent_slug": "concert",
+          "hat": "наушники",
+          "props": ["билет"],
+          "palette": "concert",
+          "tag": "Концерт"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Начало положено",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Концертный гость",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -988,16 +1194,11 @@
         "cottage_2026_07_18": false
       },
       "auction": null,
-      "archetype": {
-        "code": "fallback_start_2027",
-        "source": "fallback",
-        "title": "Герой нового года",
-        "subtitle": "Впереди целый год встреч — с тобой будет ещё теплее",
-        "accent_slug": "community"
-      },
+      "archetype": null,
+      "portrait_candidates": [],
       "share_card_defaults": {
-        "headline": "Герой нового года",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "community_meetups",
@@ -1075,15 +1276,65 @@
         "lot_sets_collected": ["Новогодний сет"]
       },
       "archetype": {
-        "code": "fallback_auction_patron",
-        "source": "fallback",
-        "title": "Меценат аукциона",
-        "subtitle": "Спасибо за щедрость — до встречи на живых сходках 2027",
-        "accent_slug": "auction"
+        "code": "auction_oracle",
+        "source": "generated",
+        "title": "Оракул аукциона",
+        "subtitle": "Я ещё молоток не поднял, а ты уже знаешь, чем всё закончится.",
+        "accent_slug": "auction",
+        "hat": "колпак с месяцем",
+        "props": ["хрустальный шар"],
+        "palette": "auction",
+        "tag": "Точные прогнозы"
       },
+      "portrait_candidates": [
+        {
+          "code": "auction_oracle",
+          "source": "generated",
+          "title": "Оракул аукциона",
+          "subtitle": "Я ещё молоток не поднял, а ты уже знаешь, чем всё закончится.",
+          "accent_slug": "auction",
+          "hat": "колпак с месяцем",
+          "props": ["хрустальный шар"],
+          "palette": "auction",
+          "tag": "Точные прогнозы"
+        },
+        {
+          "code": "lucky_buyer",
+          "source": "generated",
+          "title": "Счастливый покупатель",
+          "subtitle": "Слышу «Продано!». Смотрю, кому досталось. Так это же тебе!",
+          "accent_slug": "auction",
+          "hat": "берет",
+          "props": ["коробка", "ключ"],
+          "palette": "auction",
+          "tag": "1 покупка"
+        },
+        {
+          "code": "nomination_hero",
+          "source": "generated",
+          "title": "Герой номинации",
+          "subtitle": "А теперь читаю номинации. О, знакомое имя! Твоё.",
+          "accent_slug": "auction",
+          "hat": "цилиндр",
+          "props": ["розетка со звездой"],
+          "palette": "auction",
+          "tag": "Номинация аукциона"
+        },
+        {
+          "code": "lot_hunter",
+          "source": "generated",
+          "title": "Охотник за лотами",
+          "subtitle": "Раз… Два… О, твоя ставка! Тогда считаю заново.",
+          "accent_slug": "auction",
+          "hat": "цилиндр с бабочкой",
+          "props": ["номерок"],
+          "palette": "auction",
+          "tag": "Участник торгов"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Меценат аукциона",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Оракул аукциона",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "auction_badge",
@@ -1137,11 +1388,28 @@
         "source": "override",
         "title": "Хранитель сезонов",
         "subtitle": "Специальный типаж из ручной редактуры",
-        "accent_slug": "seasonal"
+        "accent_slug": "seasonal",
+        "hat": "",
+        "props": [],
+        "palette": "seasonal",
+        "tag": ""
       },
+      "portrait_candidates": [
+        {
+          "code": "special_season_keeper",
+          "source": "override",
+          "title": "Хранитель сезонов",
+          "subtitle": "Специальный типаж из ручной редактуры",
+          "accent_slug": "seasonal",
+          "hat": "",
+          "props": [],
+          "palette": "seasonal",
+          "tag": ""
+        }
+      ],
       "share_card_defaults": {
         "headline": "Хранитель сезонов",
-        "subtitle": "Солегуфики: итоги 2026",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "community_meetups",
@@ -1184,16 +1452,11 @@
         "cottage_2026_07_18": false
       },
       "auction": null,
-      "archetype": {
-        "code": "fallback_start_2027",
-        "source": "fallback",
-        "title": "Герой нового года",
-        "subtitle": "Впереди целый год встреч — с тобой будет ещё теплее",
-        "accent_slug": "community"
-      },
+      "archetype": null,
+      "portrait_candidates": [],
       "share_card_defaults": {
-        "headline": "Герой нового года",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "community_meetups",
@@ -1305,15 +1568,43 @@
         "lot_sets_collected": []
       },
       "archetype": {
-        "code": "auction_active_murino",
+        "code": "murino_book_lover",
         "source": "generated",
-        "title": "Азартный житель Мурино",
-        "subtitle": "Умеет превращать встречу в домашний праздник",
-        "accent_slug": "murino"
+        "title": "Муринский книголюб",
+        "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+        "accent_slug": "book_club",
+        "hat": "берет",
+        "props": ["книга", "кружка"],
+        "palette": "book_club",
+        "tag": "Мурино · книги"
       },
+      "portrait_candidates": [
+        {
+          "code": "murino_book_lover",
+          "source": "generated",
+          "title": "Муринский книголюб",
+          "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["книга", "кружка"],
+          "palette": "book_club",
+          "tag": "Мурино · книги"
+        },
+        {
+          "code": "lot_hunter",
+          "source": "generated",
+          "title": "Охотник за лотами",
+          "subtitle": "Раз… Два… О, твоя ставка! Тогда считаю заново.",
+          "accent_slug": "auction",
+          "hat": "цилиндр с бабочкой",
+          "props": ["номерок"],
+          "palette": "auction",
+          "tag": "Участник торгов"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Азартный житель Мурино",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Муринский книголюб",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
@@ -1432,15 +1723,32 @@
       },
       "auction": null,
       "archetype": {
-        "code": "book_club_murino",
+        "code": "murino_book_lover",
         "source": "generated",
-        "title": "Книжный житель Мурино",
-        "subtitle": "Умеет превращать встречу в домашний праздник",
-        "accent_slug": "murino"
+        "title": "Муринский книголюб",
+        "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+        "accent_slug": "book_club",
+        "hat": "берет",
+        "props": ["книга", "кружка"],
+        "palette": "book_club",
+        "tag": "Мурино · книги"
       },
+      "portrait_candidates": [
+        {
+          "code": "murino_book_lover",
+          "source": "generated",
+          "title": "Муринский книголюб",
+          "subtitle": "Тут такая глава… Ставь чайник в Мурине. Сейчас обсудим.",
+          "accent_slug": "book_club",
+          "hat": "берет",
+          "props": ["книга", "кружка"],
+          "palette": "book_club",
+          "tag": "Мурино · книги"
+        }
+      ],
       "share_card_defaults": {
-        "headline": "Книжный житель Мурино",
-        "subtitle": "Солегуфики: итоги 2026",
+        "headline": "Муринский книголюб",
+        "subtitle": "Солегуфики: Распаковка 2026",
         "stats": [
           {
             "key": "attended_count",
