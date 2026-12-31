@@ -13,6 +13,7 @@ import {
   isBannedLotTitle,
   isOnlyFailedPredictions,
   personalAuctionHasVisibleRoles,
+  personalAuctionRoles,
   portraitCandidatesForStory,
   portraitInteractionId,
   resolveArchetype,
@@ -20,6 +21,7 @@ import {
   type SlideDeck,
   sanitizeStoryText,
   slideKinds,
+  truncateGraphemes,
 } from "./deck.js";
 import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
 
@@ -442,6 +444,50 @@ describe("buildDeck: приватность и sanitize", () => {
     );
     expect(isBannedLotTitle("Свыня")).toBe(true);
     expect(isBannedLotTitle("Обычный лот")).toBe(false);
+  });
+
+  it("обрезает длинные имена напарников по графемам с многоточием", () => {
+    expect(truncateGraphemes("🦊".repeat(20), 18)).toBe(`${"🦊".repeat(17)}…`);
+    const personal = profile(idVeteran);
+    if (personal.companions[0] !== undefined) {
+      personal.companions[0].display_name = "Очень-очень длинное имя напарника";
+    }
+    const companions = companionsForStory(personal);
+    const long = companions.find((entry) =>
+      entry.displayName.startsWith("Очень"),
+    );
+    expect(long?.displayName.endsWith("…")).toBe(true);
+    expect(Array.from(long?.displayName ?? "").length).toBeLessThanOrEqual(18);
+  });
+
+  it("личный аукцион: роли объединяют метрики, переполнение даёт второй такт", () => {
+    const personal = profile(idVeteran);
+    personal.auction!.predictions = {
+      guessed_count: 2,
+      nominations_guessed: [],
+      is_prophet: true,
+    };
+    const roles = personalAuctionRoles(personal.auction!);
+    expect(roles.rows.join("\n")).toContain("Точных прогнозов: 2");
+    expect(roles.rows.join("\n")).toContain("номинация «Пророк Аукциона»");
+    expect(roles.rows.join("\n")).toContain("Собрано: 1 сет");
+    expect(roles.rows.join("\n")).toContain("Билет №7 — счастливый");
+    expect(roles.badges).toEqual(["2 лота", "11 ставок"]);
+    expect(roles.badges.join(" · ").length).toBeLessThanOrEqual(22);
+    const deck = deckFor(personal);
+    const auctionSlide = slide(deck, "personal_auction");
+    expect(auctionSlide?.twoBeats).toBe(true);
+    expect(auctionSlide?.beatAtMs).toBe(3450);
+  });
+
+  it("невыигрышный билет розыгрыша попадает в строку метрик, а плашка остаётся короткой", () => {
+    const personal = profile(idAuctionOnly);
+    personal.auction!.bidding = null;
+    personal.auction!.predictions = null;
+    personal.auction!.raffle = { ticket_number: 7, won: false };
+    const roles = personalAuctionRoles(personal.auction!);
+    expect(roles.rows).toContain("Билет №7 — в розыгрыше");
+    expect(roles.badges).toEqual(["Билет в розыгрыше"]);
   });
 
   it("parseSnapshot и buildDeck принимают emoji-инициалы", () => {

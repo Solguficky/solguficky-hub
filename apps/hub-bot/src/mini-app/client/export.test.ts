@@ -10,6 +10,7 @@ import {
   fallbackHintFor,
   myYearCardFileName,
   shareCardTitle,
+  sharePreparedFile,
 } from "./export.js";
 
 function pngBlob(): Blob {
@@ -152,9 +153,10 @@ describe("exportShareCardPng", () => {
       document,
       dataUrl: "data:image/png;base64,iVBORw0KGgo=",
     });
-    expect(outcome).toEqual({
+    expect(outcome).toMatchObject({
       method: "download",
       fileName: defaultShareCardFileName,
+      dataUrl: "data:image/png;base64,iVBORw0KGgo=",
     });
     expect(clicks).toHaveLength(1);
     expect(clicks[0]?.href).toBe("data:image/png;base64,iVBORw0KGgo=");
@@ -178,13 +180,67 @@ describe("exportShareCardPng", () => {
     });
     expect(ios.method).toBe("download");
     expect(ios.hint).toContain("удерживай");
+    expect(ios.hint).toBe(
+      "Если файл не появился, открой картинку и удерживай её.",
+    );
     const android = await exportShareCardPng(pngBlob(), {
       document,
       dataUrl: "data:image/png;base64,AA==",
       userAgent: "Android",
     });
     expect(android.method).toBe("download");
-    expect(android.hint).toBe("Удерживай картинку выше, чтобы сохранить её.");
+    expect(android.hint).toBe(
+      "Если файл не появился, открой картинку и удерживай её.",
+    );
+  });
+
+  it("sharePreparedFile вызывает share синхронно в клике, сохраняет receiver и не скачивает при отказе", async () => {
+    let calledSynchronously = false;
+    const file = new File([pngBlob()], defaultShareCardFileName, {
+      type: "image/png",
+    });
+    const nav = {
+      canShare(this: unknown) {
+        if (this !== nav) throw new TypeError("Illegal invocation");
+        return true;
+      },
+      share(this: unknown, data: { files: File[] }) {
+        if (this !== nav) throw new TypeError("Illegal invocation");
+        expect(data.files[0]).toBe(file);
+        calledSynchronously = true;
+        return Promise.resolve();
+      },
+    };
+    const pending = sharePreparedFile(file, { navigator: nav });
+    expect(calledSynchronously).toBe(true);
+    expect(await pending).toEqual({ method: "share", shared: true });
+
+    const denied = {
+      canShare: () => false,
+      share: async () => {
+        throw new Error("must not be called");
+      },
+    };
+    const outcome = await sharePreparedFile(file, { navigator: denied });
+    expect(outcome.method).toBe("share");
+    expect(outcome.shared).toBe(false);
+    expect(outcome.hint).toContain("недоступно");
+
+    const aborted = {
+      canShare: () => true,
+      share: () => {
+        const error = new Error("cancelled");
+        error.name = "AbortError";
+        return Promise.reject(error);
+      },
+    };
+    const cancelled = await sharePreparedFile(file, { navigator: aborted });
+    expect(cancelled).toMatchObject({
+      method: "share",
+      shared: false,
+      cancelled: true,
+      hint: "Отправка отменена.",
+    });
   });
 
   it("безопасно падает, если navigator.canShare бросает", async () => {
@@ -251,7 +307,7 @@ describe("exportShareCardPng", () => {
     );
     expect(fallbackHintFor("ios")).toContain("удерживай");
     expect(fallbackHintFor("android")).toBe(
-      "Удерживай картинку выше, чтобы сохранить её.",
+      "Если файл не появился, открой картинку и удерживай её.",
     );
     expect(fallbackHintFor("desktop")).toContain("Сохранить");
   });

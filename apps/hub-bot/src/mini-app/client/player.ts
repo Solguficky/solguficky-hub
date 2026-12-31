@@ -6,8 +6,9 @@ import {
 } from "./deck.js";
 import { type HapticPort, noopHaptics } from "./haptics.js";
 
-// Движок плеера сторис (PER-981, PER-977, PER-978): неблокирующие
-// интерактивы, 2 такта внутри слайда, финал без таймера, 5 UX-правил.
+// Движок плеера сторис (PER-981, PER-977, PER-978, PER-983): ручное
+// листание тапом/свайпом, неблокирующие интерактивы, однократный 2-й такт
+// внутри слайда, финал без таймера. Автоперехода и автораскрытия нет.
 export type PauseReason = "hold" | "hidden" | "telegram_inactive" | "manual";
 
 export type StoryEvent =
@@ -25,7 +26,6 @@ export type StoryEvent =
       type: "interaction-completed";
       slideId: string;
       interactionId: string;
-      auto?: boolean;
     }
   | {
       type: "interaction-updated";
@@ -39,7 +39,6 @@ export type StoryPlayerOptions = {
   initialIndex?: number;
   haptics?: HapticPort;
   reducedMotion?: boolean;
-  completedInteractions?: Iterable<string>;
   viewportWidth?: number;
   holdThresholdMs?: number;
   swipeThresholdPx?: number;
@@ -61,13 +60,24 @@ const defaultSwipeThresholdPx = 48;
 const defaultViewportWidth = 375;
 const moveTolerancePx = 10;
 
-// Пауза перед мягким раскрытием результата на автопоказе и минимальный
-// остаток кадра после ручного выбора (PER-977 §6).
-export const autoRevealMs: Readonly<Record<string, number>> = {
-  [barsInteractionId]: 2600,
-  [cinemaInteractionId]: 3400,
-  [portraitInteractionId]: 2600,
+// Однократный переход ко второму такту по кадрам (PER-983, решение
+// владельца): календарь/джаз/молоток — 3450 мс, чат — 4300 мс. Слайд
+// остаётся на месте, автоперехода на следующий нет.
+export const beatAtMs: Readonly<Record<string, number>> = {
+  calendar: 3450,
+  memory_jazz: 3450,
+  community_auction_totals: 3450,
+  community_chat: 4300,
 };
+
+const defaultBeatAtMs = 3450;
+
+export function beatDelayForSlide(slide: Slide): number {
+  if (slide.beatAtMs !== undefined && Number.isFinite(slide.beatAtMs)) {
+    return Math.max(0, slide.beatAtMs);
+  }
+  return beatAtMs[slide.kind] ?? defaultBeatAtMs;
+}
 
 export type PointerRect = {
   left: number;
@@ -87,11 +97,6 @@ export function localPointerPosition(
   };
 }
 
-function clamp01(value: number): number {
-  if (Number.isNaN(value)) return 0;
-  return Math.min(1, Math.max(0, value));
-}
-
 function formatMovieTitle(title: string): string {
   return title.startsWith("«") || title.startsWith('"') ? title : `«${title}»`;
 }
@@ -100,7 +105,7 @@ export class StoryPlayer {
   readonly slides: readonly Slide[];
   private readonly haptics: HapticPort;
   private readonly reducedMotion: boolean;
-  private readonly completedInteractions: Set<string>;
+  private readonly completedInteractions = new Set<string>();
   private readonly rouletteTitles: readonly string[];
   private readonly random: () => number;
   private viewportWidth: number;
@@ -113,6 +118,7 @@ export class StoryPlayer {
   private currentIndex = 0;
   private elapsed = 0;
   private animationSkipped = false;
+  private beatAutoDone = false;
   private finished = false;
   private beat: 0 | 1 = 0;
   private barsAnswer: number | null = null;
@@ -123,7 +129,6 @@ export class StoryPlayer {
     this.slides = options.slides;
     this.haptics = options.haptics ?? noopHaptics;
     this.reducedMotion = options.reducedMotion === true;
-    this.completedInteractions = new Set(options.completedInteractions ?? []);
     this.rouletteTitles = options.rouletteTitles ?? [];
     this.random = options.random ?? (() => Math.random());
     this.viewportWidth = options.viewportWidth ?? defaultViewportWidth;
@@ -200,15 +205,35 @@ export class StoryPlayer {
 
   get currentMoviePick(): string | null {
     if (this.moviePick !== null) return this.moviePick;
-    if (!this.completedInteractions.has(cinemaInteractionId)) return null;
-    return this.rouletteTitles[0] ?? "Случайный фильм";
+    return this.completedInteractions.has(cinemaInteractionId)
+      ? "«Случайный фильм»"
+      : null;
   }
 
   get currentPortraitFlipped(): boolean {
-    return (
-      this.portraitFlipped ||
-      this.completedInteractions.has(portraitInteractionId)
-    );
+    return this.portraitFlipped;
+  }
+
+  // Нужны ли ещё кадры rAF: только пока идёт входная анимация или ждёт
+  // однократный второй такт. Финал, пауза и завершённый кадр кадров не просят.
+  get needsFrame(): boolean {
+    if (this.finished || this.paused) return false;
+    const slide = this.current;
+    if (slide === undefined) return false;
+    if (this.isTerminal) return false;
+    return this.elapsed < this.targetElapsed(slide);
+  }
+
+  private targetElapsed(slide: Slide): number {
+    const animationMs =
+      this.reducedMotion || this.animationSkipped
+        ? 0
+        : Math.max(0, slide.animationMs);
+    const beatPending =
+      slide.twoBeats === true && this.beat === 0 && !this.beatAutoDone
+        ? beatDelayForSlide(slide)
+        : 0;
+    return Math.max(animationMs, beatPending);
   }
 
   setViewportWidth(width: number): void {
@@ -219,55 +244,44 @@ export class StoryPlayer {
 
   progress(): number[] {
     if (this.slides.length === 0) return [];
-    return this.slides.map((slide, index) => {
+    return this.slides.map((_slide, index) => {
       if (this.finished) return 1;
-      if (index < this.currentIndex) return 1;
-      if (index > this.currentIndex) return 0;
-      const duration = Math.max(0, slide.durationMs);
-      if (duration === 0) return 1;
-      return clamp01(this.elapsed / duration);
+      if (index <= this.currentIndex) return 1;
+      return 0;
     });
   }
 
   advance(deltaMs: number): void {
     if (this.finished || this.slides.length === 0) return;
-    if (this.pauseReasons.size > 0) return;
+    if (this.paused) return;
     const slide = this.current;
-    if (slide === undefined) return;
-    const duration = Math.max(0, slide.durationMs);
-    // Финал без таймера: durationMs = 0 — кадр не перелистывается сам.
-    if (duration === 0) return;
+    if (slide === undefined || this.isTerminal) return;
     const delta = Number.isFinite(deltaMs) && deltaMs > 0 ? deltaMs : 0;
     if (delta === 0) return;
-    this.elapsed += delta;
+    const target = this.targetElapsed(slide);
+    if (target <= 0 || this.elapsed >= target) return;
+    const next = Math.min(target, this.elapsed + delta);
+    if (next === this.elapsed) return;
+    this.elapsed = next;
     if (
       slide.twoBeats === true &&
       this.beat === 0 &&
-      this.elapsed >= duration / 2
+      !this.beatAutoDone &&
+      this.elapsed >= beatDelayForSlide(slide)
     ) {
       this.beat = 1;
-      this.onEvent?.({
-        type: "beat",
-        index: this.currentIndex,
-        beat: this.beat,
-      });
-    }
-    this.autoRevealIfDue(slide, duration);
-    if (this.elapsed >= duration) {
-      this.moveTo(this.currentIndex + 1);
-      return;
+      this.beatAutoDone = true;
+      this.emitBeat();
     }
     this.emitProgress();
   }
 
-  private autoRevealIfDue(slide: Slide, duration: number): void {
-    const interaction = slide.interactive;
-    if (interaction === undefined) return;
-    if (this.completedInteractions.has(interaction.id)) return;
-    const revealAfter =
-      autoRevealMs[interaction.id] ?? Math.min(3000, duration * 0.5);
-    if (this.elapsed < revealAfter) return;
-    this.completeInteraction(interaction.id, true);
+  private emitBeat(): void {
+    this.onEvent?.({
+      type: "beat",
+      index: this.currentIndex,
+      beat: this.beat,
+    });
   }
 
   private emitProgress(): void {
@@ -298,12 +312,8 @@ export class StoryPlayer {
       this.elapsed = 0;
       this.animationSkipped = false;
       this.beat = 0;
-      this.onEvent?.({
-        type: "progress",
-        index: this.currentIndex,
-        progress: this.progress(),
-        paused: this.paused,
-      });
+      this.beatAutoDone = false;
+      this.emitProgress();
       this.onEvent?.({ type: "completed" });
       return;
     }
@@ -312,6 +322,7 @@ export class StoryPlayer {
     this.elapsed = 0;
     this.animationSkipped = false;
     this.beat = 0;
+    this.beatAutoDone = false;
     this.finished = false;
     this.haptics.impact("light");
     this.emitSlide(previous);
@@ -330,6 +341,7 @@ export class StoryPlayer {
       this.elapsed = 0;
       this.animationSkipped = false;
       this.beat = 0;
+      this.beatAutoDone = false;
       this.emitProgress();
       return;
     }
@@ -368,6 +380,7 @@ export class StoryPlayer {
     if (this.finished || this.slides.length === 0) return;
     const slide = this.current;
     if (slide === undefined) return;
+    if (this.isTerminal) return;
     if (slide.twoBeats === true) {
       this.toggleBeat();
       return;
@@ -379,20 +392,16 @@ export class StoryPlayer {
     const slide = this.current;
     if (slide === undefined || slide.twoBeats !== true) return;
     if (this.isTerminal) return;
-    const duration = Math.max(0, slide.durationMs);
+    this.beatAutoDone = true;
     if (this.beat === 0) {
       this.beat = 1;
-      this.elapsed = Math.max(this.elapsed, duration / 2);
+      this.elapsed = Math.max(this.elapsed, beatDelayForSlide(slide));
     } else {
       this.beat = 0;
       this.elapsed = 0;
     }
     this.animationSkipped = true;
-    this.onEvent?.({
-      type: "beat",
-      index: this.currentIndex,
-      beat: this.beat,
-    });
+    this.emitBeat();
     this.haptics.selectionChanged();
     this.emitProgress();
   }
@@ -400,7 +409,7 @@ export class StoryPlayer {
   answerBars(value: number): void {
     if (!Number.isFinite(value)) return;
     this.barsAnswer = value;
-    this.completeInteraction(barsInteractionId, false);
+    this.completeInteraction(barsInteractionId);
   }
 
   spinCinema(): void {
@@ -425,25 +434,23 @@ export class StoryPlayer {
     } else {
       this.moviePick = "«Случайный фильм»";
     }
-    this.completeInteraction(cinemaInteractionId, false);
+    this.completeInteraction(cinemaInteractionId);
   }
 
   flipPortrait(): void {
     this.portraitFlipped = true;
-    this.completeInteraction(portraitInteractionId, false);
+    this.completeInteraction(portraitInteractionId);
   }
 
-  completeInteraction(interactionId: string, auto: boolean): void {
+  completeInteraction(interactionId: string): void {
     const slide = this.current;
     if (slide?.interactive?.id !== interactionId) return;
     const alreadyCompleted = this.completedInteractions.has(interactionId);
-    if (alreadyCompleted && auto) return;
     if (alreadyCompleted) {
       if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
       if (interactionId === cinemaInteractionId)
         this.moviePick ??= "«Случайный фильм»";
       if (interactionId === portraitInteractionId) this.portraitFlipped = true;
-      this.resetReadPause(slide, interactionId);
       this.onEvent?.({
         type: "interaction-updated",
         slideId: slide.id,
@@ -453,61 +460,24 @@ export class StoryPlayer {
       this.emitProgress();
       return;
     }
-    if (auto) {
-      if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
-      if (interactionId === cinemaInteractionId) {
-        if (this.moviePick === null) {
-          const titles = this.rouletteTitles.filter(
-            (title) => title.trim() !== "",
-          );
-          const chosen =
-            titles.length > 0
-              ? (titles[
-                  Math.min(
-                    titles.length - 1,
-                    Math.max(0, Math.floor(this.random() * titles.length)),
-                  )
-                ] ??
-                titles[0] ??
-                "")
-              : "Случайный фильм";
-          this.moviePick = formatMovieTitle(chosen);
-        }
-      }
-      if (interactionId === portraitInteractionId) this.portraitFlipped = true;
-    } else {
-      if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
-      if (interactionId === cinemaInteractionId)
-        this.moviePick ??= "«Случайный фильм»";
-      if (interactionId === portraitInteractionId) this.portraitFlipped = true;
-      this.resetReadPause(slide, interactionId);
-    }
+    if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
+    if (interactionId === cinemaInteractionId)
+      this.moviePick ??= "«Случайный фильм»";
+    if (interactionId === portraitInteractionId) this.portraitFlipped = true;
     this.completedInteractions.add(interactionId);
     this.onEvent?.({
       type: "interaction-completed",
       slideId: slide.id,
       interactionId,
-      auto,
     });
     this.haptics.notification("success");
     this.emitProgress();
   }
 
-  private resetReadPause(slide: Slide, interactionId: string): void {
-    const slideDuration = Math.max(0, slide.durationMs);
-    const readPause = autoRevealMs[interactionId] ?? 2600;
-    if (slideDuration > 0) {
-      this.elapsed = Math.min(
-        this.elapsed,
-        Math.max(0, slideDuration - readPause),
-      );
-    }
-  }
-
   markInteractionComplete(): void {
     const interaction = this.current?.interactive;
     if (interaction === undefined) return;
-    this.completeInteraction(interaction.id, false);
+    this.completeInteraction(interaction.id);
   }
 
   handleKey(key: string): boolean {
@@ -571,14 +541,18 @@ export class StoryPlayer {
     this.currentIndex = 0;
     this.elapsed = 0;
     this.animationSkipped = false;
+    this.beatAutoDone = false;
     this.beat = 0;
+    this.barsAnswer = null;
+    this.moviePick = null;
+    this.portraitFlipped = false;
+    this.completedInteractions.clear();
     this.finished = this.slides.length === 0;
     this.onEvent?.({ type: "replayed" });
-    this.emitSlide(null);
   }
 
   pointerDown(x: number, y: number): void {
-    if (this.finished || this.slides.length === 0) return;
+    if (this.finished || this.slides.length === 0 || this.isTerminal) return;
     this.pauseReasons.add("hold");
     this.pointer = {
       startX: x,
@@ -668,27 +642,60 @@ export class StoryPlayer {
   }
 }
 
+export type GestureCancelOptions = {
+  resumeLoop: () => void;
+  canResume: () => boolean;
+};
+
+// Отмена пользовательского жеста (PER-983, ревью Astra #4): снимает паузу
+// удержания и возобновляет rAF-цикл только на видимой активной странице.
+export function cancelUserGesture(
+  player: StoryPlayer | null,
+  options: GestureCancelOptions,
+): void {
+  if (player === null) return;
+  player.pointerCancel();
+  if (options.canResume()) options.resumeLoop();
+}
+
 export function startStoryLoop(
   player: StoryPlayer,
   requestFrame: (callback: (time: number) => void) => number,
   cancelFrame: (handle: number) => void,
   maxFrameMs = 250,
+  onIdle?: () => void,
 ): () => void {
   let stopped = false;
   let last: number | null = null;
   let handle = 0;
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    cancelFrame(handle);
+  };
   const tick = (time: number): void => {
     if (stopped) return;
+    if (!player.needsFrame) {
+      stop();
+      onIdle?.();
+      return;
+    }
     if (last !== null) {
       const delta = Math.min(Math.max(0, time - last), maxFrameMs);
       player.advance(delta);
     }
     last = time;
+    if (!player.needsFrame) {
+      stop();
+      onIdle?.();
+      return;
+    }
     handle = requestFrame(tick);
   };
-  handle = requestFrame(tick);
-  return () => {
+  if (!player.needsFrame) {
     stopped = true;
-    cancelFrame(handle);
-  };
+    return () => {};
+  }
+  handle = requestFrame(tick);
+  return stop;
 }

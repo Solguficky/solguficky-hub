@@ -168,8 +168,11 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     expect(svgOf("community_auction_totals", 0)).toContain("Аукцион");
     const struck = svgOf("community_auction_totals", 1);
     expect(struck).toContain("Продано!");
+    expect(struck).toContain("22 из 23 лотов обрели хозяев.");
     expect(struck).toContain("60 089 ₽");
     expect(struck).toContain("323 ставки");
+    expect(struck).toContain("60 000 ₽");
+    expect(struck).toContain("донат 60 000 ₽ закрыт");
 
     const chat0 = svgOf("community_chat", 0);
     expect(chat0).toContain("Беглов");
@@ -333,8 +336,9 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     const coverSvg = renderSlideSvg(cover, viewFor(personal)).svg;
     const longTag =
       coverSvg.match(/<text[^>]*>Солегуфики:<\/text>/u)?.[0] ?? "";
-    expect(longTag).toContain('textLength="313"');
-    expect(longTag).toContain('lengthAdjust="spacingAndGlyphs"');
+    expect(longTag).toContain('data-cap="313"');
+    expect(longTag).not.toContain("textLength");
+    expect(longTag).not.toContain("lengthAdjust");
 
     const halloweenSvg = renderSlideSvg(halloween, viewFor(personal)).svg;
     const shortTag =
@@ -362,6 +366,7 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     expect(svg).not.toContain("inline-аватар");
     expect(svg).not.toContain("fallback инициалов");
     expect(svg).not.toContain("только в сторис");
+    expect(svg).toContain("Эти имена видишь только ты");
     expect(svg).toContain("4 общие сходки");
     expect(svg).toContain("3 общие сходки");
 
@@ -415,6 +420,67 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     assertMetricsDoNotOverlapImage(svg);
   });
 
+  it("Жанры: пятый жанр сокращён и не заходит на 16% (cap 240 справа зарезервировано 50)", () => {
+    const personal = profile(idVeteran);
+    const genres = allSlides(personal).find(
+      (entry) => entry.kind === "community_genres",
+    );
+    if (genres === undefined) throw new Error("missing genres");
+    const svg = renderSlideSvg(genres, viewFor(personal)).svg;
+    expect(svg).toContain("Электроника / синт / поп");
+    expect(svg).not.toContain("поп-ностальгия");
+    const labelTag =
+      svg.match(/<text[^>]*>Электроника \/ синт \/ поп<\/text>/u)?.[0] ?? "";
+    expect(labelTag).toContain('data-cap="240"');
+    expect(Number(attrOf(labelTag, "x"))).toBe(10);
+    expect(svg).toContain(">16%</text>");
+  });
+
+  it("Твой аукцион: ticket-only без «Ставки сделаны!» и без дубля номера билета", () => {
+    const personal = profile(idAuctionOnly);
+    personal.auction!.bidding = null;
+    personal.auction!.predictions = null;
+    personal.auction!.raffle = { ticket_number: 7, won: false };
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+    expect(svg).not.toContain("Ставки сделаны!");
+    expect((svg.match(/Билет №7/gu) ?? []).length).toBe(1);
+    expect(svg).toContain("Билет №7 — в розыгрыше");
+  });
+
+  it("Твой аукцион: реквизит Гуфена не притворяется билетом №7", () => {
+    const personal = profile(idAuctionOnly);
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+    expect(svg).not.toContain("№7");
+    expect(svg).toContain("Билет №3 — в розыгрыше");
+  });
+
+  it("Твой аукцион: плашка активного профиля короткая и не сжимается до нечитаемой", () => {
+    const personal = profile(idVeteran);
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    for (const beat of [0, 1] as const) {
+      const svg = renderSlideSvg(slide, viewFor(personal, { beat })).svg;
+      expect(svg).toMatch(/<text[^>]*>2 лота · 11 ставок<\/text>/u);
+      expect(svg).toContain('data-cap="220"');
+    }
+    const beatZero = renderSlideSvg(slide, viewFor(personal, { beat: 0 })).svg;
+    const beatOne = renderSlideSvg(slide, viewFor(personal, { beat: 1 })).svg;
+    const combined = beatZero + beatOne;
+    expect(combined).toContain("Лотов: 2 · ставок на лоты: 19");
+    expect(combined).toContain("Билет №7 — счастливый");
+    expect(combined).toContain("Собрано: 1 сет");
+  });
+
   it("personal_auction: image_asset ищется также в bidding.purchases", () => {
     const personal = profile(idAuctionOnly);
     personal.auction!.bidding!.purchases[0]!.image_asset =
@@ -462,10 +528,14 @@ function assertMetricsDoNotOverlapImage(svg: string): void {
     const size = Number(attrOf(attrs, "font-size"));
     const anchor = attrOf(attrs, "text-anchor") ?? "start";
     const textLength = attrOf(attrs, "textLength");
+    const dataCap = attrOf(attrs, "data-cap");
+    const estimated = Array.from(label).length * size * 0.62;
     const width =
       textLength !== null
         ? Number(textLength)
-        : Array.from(label).length * size * 0.62;
+        : dataCap !== null
+          ? Math.min(estimated, Number(dataCap))
+          : estimated;
     const left = anchor === "start" ? x : x - width / 2;
     const right = left + width;
     const top = y - size * 0.8;
