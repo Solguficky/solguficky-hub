@@ -75,6 +75,7 @@ type Key = {
   text: string;
   callback_data?: string;
   url?: string;
+  web_app?: { url: string };
   style?: string;
 };
 
@@ -323,6 +324,40 @@ describe("inspectCall configuration", () => {
       confirm("hide", "Скрыть", key("✔️ Да, скрыть", { style: "danger" })),
     ).toEqual(["style"]);
     expect(confirm("hide", "Скрыть", key("✔️ Да, скрыть"))).toEqual([]);
+  });
+
+  // Решение владельца 31.12.2026: синий primary точечно разрешён только
+  // сезонной web_app-кнопке Rewind; остальные цветные кнопки запрещены.
+  it("allows primary only on the seasonal Rewind web_app button", () => {
+    const rewind = (style?: string, extra: Partial<Key> = {}): Key => ({
+      text: "🎁 Распаковка 2026",
+      web_app: { url: "https://app.example.org/app/rewind/" },
+      ...(style === undefined ? {} : { style }),
+      ...extra,
+    });
+    const lint = (row: Key[]) =>
+      rulesOf("sendMessage", call("painted", "<b>Крашеный</b>", [row]));
+    expect(lint([rewind("primary")])).toEqual([]);
+    expect(lint([rewind("danger")])).toEqual(["style"]);
+    expect(lint([rewind("success")])).toEqual(["style"]);
+    expect(
+      lint([
+        {
+          text: "Другое приложение",
+          web_app: { url: "https://app.example.org/app/other/" },
+          style: "primary",
+        },
+      ]),
+    ).toEqual(["style"]);
+    expect(
+      lint([
+        {
+          text: "🎁 Распаковка 2026",
+          callback_data: "v1:nav:rewind",
+          style: "primary",
+        },
+      ]),
+    ).toEqual(["style"]);
   });
 
   // Шёпот с действиями (PER-686, PER-938): URL-кнопки без ручной «↗» —

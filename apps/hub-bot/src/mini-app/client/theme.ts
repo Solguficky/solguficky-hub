@@ -1,4 +1,5 @@
 import type { DeckOptions, Slide, SlideKind } from "./deck.js";
+import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
 
 // Чистая подключаемая граница темы и рендереров слайдов (PER-981, PER-978
 // `3C-2`): движок плеера и авторизация не знают о финальном визуале, а
@@ -34,7 +35,8 @@ export const baseDarkTheme: RewindTheme = {
     "--rw-accent-soft": "rgba(125, 211, 252, 0.16)",
     "--rw-warning": "#fbbf24",
     "--rw-radius": "20px",
-    "--rw-font": 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+    "--rw-font": "Arial, sans-serif",
+    "--rw-serif": "Georgia, serif",
     "--rw-card-bg": "#0f172a",
     "--rw-card-text": "#f8fafc",
     "--rw-card-accent": "#7dd3fc",
@@ -45,7 +47,7 @@ export const baseDarkTheme: RewindTheme = {
     foreground: "#f8fafc",
     accent: "#7dd3fc",
     muted: "#94a3b8",
-    fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
+    fontFamily: "Georgia, serif",
   },
 };
 
@@ -77,6 +79,17 @@ export type SlideRenderContext = {
   completeInteraction: () => void;
   replay: () => void;
   onShareCardChange: () => void;
+  community: CommunitySnapshot;
+  personal: PersonalSnapshot | null;
+  beat: 0 | 1;
+  barsAnswer: number | null;
+  moviePick: string | null;
+  portraitFlipped: boolean;
+  rouletteTitles: readonly string[];
+  chooseBars: (value: number) => void;
+  spinCinema: () => void;
+  flipPortrait: () => void;
+  toggleBeat: () => void;
 };
 
 export type SlideRenderer = {

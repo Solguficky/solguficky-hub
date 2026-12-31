@@ -148,15 +148,33 @@ describe("mini-app HTTP boundary", () => {
       expect(response.status).toBe(200);
       expectNoStoreAndNoCookies(response);
       expect(response.headers.get("content-security-policy")).toContain(
-        "https://telegram.org",
+        "style-src 'self'",
       );
       expect(response.headers.get("content-security-policy")).toContain(
         "img-src 'self' data:",
       );
+      expect(response.headers.get("content-security-policy")).not.toContain(
+        "blob:",
+      );
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(body).not.toContain("Солегуфики");
       expect(body).not.toContain("Алиса");
       expect(body).not.toContain("Дарья");
+      expect(body).not.toContain("personal_by_identity_id");
+      if (
+        requestPath === "/app/rewind/" ||
+        requestPath === "/app/rewind/index.html"
+      ) {
+        expect(body).toContain("<title>Солегуфики: Распаковка 2026</title>");
+        expect(body).toContain(
+          '<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+        );
+        const externalUrls = Array.from(
+          body.matchAll(/https?:\/\/[^"'\s<>]+/g),
+        ).map((match) => match[0]);
+        expect(externalUrls).toEqual([
+          "https://telegram.org/js/telegram-web-app.js",
+        ]);
+      }
     }
   });
 
@@ -167,21 +185,35 @@ describe("mini-app HTTP boundary", () => {
       "export const ready = true;\n",
     );
     await writeFile(
+      path.join(clientDir, "portrait-catalog.js"),
+      "export const portraits = true;\n",
+    );
+    await writeFile(
+      path.join(clientDir, "svg-art.js"),
+      "export const svg = true;\n",
+    );
+    await writeFile(
       path.join(clientDir, "legacy.ts"),
       "const x: number = 1;\n",
     );
     const { base, lines } = await startCaptured(grantedIdentity(), {
       clientDir,
     });
-    const response = await fetch(`${base}/app/rewind/client/main.js`);
-    const body = await response.text();
+    for (const [moduleName, expectedBody] of [
+      ["main.js", "export const ready = true;\n"],
+      ["portrait-catalog.js", "export const portraits = true;\n"],
+      ["svg-art.js", "export const svg = true;\n"],
+    ] as const) {
+      const response = await fetch(`${base}/app/rewind/client/${moduleName}`);
+      const body = await response.text();
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/javascript");
-    expectNoStoreAndNoCookies(response);
-    expect(body).toBe("export const ready = true;\n");
-    expect(body).not.toContain("Алиса");
-    expect(body).not.toContain("Солегуфики");
+      expect(response.status, moduleName).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/javascript");
+      expectNoStoreAndNoCookies(response);
+      expect(body).toBe(expectedBody);
+      expect(body).not.toContain("Алиса");
+      expect(body).not.toContain("Солегуфики");
+    }
     expect((await fetch(`${base}/app/rewind/client/..%2fmain.js`)).status).toBe(
       404,
     );

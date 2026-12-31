@@ -240,3 +240,134 @@ export function devProfileViews(snapshot: DevSnapshot): DevProfileView[] {
     edgeCase: profile.personal.edge_case,
   }));
 }
+
+// Локальный dev-переключатель профилей на синтетической фикстуре (PER-951
+// §5.3, PER-978, К-5): только синтетика, без прод-имперсонации. Профили
+// personal = null, ticket-only и 0/0 подаются пресетами переключателя, не
+// меняя фикстуру и tools/rewind/.
+export type DevProfilePreset = {
+  id: string;
+  label: string;
+  personal: PersonalSnapshot | null;
+};
+
+function withTicketOnly(base: PersonalSnapshot): PersonalSnapshot {
+  const personal = structuredClone(base);
+  personal.edge_case = "zero_activity";
+  personal.archetype = null;
+  personal.portrait_candidates = [];
+  personal.companions = [];
+  personal.memories = {
+    oprichnik_2026_08_15: false,
+    halloween_2026_10_31: false,
+    jazz_visits_count: 0,
+    dnd_2026_02_28: false,
+    murino_2026_03_01: false,
+    cottage_2026_07_18: false,
+  };
+  personal.meetups = {
+    attended_count: 0,
+    attended_meetup_ids: [],
+    by_month: [],
+    peak_month: null,
+    favorite_kinds: [],
+    unique_people_met: 0,
+    consecutive_months_streak: null,
+    full_kinds: [],
+    single_meetup_highlight: null,
+  };
+  personal.auction = {
+    roles: {
+      bidder: false,
+      buyer: false,
+      creator: false,
+      predictor_winner: false,
+      raffle_participant: true,
+      raffle_winner: false,
+      set_collector: false,
+    },
+    bidding: null,
+    creator: null,
+    predictions: null,
+    raffle: { ticket_number: 7, won: false },
+    lot_sets_collected: [],
+  };
+  return personal;
+}
+
+export function devProfilePresets(snapshot: DevSnapshot): DevProfilePreset[] {
+  const profiles = snapshot.profiles;
+  const find = (
+    predicate: (personal: PersonalSnapshot) => boolean,
+  ): PersonalSnapshot | null => {
+    const found = profiles.find((entry) => predicate(entry.personal));
+    return found === undefined ? null : structuredClone(found.personal);
+  };
+  const active =
+    find(
+      (personal) =>
+        personal.edge_case === "active" &&
+        (personal.portrait_candidates?.length ?? 0) > 1 &&
+        personal.companions.length > 0,
+    ) ?? find((personal) => personal.edge_case === "active");
+  const oneMeetup = find((personal) => personal.edge_case === "one_meetup");
+  const zero = find(
+    (personal) =>
+      personal.edge_case === "zero_activity" && personal.auction === null,
+  );
+  const auctionOnly = find((personal) => personal.edge_case === "auction_only");
+  const creatorRaw = find((personal) => personal.auction?.creator !== null);
+  const creator =
+    creatorRaw === null
+      ? null
+      : (() => {
+          const copy = structuredClone(creatorRaw);
+          if (copy.auction !== null) {
+            copy.auction.bidding = null;
+            copy.auction.roles.bidder = false;
+            copy.auction.roles.buyer = false;
+          }
+          return copy;
+        })();
+  const baseForTicket =
+    zero ??
+    find((personal) => personal.edge_case === "zero_activity") ??
+    active;
+  const presets: DevProfilePreset[] = [
+    {
+      id: "active",
+      label: "Активный · несколько портретов, напарник, воспоминания",
+      personal: active,
+    },
+    { id: "personal-null", label: "personal = null", personal: null },
+    {
+      id: "zero",
+      label: "0/0 · без личных фактов",
+      personal: zero,
+    },
+    {
+      id: "one-meetup",
+      label: "1/0 · одна встреча",
+      personal: oneMeetup,
+    },
+    {
+      id: "ticket-only",
+      label: "Только билет розыгрыша",
+      personal: baseForTicket === null ? null : withTicketOnly(baseForTicket),
+    },
+    {
+      id: "auction-only",
+      label: "Только торги",
+      personal: auctionOnly,
+    },
+    {
+      id: "creator-no-bids",
+      label: "Креатор без ставок",
+      personal: creator,
+    },
+  ];
+  return presets.filter(
+    (preset): preset is DevProfilePreset =>
+      preset.personal !== null || preset.id === "personal-null",
+  );
+}

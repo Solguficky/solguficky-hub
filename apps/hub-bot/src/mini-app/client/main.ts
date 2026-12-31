@@ -2,17 +2,16 @@ import { AppLifecycle } from "./app-lifecycle.js";
 import {
   type ClientState,
   type DevSnapshot,
+  devProfilePresets,
   devProfilesEnabled,
   devProfilesMetaName,
-  devProfileViews,
   devSnapshotPath,
-  firstDevEnvelope,
   initialAction,
   loadRewind,
   parseDevSnapshot,
   stateView,
 } from "./client-state.js";
-import { buildDeck, defaultAnimationMs, type SlideDeck } from "./deck.js";
+import { buildDeck, type SlideDeck } from "./deck.js";
 import {
   createHaptics,
   type HapticEnvironment,
@@ -25,12 +24,9 @@ import {
   StoryPlayer,
   startStoryLoop,
 } from "./player.js";
-import {
-  createBaseDefaultRegistry,
-  createDefaultRenderer,
-} from "./renderers.js";
-import type { PersonalSnapshot } from "./schema.js";
-import { createShareCardRenderer } from "./share-card-ui.js";
+import { createFinalRegistry } from "./renderers.js";
+import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
+import { createFinalCardsRenderer } from "./share-card-ui.js";
 import {
   applyTheme,
   baseDarkTheme,
@@ -80,6 +76,11 @@ function writeCompleted(ids: readonly string[]): void {
   }
 }
 
+type Envelope = {
+  community: CommunitySnapshot;
+  personal: PersonalSnapshot | null;
+};
+
 function main(): void {
   const app = byId<HTMLElement>("app");
   const stateEl = byId<HTMLElement>("state");
@@ -124,11 +125,8 @@ function main(): void {
   let stopLoop: (() => void) | null = null;
   let player: StoryPlayer | null = null;
   let deck: SlideDeck | null = null;
-  let currentEnvelope: {
-    community: Parameters<typeof buildDeck>[0]["community"];
-    personal: PersonalSnapshot | null;
-  } | null = null;
-  let registry = createBaseDefaultRegistry();
+  let currentEnvelope: Envelope | null = null;
+  let registry = createFinalRegistry();
   let pointerActive = false;
   let devSnapshotLoaded = false;
   const startLoopInternal = (): void => {
@@ -194,14 +192,19 @@ function main(): void {
     });
     progressEl.setAttribute("aria-valuenow", String(player.index + 1));
     progressEl.setAttribute("aria-valuemax", String(deck.slides.length));
+    // Удержание, скрытие вкладки и сворачивание Telegram останавливают
+    // и таймер, и CSS-анимации кадра (правило 1/2).
+    slideEl.classList.toggle("freeze", player.paused);
   };
 
   const renderSlide = (): void => {
-    if (player === null || deck === null) return;
+    if (player === null || deck === null || currentEnvelope === null) return;
     const slide = player.current;
     if (slide === undefined) return;
+    app.dataset["final"] = slide.kind === "final_cards" ? "1" : "0";
     const renderer =
-      registry.resolve(slide.kind) ?? createDefaultRenderer(slide.kind);
+      registry.resolve(slide.kind) ?? createFinalRegistry().resolve(slide.kind);
+    if (renderer === undefined) return;
     const context: SlideRenderContext = {
       container: slideEl as unknown as RenderContainer,
       theme: baseDarkTheme,
@@ -219,8 +222,29 @@ function main(): void {
       onShareCardChange: () => {
         renderSlide();
       },
+      community: currentEnvelope.community,
+      personal: currentEnvelope.personal,
+      beat: player.currentBeat,
+      barsAnswer: player.currentBarsAnswer,
+      moviePick: player.currentMoviePick,
+      portraitFlipped: player.currentPortraitFlipped,
+      rouletteTitles:
+        currentEnvelope.community.highlights.cinema.roulette_titles,
+      chooseBars: (value) => {
+        player?.answerBars(value);
+      },
+      spinCinema: () => {
+        player?.spinCinema();
+      },
+      flipPortrait: () => {
+        player?.flipPortrait();
+      },
+      toggleBeat: () => {
+        player?.toggleBeat();
+      },
     };
     slideEl.replaceChildren();
+    slideEl.classList.remove("slide--skipped");
     renderer.render(slide, context);
     slideEl.classList.toggle("slide--animate", !reducedMotion);
     renderProgress();
@@ -232,28 +256,45 @@ function main(): void {
       renderSlide();
       return;
     }
+    if (event.type === "beat") {
+      renderSlide();
+      return;
+    }
     if (event.type === "progress") {
       renderProgress();
       return;
     }
     if (event.type === "animation-skipped") {
       slideEl.classList.remove("slide--animate");
+      slideEl.classList.add("slide--skipped");
+      return;
+    }
+    if (event.type === "interaction-updated") {
+      renderSlide();
       return;
     }
     if (event.type === "interaction-completed") {
       writeCompleted(player.completedInteractionIds);
-      // Карточка сама обновляет предпросмотр и подсказку; полный ререндер
-      // оторвал бы показанную подсказку экспорта.
-      if (player.current?.kind !== "share_card") {
+      // Карточки финала сами обновляют предпросмотр и подсказку; полный
+      // ререндер оторвал бы показанную подсказку экспорта.
+      if (player.current?.kind !== "final_cards") {
         renderSlide();
       }
     }
   };
 
-  const startStory = (envelope: {
-    community: Parameters<typeof buildDeck>[0]["community"];
-    personal: PersonalSnapshot | null;
-  }): void => {
+  const registerShareCardRenderer = (envelope: Envelope): void => {
+    registry.register(
+      createFinalCardsRenderer({
+        community: envelope.community,
+        personal: envelope.personal,
+        theme: baseDarkTheme,
+        ...(telegram === undefined ? {} : { telegramWebApp: telegram }),
+      }),
+    );
+  };
+
+  const startStory = (envelope: Envelope): void => {
     stopLoop?.();
     stopLoop = null;
     currentEnvelope = envelope;
@@ -261,20 +302,14 @@ function main(): void {
       { community: envelope.community, personal: envelope.personal },
       baseDarkTheme.deck,
     );
-    registry = createBaseDefaultRegistry();
-    registry.register(
-      createShareCardRenderer({
-        community: envelope.community,
-        personal: envelope.personal,
-        theme: baseDarkTheme,
-        ...(telegram === undefined ? {} : { telegramWebApp: telegram }),
-      }),
-    );
+    registry = createFinalRegistry();
+    registerShareCardRenderer(envelope);
     player = new StoryPlayer({
       slides: deck.slides,
       haptics,
       reducedMotion,
       completedInteractions: readCompleted(),
+      rouletteTitles: envelope.community.highlights.cinema.roulette_titles,
       viewportWidth:
         slideEl.getBoundingClientRect().width || slideEl.clientWidth || 375,
       onEvent: handleEvent,
@@ -384,29 +419,24 @@ function main(): void {
 
   const renderDevProfiles = (
     snapshot: DevSnapshot,
-    selectedIdentityId?: string,
+    selectedPresetId?: string,
   ): void => {
+    const presets = devProfilePresets(snapshot);
     const label = document.createElement("label");
     label.textContent = "Dev-профиль синтетической фикстуры";
     const select = document.createElement("select");
-    const nullOption = document.createElement("option");
-    nullOption.value = "";
-    nullOption.textContent = "personal = null";
-    select.append(nullOption);
-    for (const profile of devProfileViews(snapshot)) {
+    for (const preset of presets) {
       const option = document.createElement("option");
-      option.value = profile.identityId;
-      option.textContent = `${profile.displayName} · ${profile.edgeCase}`;
+      option.value = preset.id;
+      option.textContent = preset.label;
       select.append(option);
     }
-    if (selectedIdentityId !== undefined) {
-      select.value = selectedIdentityId;
+    if (selectedPresetId !== undefined) {
+      select.value = selectedPresetId;
     }
     select.addEventListener("change", () => {
       if (currentEnvelope === null) return;
-      const chosen = snapshot.profiles.find(
-        (profile) => profile.identityId === select.value,
-      );
+      const chosen = presets.find((preset) => preset.id === select.value);
       const personal = chosen?.personal ?? null;
       startStory({
         community: currentEnvelope.community,
@@ -442,7 +472,11 @@ function main(): void {
       showState("invalid_context");
       return;
     }
-    const envelope = firstDevEnvelope(snapshot);
+    const presets = devProfilePresets(snapshot);
+    const envelope: Envelope = {
+      community: snapshot.community,
+      personal: presets[0]?.personal ?? null,
+    };
     currentEnvelope = envelope;
     devSnapshotLoaded = true;
     try {
@@ -452,7 +486,7 @@ function main(): void {
       return;
     }
     showState(envelope.personal === null ? "empty_personal" : "ready");
-    renderDevProfiles(snapshot, snapshot.profiles[0]?.identityId ?? "");
+    renderDevProfiles(snapshot, presets[0]?.id ?? "");
   };
 
   const load = async (): Promise<void> => {
@@ -501,7 +535,5 @@ function main(): void {
     showState("invalid_context");
   }
 }
-
-void defaultAnimationMs;
 
 main();

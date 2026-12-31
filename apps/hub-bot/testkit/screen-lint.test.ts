@@ -353,6 +353,60 @@ describe("inspectCall", () => {
     ]);
   });
 
+  it("allows primary only for the seasonal Rewind web_app button in the menu", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const menu = (firstRow: Key[]) =>
+      rulesOf(
+        "sendMessage",
+        screen(
+          "menu",
+          "<b>Меню</b>\n\n<b>🎁 Распаковка 2026</b>\nИтоги года.",
+          [
+            firstRow,
+            [key("Сходки"), key("Ближайшая")],
+            [key("События")],
+            [key("Настройки"), key("Помощь")],
+          ],
+        ),
+      );
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "primary",
+        },
+      ]),
+    ).toEqual([]);
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "danger",
+        },
+      ]),
+    ).toEqual(["style"]);
+    expect(
+      menu([
+        {
+          text: "Другое приложение",
+          web_app: { url: "https://app.example.org/app/other/" },
+          style: "primary",
+        },
+      ]),
+    ).toEqual(["style"]);
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          callback_data: "v1:nav:rewind",
+          style: "primary",
+        },
+      ]),
+    ).toContain("style");
+  });
+
   // Решение владельца 10 октября 2026 года: красное — только «Да»
   // необратимого подтверждения, и там оно обязательно.
   it("colours only the irreversible confirmation, and only its answer as danger", () => {

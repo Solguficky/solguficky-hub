@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type ClientState,
   clientStateForResponse,
+  devProfilePresets,
   devProfilesEnabled,
   devProfileViews,
   firstDevEnvelope,
@@ -205,6 +206,39 @@ describe("dev profiles", () => {
     expect(
       parseDevSnapshot({ community: {}, personal_by_identity_id: [] }),
     ).toBeNull();
+  });
+
+  it("строит 7 dev-пресетов синтетической фикстуры без правки tools/rewind", () => {
+    const snapshot = parseDevSnapshot(fixture);
+    expect(snapshot).not.toBeNull();
+    if (snapshot === null) return;
+    const presets = devProfilePresets(snapshot);
+    expect(presets.map((preset) => preset.id)).toEqual([
+      "active",
+      "personal-null",
+      "zero",
+      "one-meetup",
+      "ticket-only",
+      "auction-only",
+      "creator-no-bids",
+    ]);
+    expect(presets[0]?.personal?.companions.length).toBeGreaterThan(0);
+    expect(presets[0]?.personal?.portrait_candidates?.length).toBeGreaterThan(
+      1,
+    );
+    expect(presets[1]?.personal).toBeNull();
+    expect(presets[2]?.personal?.meetups.attended_count).toBe(0);
+    expect(presets[3]?.personal?.meetups.attended_count).toBe(1);
+    const ticket = presets[4]?.personal;
+    expect(ticket?.archetype).toBeNull();
+    expect(ticket?.portrait_candidates).toEqual([]);
+    expect(ticket?.auction?.raffle).toEqual({ ticket_number: 7, won: false });
+    expect(ticket?.auction?.bidding).toBeNull();
+    expect(ticket?.auction?.creator).toBeNull();
+    expect(presets[5]?.personal?.edge_case).toBe("auction_only");
+    expect(presets[6]?.personal?.auction?.creator).not.toBeNull();
+    expect(presets[6]?.personal?.auction?.bidding).toBeNull();
+    expect(presets.every((preset) => preset.label !== "")).toBe(true);
   });
 
   it("opens the synthetic dev entry without initData only when dev profiles are enabled", () => {

@@ -1,84 +1,96 @@
-import {
-  effectiveEdgeCase,
-  fallbackArchetype,
-  isOnlyFailedPredictions,
-  monthName,
-  resolveArchetype,
-  sanitizeStoryText,
-} from "./deck.js";
+import { portraitCandidatesForStory, sanitizeStoryText } from "./deck.js";
 import type {
   CommunitySnapshot,
   PersonalSnapshot,
-  ShareStatKey,
+  Portrait,
 } from "./schema.js";
 
-// Ядро итоговой карточки 9:16 (PER-981, PER-951 §5.2): строгий allowlist
-// полей и denylist приватности. Карточка строится только из перечисленных
-// безопасных значений — без личных сумм, чужих имён, @username, напарников
-// и неловких нулей; обещание на 2027 добавляется только по выбору зрителя.
-export type PledgeId =
-  | "first_meetup"
-  | "bring_friend"
-  | "host_meetup"
-  | "more_often";
+// Ядро двух независимых карточек 9:16 (PER-977 §8, PER-978): «Наш год» —
+// общая афиша с выбором фразы из чата; «Твой год» — портрет, реплика,
+// плашка и 2–3 личные цифры. Строгий allowlist приватности: ноль личных сумм,
+// ноль выручки креатора, ноль напарников и чужих имён, ноль «0 сходок»,
+// никаких обещаний на 2027.
 
-export const pledgeOptions: ReadonlyArray<{
-  id: PledgeId;
+export const releaseTitle = "Солегуфики: Распаковка 2026";
+
+export type ChatPhraseId =
+  | "ya_ne_pridu"
+  | "i_bez_nas"
+  | "do_in_advance"
+  | "top_drop";
+
+export type ChatPhrase = {
+  id: ChatPhraseId;
   label: string;
-}> = [
-  { id: "first_meetup", label: "Прийти на первую сходку 2027" },
-  { id: "bring_friend", label: "Позвать друга на сходку" },
-  { id: "host_meetup", label: "Организовать свою сходку" },
-  { id: "more_often", label: "Встречаться чаще" },
+  count: number;
+  reply: string;
+};
+
+const phraseReplies: Readonly<Record<ChatPhraseId, string>> = {
+  ya_ne_pridu: "А всё-таки собрались!",
+  i_bez_nas: "Как хорошо, что мы всё-таки вместе.",
+  do_in_advance: "Следующий год начнём пораньше.",
+  top_drop: "Столько совпадений нашёл поиск по чату.",
+};
+
+const phraseFallback: Readonly<
+  Record<ChatPhraseId, { label: string; count: number }>
+> = {
+  ya_ne_pridu: { label: "«Я не приду»", count: 36 },
+  i_bez_nas: { label: "«И без нас»", count: 33 },
+  do_in_advance: { label: "«Делай всё заранее»", count: 13 },
+  top_drop: { label: "«Топ дроп»", count: 9 },
+};
+
+export const chatPhraseOrder: readonly ChatPhraseId[] = [
+  "ya_ne_pridu",
+  "i_bez_nas",
+  "do_in_advance",
+  "top_drop",
 ];
 
-export type ShareCardStat = {
-  key: ShareStatKey;
-  label: string;
-  value: string;
-};
+export function chatPhraseOptions(community: CommunitySnapshot): ChatPhrase[] {
+  return chatPhraseOrder.map((id) => {
+    const counter = community.chat.counters.find((entry) => entry.key === id);
+    const fallback = phraseFallback[id];
+    return {
+      id,
+      label: safeCardText(counter?.label ?? fallback.label),
+      count: counter?.count ?? fallback.count,
+      reply: safeCardText(phraseReplies[id]),
+    };
+  });
+}
 
-export type ShareCardFieldOption = ShareCardStat & {
-  available: boolean;
-  defaultEnabled: boolean;
-  enabled: boolean;
-};
-
-export type ShareCardPayload = {
+export type OurYearPayload = {
+  kind: "our";
   communityTitle: string;
   year: number;
-  archetype: {
-    title: string;
-    subtitle: string;
-  } | null;
-  stats: ShareCardStat[];
-  pledge2027: {
-    id: PledgeId;
-    label: string;
-  } | null;
+  meetupsTotal: number;
+  activeMonthsCount: number;
+  consecutiveMonths: number;
+  peakMonthLine: string;
+  months: Array<{ month: number; count: number }>;
+  barsTotal: number;
+  distanceKmMin: number;
+  distanceKmMax: number;
+  tracksTotal: number;
+  filmsTotal: number;
+  auctionRevenue: string;
+  lotsSold: number;
+  lotsTotal: number;
+  bidsTotal: number;
+  phrase: ChatPhrase;
+  phrases: ChatPhrase[];
 };
 
-export type ShareCardInput = {
+export type OurYearInput = {
   community: CommunitySnapshot;
-  personal: PersonalSnapshot | null;
-  enabled?: Partial<Record<ShareStatKey, boolean>> | undefined;
-  pledge2027?: PledgeId | null | undefined;
+  phraseId?: ChatPhraseId | undefined;
 };
 
-const defaultCommunityTitle = "Солегуфики: итоги 2026";
-
-export const shareStatOrder: readonly ShareStatKey[] = [
-  "attended_count",
-  "favorite_kind",
-  "peak_month",
-  "streak",
-  "unique_people_met",
-  "auction_badge",
-  "community_meetups",
-  "community_auction",
-];
-
-const personalMoneyPattern = /\d[\d\s\u00a0]*\s*(?:₽|руб\.?|р\.?\b)/i;
+const personalMoneyPattern =
+  /\d[\d\s\u00a0]*\s*(?:₽|руб[а-яё]*\.?|р\.?\b)|\b(?:₽|руб[а-яё]*\.?)\s*\d/i;
 
 function safeCardText(value: string): string {
   return sanitizeStoryText(value)
@@ -87,249 +99,477 @@ function safeCardText(value: string): string {
     .trim();
 }
 
-function isSafePersonalCardText(
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsWholeName(loweredText: string, loweredName: string): boolean {
+  if (loweredName === "") return false;
+  return new RegExp(
+    `(?<!\\p{L})${escapeRegExp(loweredName)}(?!\\p{L})`,
+    "u",
+  ).test(loweredText);
+}
+
+function isSafePersonalText(
   text: string,
   personal: PersonalSnapshot | null,
 ): boolean {
   if (personalMoneyPattern.test(text)) return false;
   if (personal === null) return true;
   const lowered = text.toLocaleLowerCase("ru");
+  const ownName = personal.profile.display_name
+    .replace(/@[A-Za-z0-9_]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleLowerCase("ru");
+  if (containsWholeName(lowered, ownName)) return false;
   for (const companion of personal.companions) {
     const name = companion.display_name
       .replace(/@[A-Za-z0-9_]+/g, " ")
       .replace(/\s+/g, " ")
       .trim()
       .toLocaleLowerCase("ru");
-    if (name !== "" && lowered.includes(name)) return false;
+    if (containsWholeName(lowered, name)) return false;
   }
   return true;
 }
 
-function safePersonalCardText(
+function safePersonalText(
   value: string,
   personal: PersonalSnapshot | null,
 ): string | null {
   const cleaned = safeCardText(value);
   if (cleaned === "") return null;
-  return isSafePersonalCardText(cleaned, personal) ? cleaned : null;
+  return isSafePersonalText(cleaned, personal) ? cleaned : null;
 }
 
-function defaultLabels(): Record<ShareStatKey, string> {
-  return {
-    attended_count: "Сходок за год",
-    favorite_kind: "Любимый формат",
-    peak_month: "Самый активный месяц",
-    streak: "Месяцев подряд",
-    unique_people_met: "Людей рядом",
-    auction_badge: "На аукционе",
-    community_meetups: "Сходок сообщества",
-    community_auction: "Итоги аукциона",
-  };
+function communityTitleOf(community: CommunitySnapshot): string {
+  const raw = safeCardText(community.cover.working_title);
+  return raw === "" ? releaseTitle : raw;
 }
 
-function auctionBadge(personal: PersonalSnapshot | null): string | null {
-  const auction = personal?.auction ?? null;
-  if (auction === null) return null;
-  if (isOnlyFailedPredictions(auction)) return null;
-  const parts: string[] = [];
-  if (auction.creator !== null) {
-    parts.push(
-      auction.creator.lots_count > 0
-        ? `Креатор лотов: ${auction.creator.lots_count}`
-        : "Креатор лотов",
-    );
-  }
-  const bids = auction.bidding?.bids_count ?? 0;
-  const purchases = auction.bidding?.purchases.length ?? 0;
-  if (bids > 0 || purchases > 0) {
-    parts.push(bids > 0 ? `Ставок: ${bids}` : "Участник торгов");
-  }
-  const predictions = auction.predictions;
-  if (predictions !== null && predictions.guessed_count > 0) {
-    parts.push(
-      predictions.is_prophet
-        ? "Пророк Аукциона"
-        : `Угадано прогнозов: ${predictions.guessed_count}`,
-    );
-  }
-  if (auction.raffle !== null) {
-    parts.push(
-      auction.raffle.won ? "Победитель розыгрыша" : "Участник розыгрыша",
-    );
-  }
-  if (auction.lot_sets_collected.length > 0) {
-    parts.push(`Собрано сетов: ${auction.lot_sets_collected.length}`);
-  }
-  return parts.length > 0 ? parts.join(" · ") : null;
-}
-
-function computedValues(
-  community: CommunitySnapshot,
-  personal: PersonalSnapshot | null,
-): Record<ShareStatKey, { available: boolean; value: string }> {
-  const attended = personal?.meetups.attended_count ?? 0;
-  const meetups = personal?.meetups;
-  const favorite = meetups?.favorite_kinds[0];
-  const peak = meetups?.peak_month ?? null;
-  const streak = meetups?.consecutive_months_streak ?? null;
-  const uniquePeople = meetups?.unique_people_met ?? 0;
-  const badge = auctionBadge(personal);
-  const communityAuctions = community.auction;
-
-  return {
-    attended_count: {
-      available: personal !== null && attended >= 1,
-      value: String(attended),
-    },
-    favorite_kind: {
-      available: attended >= 2 && favorite !== undefined,
-      value: favorite?.label ?? "",
-    },
-    peak_month: {
-      available: attended >= 2 && peak !== null,
-      value:
-        peak === null
-          ? ""
-          : peak.count > 1
-            ? `${monthName(peak.month)} · ${peak.count}`
-            : monthName(peak.month),
-    },
-    streak: {
-      available: streak !== null && streak >= 3,
-      value: streak === null ? "" : String(streak),
-    },
-    unique_people_met: {
-      available: personal !== null && uniquePeople > 0,
-      value: String(uniquePeople),
-    },
-    auction_badge: {
-      available: badge !== null,
-      value: badge ?? "",
-    },
-    community_meetups: {
-      available: true,
-      value: `${community.meetups.total_count} сходок`,
-    },
-    community_auction: {
-      available: true,
-      value: `${communityAuctions.lots_sold} из ${communityAuctions.lots_total} лотов · ${communityAuctions.revenue_rub.toLocaleString("ru-RU")} ₽`,
-    },
-  };
-}
-
-function defaultsFromInput(
-  input: ShareCardInput,
-  values: Record<ShareStatKey, { available: boolean; value: string }>,
-): { enabled: Record<ShareStatKey, boolean> } {
-  const enabled: Record<ShareStatKey, boolean> = {
-    attended_count: false,
-    favorite_kind: false,
-    peak_month: false,
-    streak: false,
-    unique_people_met: false,
-    auction_badge: false,
-    community_meetups: false,
-    community_auction: false,
-  };
-  const zeroLike =
-    input.personal === null || input.personal.meetups.attended_count === 0;
-  if (zeroLike) {
-    enabled.community_meetups = true;
-    enabled.community_auction = true;
-  }
-  if (input.personal !== null) {
-    for (const stat of input.personal.share_card_defaults.stats) {
-      enabled[stat.key] = stat.default_enabled;
+function longestMonthStreak(
+  months: ReadonlyArray<{ month: number; count: number }>,
+): number {
+  let best = 0;
+  let current = 0;
+  for (let month = 1; month <= 12; month++) {
+    const count = months.find((entry) => entry.month === month)?.count ?? 0;
+    if (count > 0) {
+      current += 1;
+      if (current > best) best = current;
+    } else {
+      current = 0;
     }
   }
-  for (const key of shareStatOrder) {
-    enabled[key] = enabled[key] && values[key].available;
-  }
-  return { enabled };
+  return best;
 }
 
-export function buildShareCardOptions(
-  input: ShareCardInput,
-): ShareCardFieldOption[] {
-  const values = computedValues(input.community, input.personal);
-  const defaults = defaultsFromInput(input, values);
-  const labels = defaultLabels();
-  return shareStatOrder.map((key) => {
-    const available = values[key].available;
-    const defaultEnabled = defaults.enabled[key] === true;
-    const override = input.enabled?.[key];
+const monthNames = [
+  "январе",
+  "феврале",
+  "марте",
+  "апреле",
+  "мае",
+  "июне",
+  "июле",
+  "августе",
+  "сентябре",
+  "октябре",
+  "ноябре",
+  "декабре",
+] as const;
+
+export function buildOurYearPayload(input: OurYearInput): OurYearPayload {
+  const community = input.community;
+  const phrases = chatPhraseOptions(community);
+  const phrase =
+    phrases.find((option) => option.id === input.phraseId) ?? phrases[0]!;
+  const months = Array.from({ length: 12 }, (_, index) => {
+    const month = index + 1;
     return {
-      key,
-      label: labels[key],
-      value: safeCardText(values[key].value),
-      available,
-      defaultEnabled,
-      enabled:
-        available &&
-        (typeof override === "boolean" ? override : defaultEnabled),
+      month,
+      count:
+        community.meetups.by_month.find((entry) => entry.month === month)
+          ?.count ?? 0,
     };
   });
-}
-
-function resolvePledge(
-  pledge: PledgeId | null | undefined,
-): { id: PledgeId; label: string } | null {
-  if (pledge === null || pledge === undefined) return null;
-  const option = pledgeOptions.find((candidate) => candidate.id === pledge);
-  return option === undefined
-    ? null
-    : { id: option.id, label: safeCardText(option.label) };
-}
-
-export function buildShareCardPayload(input: ShareCardInput): ShareCardPayload {
-  const options = buildShareCardOptions(input);
-  const edge = effectiveEdgeCase(input.personal);
-  const fallback = fallbackArchetype(edge);
-  const resolved = resolveArchetype(input.personal, edge);
-  const safeResolvedTitle =
-    safePersonalCardText(resolved.title, input.personal) ?? fallback.title;
-  const safeResolvedSubtitle =
-    safePersonalCardText(resolved.subtitle, input.personal) ??
-    fallback.subtitle;
-  const rawTitle = input.community.cover.working_title.trim();
-  const communityTitle =
-    rawTitle === ""
-      ? defaultCommunityTitle
-      : safeCardText(rawTitle) || defaultCommunityTitle;
-  const defaultHeadline = safePersonalCardText(
-    input.personal?.share_card_defaults.headline ?? "",
-    input.personal,
+  const peak = months.reduce(
+    (best, entry) => (entry.count > best.count ? entry : best),
+    { month: 1, count: 0 },
   );
-  const zeroStartHeadline =
-    input.personal === null && edge === "zero_activity"
-      ? "Мой старт в 2027"
-      : null;
-  const headline = defaultHeadline ?? zeroStartHeadline ?? safeResolvedTitle;
+  const consecutive = longestMonthStreak(months);
+  const peakMonthLine =
+    peak.count > 0
+      ? `В ${monthNames[peak.month - 1] ?? "феврале"} — ${peak.count}`
+      : "В феврале — 4";
   return {
-    communityTitle,
+    kind: "our",
+    communityTitle: communityTitleOf(community),
     year: 2026,
-    archetype: {
-      title: headline,
-      subtitle: safeResolvedSubtitle,
-    },
-    stats: options
-      .filter((option) => option.available && option.enabled)
-      .map((option) => ({
-        key: option.key,
-        label: safeCardText(option.label),
-        value: safeCardText(option.value),
-      })),
-    pledge2027: resolvePledge(input.pledge2027),
+    meetupsTotal: community.meetups.total_count,
+    activeMonthsCount: community.meetups.active_months_count,
+    consecutiveMonths: consecutive > 0 ? consecutive : 10,
+    peakMonthLine,
+    months,
+    barsTotal: community.highlights.barhopping.bars_total,
+    distanceKmMin: community.highlights.barhopping.distance_km_min,
+    distanceKmMax: community.highlights.barhopping.distance_km_max,
+    tracksTotal: community.highlights.music.total_tracks,
+    filmsTotal: community.highlights.cinema.total_films,
+    auctionRevenue: `${community.auction.revenue_rub.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽`,
+    lotsSold: community.auction.lots_sold,
+    lotsTotal: community.auction.lots_total,
+    bidsTotal: community.auction.bids_total,
+    phrase,
+    phrases,
   };
 }
 
-export function shareCardText(payload: ShareCardPayload): string {
+export type MyYearFact = {
+  key: string;
+  value: string;
+  unit1: string;
+  unit2: string;
+  label: string;
+};
+
+export type MyYearPayload = {
+  kind: "my";
+  communityTitle: string;
+  year: number;
+  portrait: Portrait;
+  candidates: Portrait[];
+  portraitIndex: number;
+  facts: MyYearFact[];
+  availableFacts: MyYearFact[];
+};
+
+export type MyYearInput = {
+  community: CommunitySnapshot;
+  personal: PersonalSnapshot | null;
+  portraitIndex?: number | undefined;
+  factKeys?: readonly string[] | undefined;
+};
+
+function pluralizeFact(
+  value: number,
+  one: string,
+  few: string,
+  many: string,
+): string {
+  if (value % 10 === 1 && value % 100 !== 11) return one;
+  if ([2, 3, 4].includes(value % 10) && ![12, 13, 14].includes(value % 100)) {
+    return few;
+  }
+  return many;
+}
+
+function personalFacts(
+  community: CommunitySnapshot,
+  personal: PersonalSnapshot,
+): MyYearFact[] {
+  const facts: MyYearFact[] = [];
+  const push = (fact: MyYearFact): void => {
+    const value = safeCardText(fact.value);
+    const unit1 = safePersonalText(fact.unit1, personal);
+    const unit2 = safePersonalText(fact.unit2, personal);
+    const label = safePersonalText(fact.label, personal);
+    if (value === "" || unit1 === null || unit2 === null || label === null)
+      return;
+    if (facts.some((existing) => existing.key === fact.key)) return;
+    facts.push({ ...fact, value, unit1, unit2, label });
+  };
+
+  const attended = personal.meetups.attended_count;
+  if (attended >= 1) {
+    push({
+      key: "attended_count",
+      value: String(attended),
+      unit1:
+        attended === 1
+          ? "моя"
+          : [2, 3, 4].includes(attended % 10) &&
+              ![12, 13, 14].includes(attended % 100)
+            ? "мои"
+            : "моих",
+      unit2: pluralizeFact(attended, "сходка", "сходки", "сходок"),
+      label: "Сходок за год",
+    });
+  }
+
+  const favorite = personal.meetups.favorite_kinds[0];
+  if (attended >= 2 && favorite !== undefined) {
+    push({
+      key: "favorite_kind",
+      value: String(favorite.count),
+      unit1: "раз",
+      unit2: favorite.label,
+      label: "Любимый формат",
+    });
+  }
+
+  const streak = personal.meetups.consecutive_months_streak;
+  if (streak !== null && streak >= 3) {
+    push({
+      key: "streak",
+      value: String(streak),
+      unit1: pluralizeFact(streak, "месяц", "месяца", "месяцев"),
+      unit2: "подряд",
+      label: "Месяцев подряд",
+    });
+  }
+
+  const unique = personal.meetups.unique_people_met;
+  if (unique > 0) {
+    push({
+      key: "unique_people_met",
+      value: String(unique),
+      unit1: "людей",
+      unit2: "рядом",
+      label: "Людей рядом",
+    });
+  }
+
+  const jazz = personal.memories.jazz_visits_count;
+  if (jazz >= 1) {
+    push({
+      key: "jazz_visits",
+      value: String(jazz),
+      unit1: pluralizeFact(jazz, "джазовый", "джазовых", "джазовых"),
+      unit2: pluralizeFact(jazz, "вечер", "вечера", "вечеров"),
+      label: "Джазогуфики",
+    });
+  }
+
+  if (personal.memories.halloween_2026_10_31) {
+    const lectures = community.conditional_stories.halloween.lectures.length;
+    if (lectures > 0) {
+      push({
+        key: "halloween_lectures",
+        value: String(lectures),
+        unit1: pluralizeFact(lectures, "доклад", "доклада", "докладов"),
+        unit2: "за вечер",
+        label: "Доклады Хэллоуина",
+      });
+    }
+    const films = community.highlights.cinema.by_event.halloween;
+    if (films > 0) {
+      push({
+        key: "halloween_films",
+        value: String(films),
+        unit1: "фильмов",
+        unit2: "в заявках",
+        label: "Кинорулетка",
+      });
+    }
+  }
+
+  const auction = personal.auction;
+  if (auction !== null && !isOnlyFailed(auction)) {
+    const bids = auction.bidding?.bids_count ?? 0;
+    if (bids > 0) {
+      push({
+        key: "auction_bids",
+        value: String(bids),
+        unit1: pluralizeFact(bids, "моя", "мои", "моих"),
+        unit2: pluralizeFact(bids, "ставка", "ставки", "ставок"),
+        label: "Ставки на аукционе",
+      });
+    }
+    const purchases = auction.bidding?.purchases.length ?? 0;
+    if (purchases > 0) {
+      push({
+        key: "auction_purchases",
+        value: String(purchases),
+        unit1: purchases === 1 ? "купленный" : "купленных",
+        unit2: pluralizeFact(purchases, "лот", "лота", "лотов"),
+        label: "Покупки на аукционе",
+      });
+    }
+    if (auction.creator !== null && auction.creator.lots_count > 0) {
+      const lots = auction.creator.lots_count;
+      push({
+        key: "creator_lots",
+        value: String(lots),
+        unit1: pluralizeFact(lots, "мой", "моих", "моих"),
+        unit2: pluralizeFact(lots, "лот", "лота", "лотов"),
+        label: "Авторские лоты",
+      });
+      const onLots = auction.creator.bids_count;
+      if (onLots > 0) {
+        push({
+          key: "creator_bids",
+          value: String(onLots),
+          unit1: "ставок на",
+          unit2: "мои лоты",
+          label: "Ставки на мои лоты",
+        });
+      }
+    }
+    const predictions = auction.predictions;
+    if (predictions !== null && predictions.guessed_count > 0) {
+      const hits = predictions.guessed_count;
+      push({
+        key: "predictions_guessed",
+        value: String(hits),
+        unit1: hits === 1 ? "точный" : "точных",
+        unit2: pluralizeFact(hits, "прогноз", "прогноза", "прогнозов"),
+        label: "Точные прогнозы",
+      });
+    }
+    if (auction.lot_sets_collected.length > 0) {
+      const sets = auction.lot_sets_collected.length;
+      push({
+        key: "lot_sets",
+        value: String(sets),
+        unit1: "собранных",
+        unit2: pluralizeFact(sets, "сет", "сета", "сетов"),
+        label: "Собранные сеты",
+      });
+    }
+    if (auction.raffle?.won === true) {
+      push({
+        key: "raffle_won",
+        value: "1",
+        unit1: "приз",
+        unit2: "розыгрыша",
+        label: "Розыгрыш",
+      });
+    }
+  }
+
+  return facts;
+}
+
+function isOnlyFailed(
+  auction: NonNullable<PersonalSnapshot["auction"]>,
+): boolean {
+  const bids = auction.bidding?.bids_count ?? 0;
+  const purchases = auction.bidding?.purchases.length ?? 0;
+  const guessed = auction.predictions?.guessed_count ?? 0;
+  return (
+    bids === 0 &&
+    purchases === 0 &&
+    auction.creator === null &&
+    auction.raffle === null &&
+    auction.lot_sets_collected.length === 0 &&
+    guessed === 0
+  );
+}
+
+function safePortrait(
+  candidate: Portrait,
+  personal: PersonalSnapshot,
+): Portrait | null {
+  const title = safePersonalText(candidate.title, personal);
+  const subtitle = safePersonalText(candidate.subtitle, personal);
+  const tag = safePersonalText(candidate.tag, personal);
+  if (title === null || subtitle === null || tag === null) return null;
+  return { ...candidate, title, subtitle, tag };
+}
+
+// «Твой год» скрывается целиком при 0/0, personal = null и «только билет
+// розыгрыша»: без подходящего портрета карточка не собирается.
+export function buildMyYearPayload(input: MyYearInput): MyYearPayload | null {
+  const personal = input.personal;
+  if (personal === null) return null;
+  const rawCandidates = portraitCandidatesForStory(personal);
+  const candidates: Portrait[] = [];
+  for (const candidate of rawCandidates) {
+    const safe = safePortrait(candidate, personal);
+    if (safe !== null) candidates.push(safe);
+  }
+  const portrait = candidates[0];
+  if (portrait === undefined) return null;
+  const requested =
+    typeof input.portraitIndex === "number" &&
+    Number.isFinite(input.portraitIndex)
+      ? Math.floor(input.portraitIndex)
+      : 0;
+  const portraitIndex = Math.min(Math.max(0, requested), candidates.length - 1);
+  const availableFacts = personalFacts(input.community, personal);
+  if (availableFacts.length === 0) return null;
+  const priority = [
+    "attended_count",
+    "creator_lots",
+    "creator_bids",
+    "auction_bids",
+    "predictions_guessed",
+    "jazz_visits",
+    "auction_purchases",
+    "lot_sets",
+    "raffle_won",
+    "halloween_lectures",
+    "halloween_films",
+    "streak",
+    "favorite_kind",
+    "unique_people_met",
+  ];
+  const defaultKeys = [...availableFacts]
+    .sort(
+      (left, right) => priority.indexOf(left.key) - priority.indexOf(right.key),
+    )
+    .slice(0, 3)
+    .map((fact) => fact.key);
+  const requestedKeys =
+    input.factKeys === undefined ? defaultKeys : [...input.factKeys];
+  const facts: MyYearFact[] = [];
+  for (const key of requestedKeys) {
+    const fact = availableFacts.find((candidate) => candidate.key === key);
+    if (
+      fact !== undefined &&
+      !facts.some((existing) => existing.key === fact.key)
+    ) {
+      facts.push(fact);
+    }
+    if (facts.length >= 3) break;
+  }
+  if (facts.length === 0) facts.push(availableFacts[0]!);
+  return {
+    kind: "my",
+    communityTitle: communityTitleOf(input.community),
+    year: 2026,
+    portrait: candidates[portraitIndex] ?? portrait,
+    candidates,
+    portraitIndex,
+    facts,
+    availableFacts,
+  };
+}
+
+export function shareCardText(payload: OurYearPayload | MyYearPayload): string {
+  if (payload.kind === "our") {
+    return [
+      payload.communityTitle,
+      `${payload.year}`,
+      "Наш год",
+      `${payload.meetupsTotal} сходок`,
+      `${payload.consecutiveMonths} месяцев подряд`,
+      payload.peakMonthLine,
+      `${payload.barsTotal} баров`,
+      `${payload.tracksTotal} трека`,
+      `${payload.filmsTotal} фильма`,
+      payload.auctionRevenue,
+      `${payload.lotsSold} лота продано`,
+      `${payload.bidsTotal} ставки`,
+      `В чате ${payload.phrase.label} × ${payload.phrase.count}`,
+      payload.phrase.reply,
+    ].join("\n");
+  }
   return [
     payload.communityTitle,
     `${payload.year}`,
-    payload.archetype?.title ?? "",
-    payload.archetype?.subtitle ?? "",
-    ...payload.stats.flatMap((stat) => [stat.label, stat.value]),
-    payload.pledge2027?.label ?? "",
+    "Твой год",
+    payload.portrait.title,
+    payload.portrait.subtitle,
+    payload.portrait.tag,
+    ...payload.facts.flatMap((fact) => [
+      fact.value,
+      fact.unit1,
+      fact.unit2,
+      fact.label,
+    ]),
   ].join("\n");
 }

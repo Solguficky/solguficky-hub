@@ -73,6 +73,7 @@ function rows(screen: ReturnType<typeof menuScreen>): {
   text: string;
   data?: string;
   webApp?: string;
+  style?: string;
 }[][] {
   return screen.keyboard.inline_keyboard.map((row) =>
     row.map((button) => ({
@@ -80,6 +81,9 @@ function rows(screen: ReturnType<typeof menuScreen>): {
       ...("callback_data" in button ? { data: button.callback_data } : {}),
       ...("web_app" in button && button.web_app !== undefined
         ? { webApp: button.web_app.url }
+        : {}),
+      ...("style" in button && button.style !== undefined
+        ? { style: button.style }
         : {}),
     })),
   );
@@ -416,7 +420,7 @@ describe("menuScreen", () => {
       /^<b>Меню<\/b>\n\n<b>🎁 Распаковка 2026<\/b>\nИтоги года: собрали главное за 2026 год сообщества/,
     );
     expect(rows(memberScreen)).toEqual([
-      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [{ text: "🎁 Распаковка 2026", webApp: url, style: "primary" }],
       [
         { text: "Сходки", data: "v1:nav:hub" },
         { text: "Ближайшая", data: "v1:nav:next" },
@@ -428,7 +432,7 @@ describe("menuScreen", () => {
       ],
     ]);
     expect(rows(menuScreen(admin, withEvents))).toEqual([
-      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [{ text: "🎁 Распаковка 2026", webApp: url, style: "primary" }],
       [
         { text: "Сходки", data: "v1:nav:hub" },
         { text: "Ближайшая", data: "v1:nav:next" },
@@ -483,7 +487,7 @@ describe("menuScreen", () => {
       "<b>🎁 Распаковка 2026</b>\n\nИтоги года: собрали главное за 2026 год сообщества — твои сходки, аукцион и рекорды.",
     );
     expect(rows(screen)).toEqual([
-      [{ text: "🎁 Распаковка 2026", webApp: url }],
+      [{ text: "🎁 Распаковка 2026", webApp: url, style: "primary" }],
       [{ text: "‹ Меню", data: "v1:nav:start" }],
     ]);
   });
