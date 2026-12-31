@@ -166,7 +166,7 @@ describe("mini-app HTTP boundary", () => {
       ) {
         expect(body).toContain("<title>Солегуфики: Распаковка 2026</title>");
         expect(body).toContain(
-          '<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+          '<script async src="https://telegram.org/js/telegram-web-app.js"></script>',
         );
         const externalUrls = Array.from(
           body.matchAll(/https?:\/\/[^"'\s<>]+/g),

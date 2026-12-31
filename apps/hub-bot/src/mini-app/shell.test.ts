@@ -51,7 +51,7 @@ describe("shell", () => {
     expect(shellCsp).not.toContain("blob:");
     expect(shellCsp).toContain("script-src 'self' https://telegram.org");
     expect(shellHtml).toContain(
-      '<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+      '<script async src="https://telegram.org/js/telegram-web-app.js"></script>',
     );
     expect(shellHtml.indexOf("telegram-web-app.js")).toBeLessThan(
       shellHtml.indexOf('<script type="module" src="/app/rewind/app.js">'),
