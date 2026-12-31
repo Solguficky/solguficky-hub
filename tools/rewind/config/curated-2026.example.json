@@ -1,0 +1,265 @@
+{
+  "year": 2026,
+  "frozen_at": "2026-12-30",
+  "auction_id": "01940000-0000-5000-8000-000000000099",
+  "meetup_annotations": {
+    "01940000-0000-7000-8000-000000000001": {
+      "kind_slug": "quiz",
+      "kind_label": "Квизы",
+      "tags": ["quiz"],
+      "public_title_override": "Квиз 300к1"
+    },
+    "01940000-0000-7000-8000-000000000002": {
+      "kind_slug": "jazz",
+      "kind_label": "Джазогуфики",
+      "tags": ["jazz", "music", "dress_code"],
+      "public_title_override": "Джаз #1"
+    },
+    "01940000-0000-7000-8000-000000000003": {
+      "kind_slug": "concert",
+      "kind_label": "Концерты",
+      "tags": ["concert", "music"],
+      "public_title_override": "Порез на собаке"
+    },
+    "01940000-0000-7000-8000-000000000004": {
+      "kind_slug": "outdoors",
+      "kind_label": "Выезды на природу",
+      "tags": ["outdoors", "lighthouse", "walk"],
+      "public_title_override": "Маякогуфики"
+    },
+    "01940000-0000-7000-8000-000000000005": {
+      "kind_slug": "concert",
+      "kind_label": "Концерты",
+      "tags": ["concert", "music"],
+      "public_title_override": "Lithum"
+    },
+    "01940000-0000-7000-8000-000000000006": {
+      "kind_slug": "",
+      "kind_label": "",
+      "tags": ["dnd", "tabletop", "rare"],
+      "public_title_override": "D&D"
+    },
+    "01940000-0000-7000-8000-000000000007": {
+      "kind_slug": "murino",
+      "kind_label": "Муринская сходка",
+      "tags": ["murino", "home"],
+      "public_title_override": "Мурино"
+    },
+    "01940000-0000-7000-8000-000000000008": {
+      "kind_slug": "book_club",
+      "kind_label": "Книжный клуб",
+      "tags": ["books"],
+      "public_title_override": "Книжный клуб #1"
+    },
+    "01940000-0000-7000-8000-000000000009": {
+      "kind_slug": "quiz",
+      "kind_label": "Квизы",
+      "tags": ["quiz", "gaming_quiz"],
+      "public_title_override": "Игровой квиз #1"
+    },
+    "01940000-0000-7000-8000-000000000010": {
+      "kind_slug": "barhopping",
+      "kind_label": "Бархоппинг",
+      "tags": ["barhopping", "bars_spring"],
+      "public_title_override": "Бархоппинг #1 (весна)"
+    },
+    "01940000-0000-7000-8000-000000000011": {
+      "kind_slug": "",
+      "kind_label": "",
+      "tags": ["garagesale", "swap", "home"],
+      "public_title_override": "Гаражсейл"
+    },
+    "01940000-0000-7000-8000-000000000012": {
+      "kind_slug": "",
+      "kind_label": "",
+      "tags": ["guest_visit", "informal"],
+      "public_title_override": "Сходка 21.06"
+    },
+    "01940000-0000-7000-8000-000000000013": {
+      "kind_slug": "seasonal",
+      "kind_label": "Сезонная сходка",
+      "tags": ["seasonal", "summer", "cottage", "outdoors", "cinema"],
+      "public_title_override": "Коттедж"
+    },
+    "01940000-0000-7000-8000-000000000014": {
+      "kind_slug": "quiz",
+      "kind_label": "Квизы",
+      "tags": ["quiz", "gaming_quiz"],
+      "public_title_override": "Игровой квиз #2"
+    },
+    "01940000-0000-7000-8000-000000000015": {
+      "kind_slug": "book_club",
+      "kind_label": "Книжный клуб",
+      "tags": ["books"],
+      "public_title_override": "Книжный клуб #2"
+    },
+    "01940000-0000-7000-8000-000000000016": {
+      "kind_slug": "jazz",
+      "kind_label": "Джазогуфики",
+      "tags": ["jazz", "music", "dress_code"],
+      "public_title_override": "Джаз #2"
+    },
+    "01940000-0000-7000-8000-000000000017": {
+      "kind_slug": "outdoors",
+      "kind_label": "Выезды на природу",
+      "tags": ["outdoors", "forest"],
+      "public_title_override": "Лесогуфики"
+    },
+    "01940000-0000-7000-8000-000000000018": {
+      "kind_slug": "barhopping",
+      "kind_label": "Бархоппинг",
+      "tags": ["barhopping", "bars_autumn"],
+      "public_title_override": "Бархоппинг #2 (осень)"
+    },
+    "01940000-0000-7000-8000-000000000019": {
+      "kind_slug": "seasonal",
+      "kind_label": "Сезонная сходка",
+      "tags": [
+        "seasonal",
+        "autumn",
+        "halloween",
+        "cinema",
+        "lecture",
+        "auction_final"
+      ],
+      "public_title_override": "Хэллоуин"
+    },
+    "01940000-0000-7000-8000-000000000020": {
+      "kind_slug": "",
+      "kind_label": "",
+      "tags": ["winter", "new_year", "stream", "cinema"],
+      "public_title_override": "Новогодняя мини-сходка / стрим"
+    }
+  },
+  "lot_creators": {
+    "01940000-0000-7000-8000-000000000101": "0190c0de-0000-7000-8000-000000000001",
+    "01940000-0000-7000-8000-000000000102": "0190c0de-0000-7000-8000-000000000001",
+    "01940000-0000-7000-8000-000000000103": "0190c0de-0000-7000-8000-000000000002"
+  },
+  "lot_image_assets": {
+    "01940000-0000-7000-8000-000000000101": "/app/rewind/assets/lot-01.webp"
+  },
+  "display_name_overrides": {
+    "0190c0de-0000-7000-8000-000000000001": "Алиса",
+    "0190c0de-0000-7000-8000-000000000002": "Борис",
+    "0190c0de-0000-7000-8000-000000000003": "Вера",
+    "0190c0de-0000-7000-8000-000000000004": "Глеб",
+    "0190c0de-0000-7000-8000-000000000005": "Дина",
+    "0190c0de-0000-7000-8000-000000000006": "Егор",
+    "0190c0de-0000-7000-8000-000000000007": "Женя",
+    "0190c0de-0000-7000-8000-000000000008": "Зоя",
+    "0190c0de-0000-7000-8000-000000000009": "Ира"
+  },
+  "archetype_overrides": {
+    "0190c0de-0000-7000-8000-000000000006": {
+      "code": "special_season_keeper",
+      "title": "Хранитель сезонов",
+      "subtitle": "Специальный типаж из ручной редактуры",
+      "accent_slug": "seasonal"
+    }
+  },
+  "avatars": {
+    "enabled": true,
+    "max_bytes_per_avatar": 16384,
+    "max_total_snapshot_bytes": 1000000
+  },
+  "curated_facts": {
+    "cover_working_title": "Солегуфики: итоги 2026",
+    "donation_goal_rub": 60000,
+    "featured_lot_ids": [
+      "01940000-0000-7000-8000-000000000101",
+      "01940000-0000-7000-8000-000000000102"
+    ],
+    "highlights": {
+      "barhopping": {
+        "events_count": 2,
+        "bars_total": 15,
+        "bars_spring": 8,
+        "bars_autumn": 7,
+        "distance_km_min": 7.6,
+        "distance_km_max": 10.9
+      },
+      "cinema": {
+        "total_films": 24,
+        "by_event": { "cottage": 10, "halloween": 8, "new_year_stream": 6 },
+        "roulette_titles": ["Пример фильма 1", "Пример фильма 2"]
+      },
+      "music": {
+        "total_tracks": 93,
+        "unique_tracks": 92,
+        "playlists": { "cottage": 55, "halloween": 38 },
+        "top_artists": [
+          { "name": "Enter Shikari", "count": 6 },
+          { "name": "Ходьба", "count": 5 },
+          { "name": "BETWEEN FRIENDS", "count": 5 },
+          { "name": "Misfits", "count": 3 }
+        ],
+        "crossover_track": "ALESTORM — P.A.R.T.Y.",
+        "crossover_artists": ["ALESTORM", "RUMAHOY"],
+        "genres_overall": [
+          { "label": "Рок / панк / метал", "count": 23, "share_pct": 25 },
+          { "label": "Инди и альт-поп", "count": 17, "share_pct": 18 },
+          { "label": "Мемы и мэшапы", "count": 16, "share_pct": 17 },
+          { "label": "Игровые и аниме-OST", "count": 15, "share_pct": 16 },
+          {
+            "label": "Электроника / синт / поп-ностальгия",
+            "count": 15,
+            "share_pct": 16
+          },
+          { "label": "Японская сцена", "count": 7, "share_pct": 8 }
+        ],
+        "genres_by_playlist": null
+      },
+      "quizzes": {
+        "team_name": "Где Стрим, Гуфовский?",
+        "games_count": 2,
+        "awards_note": null
+      },
+      "secret_santa": {
+        "participants_count": 9
+      }
+    },
+    "chat": {
+      "counters": [
+        { "key": "beglov", "label": "Беглов", "count": 39, "note": null },
+        {
+          "key": "ya_ne_pridu",
+          "label": "«Я не приду»",
+          "count": 36,
+          "note": "упоминаний в чате"
+        },
+        {
+          "key": "i_bez_nas",
+          "label": "«И без нас»",
+          "count": 33,
+          "note": null
+        }
+      ],
+      "dates_rhetorical": {
+        "question": "Существуют ли свидания?",
+        "answer": "Узнаем в следующем году"
+      },
+      "do_in_advance_note": null
+    },
+    "conditional_stories": {
+      "oprichnik_goyda": {
+        "chat_mentions": 14,
+        "book_mentions": 36
+      },
+      "halloween": {
+        "duration_hours": 20,
+        "lectures": [
+          "Биология",
+          "Чат-боты и ИИ",
+          "История аукционов",
+          "Аналоговый VHS-хоррор"
+        ],
+        "food_story": "Заказали пироги — не приехали — заказали пиццу — приехало всё"
+      },
+      "dnd": {
+        "players_count": 6,
+        "has_gm": true
+      }
+    }
+  }
+}

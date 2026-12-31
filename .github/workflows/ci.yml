@@ -28,6 +28,7 @@ jobs:
       community-site-api: ${{ steps.filter.outputs.community-site-api }}
       bot-console: ${{ steps.filter.outputs.bot-console }}
       auction-seed: ${{ steps.filter.outputs.auction-seed }}
+      rewind: ${{ steps.filter.outputs.rewind }}
       auction: ${{ steps.filter.outputs.auction }}
       achievements: ${{ steps.filter.outputs.achievements }}
       contour: ${{ steps.filter.outputs.contour }}
@@ -112,6 +113,12 @@ jobs:
               - 'tools/auction-seed/**'
               - 'apps/hub-bot/**'
               - 'contracts/proto/**'
+              - 'justfile'
+              - '.github/workflows/ci.yml'
+            # Генератор снимка Rewind 2026 — самостоятельная единица без
+            # зависимостей от пакета ботов; его L0 не требует БД и сети.
+            rewind:
+              - 'tools/rewind/**'
               - 'justfile'
               - '.github/workflows/ci.yml'
             apphost:
@@ -574,6 +581,33 @@ jobs:
         working-directory: tools/auction-seed
       - run: npm test
         working-directory: tools/auction-seed
+
+  # Генератор снимка Rewind 2026: своя установка, typecheck, lint и L0 на
+  # синтетической фикстуре. PostgreSQL, Docker и сеть джобе не нужны.
+  rewind:
+    needs: changes
+    if: >-
+      ${{ !cancelled()
+      && (needs.changes.outputs.rewind == 'true'
+      || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: tools/rewind/package-lock.json
+      - run: npm ci
+        working-directory: tools/rewind
+      - run: npm run typecheck
+        working-directory: tools/rewind
+      - run: npm run lint
+        working-directory: tools/rewind
+      - run: npm test
+        working-directory: tools/rewind
 
   auction:
     needs: changes

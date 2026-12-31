@@ -1,0 +1,112 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { runCli } from "../src/cli.js";
+import {
+  buildFramePlan,
+  buildMatrix,
+  formatMatrixText,
+} from "../src/matrix.js";
+import { parseSnapshot } from "../src/snapshot.js";
+import { identityIds } from "./support/synthetic.js";
+
+const fixturePath = fileURLToPath(
+  new URL("../fixtures/snapshot.synthetic.json", import.meta.url),
+);
+
+async function loadFixture() {
+  const parsed = parseSnapshot(await readFile(fixturePath, "utf8"));
+  if (!parsed.ok) throw new Error(parsed.error);
+  return parsed.snapshot;
+}
+
+describe("локальная диагностическая матрица (К-5)", () => {
+  it("считает распределение 0 / 1 / 2+ по сходкам и аукциону и краевые случаи", async () => {
+    const snapshot = await loadFixture();
+    const report = buildMatrix(snapshot);
+    expect(report.distribution).toEqual({
+      total_participants: 9,
+      meetups: { zero: 4, one: 1, many: 4 },
+      auction: { none: 5, present: 4 },
+      edge_cases: {
+        zero_activity: 3,
+        one_meetup: 1,
+        auction_only: 1,
+        active: 4,
+      },
+    });
+    expect(report.participants).toHaveLength(9);
+    for (const row of report.participants) {
+      expect(row.frame_count).toBe(row.frames.length);
+      expect(row.estimated_duration_seconds).toBe(
+        row.frames.reduce((sum, frame) => sum + frame.duration_seconds, 0),
+      );
+      expect(row.estimated_duration_seconds).toBeGreaterThan(0);
+      expect(row.frames.map((frame) => frame.id)).toContain("cover");
+      expect(row.frames.map((frame) => frame.id)).toContain("share_card");
+    }
+  });
+
+  it("обезличена: в отчёте нет identity_id, имён, аватаров и денег", async () => {
+    const snapshot = await loadFixture();
+    const report = buildMatrix(snapshot);
+    const json = JSON.stringify(report);
+    for (const id of Object.values(identityIds)) {
+      expect(json).not.toContain(id);
+    }
+    expect(json).not.toContain("Алиса");
+    expect(json).not.toContain("Борис");
+    expect(json).not.toContain("Безмолвный пациент");
+    expect(json).not.toContain("data:image");
+    for (const row of report.participants) {
+      expect(row.participant).toMatch(/^P-[0-9a-f]{8}$/);
+    }
+    expect(formatMatrixText(report)).toContain("сходки 0/1/2+: 4/1/4");
+  });
+
+  it("план кадров учитывает условные воспоминания и личные ветки", async () => {
+    const snapshot = await loadFixture();
+    const alice = Object.values(snapshot.personal_by_identity_id).find(
+      (personal) => personal.profile.display_name === "Алиса",
+    )!;
+    const frames = buildFramePlan(alice);
+    const ids = frames.map((frame) => frame.id);
+    expect(ids).toContain("memory_oprichnik");
+    expect(ids).toContain("memory_halloween");
+    expect(ids).toContain("memory_jazz");
+    expect(ids).not.toContain("memory_dnd");
+    expect(ids).toContain("memory_murino");
+    expect(ids).toContain("companions");
+    expect(ids).toContain("auction_personal");
+    expect(ids).toContain("streak");
+    expect(ids).toContain("full_kinds");
+    const zero = buildFramePlan(null);
+    expect(zero.map((frame) => frame.id)).toContain("invitation_2027");
+    expect(zero.map((frame) => frame.id)).not.toContain("companions");
+  });
+
+  it("CLI matrix и diagnose печатают отчёт и JSON", async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = await runCli(["matrix", "--snapshot", fixturePath], {
+      stdout: (text) => out.push(text),
+      stderr: (text) => err.push(text),
+    });
+    expect(code).toBe(0);
+    expect(err).toEqual([]);
+    expect(out.join("")).toContain("Всего профилей: 9");
+    const jsonOut: string[] = [];
+    const jsonCode = await runCli(
+      ["diagnose", "--snapshot", fixturePath, "--json"],
+      {
+        stdout: (text) => jsonOut.push(text),
+        stderr: (text) => err.push(text),
+      },
+    );
+    expect(jsonCode).toBe(0);
+    const parsed: unknown = JSON.parse(jsonOut.join(""));
+    expect(parsed).toMatchObject({
+      distribution: { total_participants: 9 },
+    });
+  });
+});
