@@ -4,6 +4,7 @@ import {
   type SlideKind,
   slideKinds,
 } from "./deck.js";
+import { fitLabels } from "./fit-labels.js";
 import { renderSlideSvg, type SlideRenderView } from "./svg-art.js";
 import {
   createRendererRegistry,
@@ -11,6 +12,8 @@ import {
   type SlideRenderer,
   type SlideRendererRegistry,
 } from "./theme.js";
+
+export { fitLabels } from "./fit-labels.js";
 
 // Финальные DOM-рендереры слайдов Rewind 2026 (PER-977/PER-978): SVG-канон
 // без inline style="..." и неблокирующие оверлеи интерактивов.
@@ -44,7 +47,9 @@ export function renderFinalSlide(
   const rendered = renderSlideSvg(slide, viewFor(slide, context));
   const scene = make("div", `scene scene--${rendered.tone.toLowerCase()}`);
   scene.dataset["slideId"] = slide.id;
+  context.container.replaceChildren(scene);
   scene.innerHTML = rendered.svg;
+  fitLabels(scene);
 
   if (rendered.overlay !== null) {
     const overlay = rendered.overlay;
@@ -90,8 +95,6 @@ export function renderFinalSlide(
       scene.append(hot);
     }
   }
-
-  context.container.replaceChildren(scene);
 }
 
 export function createFinalRenderer(kind: SlideKind): SlideRenderer {

@@ -201,6 +201,7 @@ function main(): void {
     if (player === null || deck === null || currentEnvelope === null) return;
     const slide = player.current;
     if (slide === undefined) return;
+    app.dataset["final"] = slide.kind === "final_cards" ? "1" : "0";
     const renderer =
       registry.resolve(slide.kind) ?? createFinalRegistry().resolve(slide.kind);
     if (renderer === undefined) return;
@@ -243,6 +244,7 @@ function main(): void {
       },
     };
     slideEl.replaceChildren();
+    slideEl.classList.remove("slide--skipped");
     renderer.render(slide, context);
     slideEl.classList.toggle("slide--animate", !reducedMotion);
     renderProgress();
@@ -264,6 +266,11 @@ function main(): void {
     }
     if (event.type === "animation-skipped") {
       slideEl.classList.remove("slide--animate");
+      slideEl.classList.add("slide--skipped");
+      return;
+    }
+    if (event.type === "interaction-updated") {
+      renderSlide();
       return;
     }
     if (event.type === "interaction-completed") {

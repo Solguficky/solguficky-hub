@@ -309,4 +309,101 @@ describe("карточка «Твой год»", () => {
     expect(serialized).not.toContain("@");
     expect(serialized.toLowerCase()).not.toContain("пациент");
   });
+
+  it("allowlist имён работает по границам букв Unicode: короткие имена не режут канонические тексты", () => {
+    const allowed = profile(idVeteran);
+    allowed.profile.display_name = "Ира";
+    allowed.companions = [
+      {
+        display_name: "Кот",
+        initials: "К",
+        shared_meetups: 2,
+        avatar_data_url: null,
+      },
+    ];
+    allowed.archetype!.title = "Собиратель лотов";
+    allowed.archetype!.subtitle = "Книги — от корки до корки";
+    allowed.archetype!.tag = "Коттедж · Хэллоуин";
+    allowed.portrait_candidates = [allowed.archetype!];
+
+    const payload = buildMyYearPayload({
+      community: fixture.community,
+      personal: allowed,
+    });
+    expect(payload).not.toBeNull();
+    expect(payload?.portrait.title).toBe("Собиратель лотов");
+    expect(payload?.portrait.tag).toBe("Коттедж · Хэллоуин");
+
+    const ownNameLeak = profile(idVeteran);
+    ownNameLeak.profile.display_name = "Ира";
+    ownNameLeak.companions = allowed.companions;
+    ownNameLeak.archetype!.title = "Собиратель лотов";
+    ownNameLeak.archetype!.subtitle = "Привет, Ира!";
+    ownNameLeak.archetype!.tag = "Коттедж · Хэллоуин";
+    ownNameLeak.portrait_candidates = [ownNameLeak.archetype!];
+    expect(
+      buildMyYearPayload({
+        community: fixture.community,
+        personal: ownNameLeak,
+      }),
+    ).toBeNull();
+
+    const companionLeak = profile(idVeteran);
+    companionLeak.profile.display_name = "Ира";
+    companionLeak.companions = allowed.companions;
+    companionLeak.archetype!.title = "Собиратель лотов";
+    companionLeak.archetype!.subtitle = "Книги — от корки до корки";
+    companionLeak.archetype!.tag = "Кот";
+    companionLeak.portrait_candidates = [companionLeak.archetype!];
+    expect(
+      buildMyYearPayload({
+        community: fixture.community,
+        personal: companionLeak,
+      }),
+    ).toBeNull();
+  });
+
+  it("склоняет личные цифры: streak=3, bids=1 и bids=2", () => {
+    const streakPersonal = profile(idVeteran);
+    streakPersonal.meetups.consecutive_months_streak = 3;
+    const streakPayload = buildMyYearPayload({
+      community: fixture.community,
+      personal: streakPersonal,
+      factKeys: ["streak"],
+    });
+    expect(streakPayload?.facts[0]).toMatchObject({
+      key: "streak",
+      value: "3",
+      unit1: "месяца",
+      unit2: "подряд",
+    });
+
+    const oneBid = profile(idAuctionOnly);
+    oneBid.auction!.bidding!.bids_count = 1;
+    const oneBidPayload = buildMyYearPayload({
+      community: fixture.community,
+      personal: oneBid,
+      factKeys: ["auction_bids"],
+    });
+    expect(oneBidPayload?.facts[0]).toMatchObject({
+      key: "auction_bids",
+      value: "1",
+      unit1: "моя",
+      unit2: "ставка",
+    });
+
+    const twoBids = profile(idAuctionOnly);
+    twoBids.auction!.bidding!.bids_count = 2;
+    const twoBidsPayload = buildMyYearPayload({
+      community: fixture.community,
+      personal: twoBids,
+      factKeys: ["auction_bids"],
+    });
+    expect(twoBidsPayload?.facts[0]).toMatchObject({
+      key: "auction_bids",
+      value: "2",
+      unit1: "мои",
+      unit2: "ставки",
+    });
+  });
 });

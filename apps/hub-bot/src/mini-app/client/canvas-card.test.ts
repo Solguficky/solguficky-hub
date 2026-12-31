@@ -8,6 +8,8 @@ import {
   type CanvasGradientLike,
   type CanvasLike,
   drawShareCardOps,
+  hatOps,
+  myYearMascot,
   renderMyYearToCanvas,
   renderOurYearToCanvas,
   type ShareCardDrawOp,
@@ -15,6 +17,7 @@ import {
   shareCardSafeArea,
   shareCardSize,
 } from "./canvas-card.js";
+import { portraitSkinOf, portraitTitleLines } from "./portrait-catalog.js";
 import type { CommunitySnapshot, PersonalSnapshot } from "./schema.js";
 import { buildMyYearPayload, buildOurYearPayload } from "./share-card.js";
 
@@ -319,6 +322,114 @@ describe("canvas-card: «Твой год»", () => {
     expect(serialized).not.toContain("sold_revenue_rub");
     expect(serialized).not.toMatch(/\d[\d\s\u00a0]*\s*₽/u);
     expect(text).not.toContain("₽");
+  });
+
+  it("все 5 типов шляп ниже заголовка, один глаз в монокле, всё внутри safe area", () => {
+    const base = buildMyYearPayload({
+      community: fixture.community,
+      personal: profile(idVeteran),
+    });
+    if (base === null) throw new Error("no payload");
+    const hatVariants = [
+      ["beret", "берет"],
+      ["hat", "цилиндр"],
+      ["witch", "колпак"],
+      ["cap", "шапка"],
+      ["phones", "наушники"],
+    ] as const;
+    const { left, right, top, bottom } = shareCardSafeArea;
+    for (const [hat, hatText] of hatVariants) {
+      const payload = structuredClone(base);
+      payload.portrait = {
+        ...payload.portrait,
+        code: "custom_test_hat",
+        source: "override",
+        title: "Книжный барон",
+        subtitle: "Книги — от корки до корки",
+        tag: "2 клуба · 2 маршрута",
+        hat: hatText,
+        props: [],
+        palette: "community",
+        accent_slug: "community",
+      };
+      expect(portraitSkinOf(payload.portrait).hat).toBe(hat);
+      const ops = buildMyYearLayout(payload);
+      const [titleA, titleB] = portraitTitleLines(payload.portrait.title);
+      const titleOps = ops.filter(
+        (op) =>
+          op.type === "text" && (op.text === titleA || op.text === titleB),
+      );
+      expect(titleOps.length).toBeGreaterThan(0);
+      const titleBottom = Math.max(
+        ...titleOps.map((op) => (op.type === "text" ? op.y + op.size : 0)),
+      );
+      const hats = hatOps(
+        hat,
+        myYearMascot.x,
+        myYearMascot.y,
+        myYearMascot.hatScale,
+      );
+      expect(hats.length).toBeGreaterThan(0);
+      const hatTop = Math.min(
+        ...hats.map((op) => {
+          if (op.type === "circle") {
+            return op.y - op.radius - (op.lineWidth ?? 0) / 2;
+          }
+          if (op.type === "rect") {
+            return (
+              op.y - (op.stroke === undefined ? 0 : (op.lineWidth ?? 0) / 2)
+            );
+          }
+          return op.type === "text" ? op.y - op.size : Number.POSITIVE_INFINITY;
+        }),
+      );
+      expect(hatTop).toBeGreaterThanOrEqual(titleBottom + 16);
+      const serialized = JSON.stringify(ops);
+      for (const op of hats) {
+        expect(serialized).toContain(JSON.stringify(op));
+      }
+
+      const pupils = ops.filter(
+        (op) => op.type === "circle" && op.color === "#548ad3",
+      );
+      expect(pupils).toHaveLength(1);
+      expect(pupils[0]).toMatchObject({
+        type: "circle",
+        x: myYearMascot.x + 45,
+        y: myYearMascot.y - 14,
+        radius: 14,
+      });
+
+      for (const op of ops) {
+        if (op.type === "gradientRect" || op.type === "grain") continue;
+        if (op.type === "line") {
+          expect(Math.min(op.x1, op.x2)).toBeGreaterThanOrEqual(left);
+          expect(Math.max(op.x1, op.x2)).toBeLessThanOrEqual(right);
+          expect(Math.min(op.y1, op.y2)).toBeGreaterThanOrEqual(top);
+          expect(Math.max(op.y1, op.y2)).toBeLessThanOrEqual(bottom);
+        } else if (op.type === "rect") {
+          expect(op.x).toBeGreaterThanOrEqual(left);
+          expect(op.x + op.width).toBeLessThanOrEqual(right);
+          expect(op.y).toBeGreaterThanOrEqual(top);
+          expect(op.y + op.height).toBeLessThanOrEqual(bottom);
+        } else if (op.type === "circle") {
+          const margin = (op.lineWidth ?? 0) / 2;
+          expect(op.x - op.radius - margin).toBeGreaterThanOrEqual(left);
+          expect(op.x + op.radius + margin).toBeLessThanOrEqual(right);
+          expect(op.y - op.radius - margin).toBeGreaterThanOrEqual(top);
+          expect(op.y + op.radius + margin).toBeLessThanOrEqual(bottom);
+        } else if (op.type === "text") {
+          const halfWidth = op.maxWidth / 2;
+          const textLeft = op.align === "center" ? op.x - halfWidth : op.x;
+          const textRight =
+            op.align === "center" ? op.x + halfWidth : op.x + op.maxWidth;
+          expect(textLeft).toBeGreaterThanOrEqual(left);
+          expect(textRight).toBeLessThanOrEqual(right);
+          expect(op.y - op.size * 0.8).toBeGreaterThanOrEqual(top);
+          expect(op.y + op.size * 0.25).toBeLessThanOrEqual(bottom);
+        }
+      }
+    }
   });
 });
 

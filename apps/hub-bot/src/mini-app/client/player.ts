@@ -27,6 +27,11 @@ export type StoryEvent =
       interactionId: string;
       auto?: boolean;
     }
+  | {
+      type: "interaction-updated";
+      slideId: string;
+      interactionId: string;
+    }
   | { type: "replayed" };
 
 export type StoryPlayerOptions = {
@@ -85,6 +90,10 @@ export function localPointerPosition(
 function clamp01(value: number): number {
   if (Number.isNaN(value)) return 0;
   return Math.min(1, Math.max(0, value));
+}
+
+function formatMovieTitle(title: string): string {
+  return title.startsWith("«") || title.startsWith('"') ? title : `«${title}»`;
 }
 
 export class StoryPlayer {
@@ -397,15 +406,22 @@ export class StoryPlayer {
   spinCinema(): void {
     const titles = this.rouletteTitles.filter((title) => title.trim() !== "");
     if (titles.length > 0) {
+      const previousPick = this.currentMoviePick;
+      const candidates =
+        titles.length > 1 && previousPick !== null
+          ? titles.filter(
+              (title) =>
+                title !== previousPick &&
+                formatMovieTitle(title) !== previousPick,
+            )
+          : titles;
+      const pool = candidates.length > 0 ? candidates : titles;
       const pick = Math.min(
-        titles.length - 1,
-        Math.max(0, Math.floor(this.random() * titles.length)),
+        pool.length - 1,
+        Math.max(0, Math.floor(this.random() * pool.length)),
       );
-      const chosen = titles[pick] ?? titles[0] ?? "";
-      this.moviePick =
-        chosen.startsWith("«") || chosen.startsWith('"')
-          ? chosen
-          : `«${chosen}»`;
+      const chosen = pool[pick] ?? pool[0] ?? "";
+      this.moviePick = formatMovieTitle(chosen);
     } else {
       this.moviePick = "«Случайный фильм»";
     }
@@ -420,7 +436,23 @@ export class StoryPlayer {
   completeInteraction(interactionId: string, auto: boolean): void {
     const slide = this.current;
     if (slide?.interactive?.id !== interactionId) return;
-    if (this.completedInteractions.has(interactionId)) return;
+    const alreadyCompleted = this.completedInteractions.has(interactionId);
+    if (alreadyCompleted && auto) return;
+    if (alreadyCompleted) {
+      if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
+      if (interactionId === cinemaInteractionId)
+        this.moviePick ??= "«Случайный фильм»";
+      if (interactionId === portraitInteractionId) this.portraitFlipped = true;
+      this.resetReadPause(slide, interactionId);
+      this.onEvent?.({
+        type: "interaction-updated",
+        slideId: slide.id,
+        interactionId,
+      });
+      this.haptics.impact("light");
+      this.emitProgress();
+      return;
+    }
     if (auto) {
       if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
       if (interactionId === cinemaInteractionId) {
@@ -439,10 +471,7 @@ export class StoryPlayer {
                 titles[0] ??
                 "")
               : "Случайный фильм";
-          this.moviePick =
-            chosen.startsWith("«") || chosen.startsWith('"')
-              ? chosen
-              : `«${chosen}»`;
+          this.moviePick = formatMovieTitle(chosen);
         }
       }
       if (interactionId === portraitInteractionId) this.portraitFlipped = true;
@@ -451,14 +480,7 @@ export class StoryPlayer {
       if (interactionId === cinemaInteractionId)
         this.moviePick ??= "«Случайный фильм»";
       if (interactionId === portraitInteractionId) this.portraitFlipped = true;
-      const slideDuration = Math.max(0, slide.durationMs);
-      const readPause = autoRevealMs[interactionId] ?? 2600;
-      if (slideDuration > 0) {
-        this.elapsed = Math.min(
-          this.elapsed,
-          Math.max(0, slideDuration - readPause),
-        );
-      }
+      this.resetReadPause(slide, interactionId);
     }
     this.completedInteractions.add(interactionId);
     this.onEvent?.({
@@ -469,6 +491,17 @@ export class StoryPlayer {
     });
     this.haptics.notification("success");
     this.emitProgress();
+  }
+
+  private resetReadPause(slide: Slide, interactionId: string): void {
+    const slideDuration = Math.max(0, slide.durationMs);
+    const readPause = autoRevealMs[interactionId] ?? 2600;
+    if (slideDuration > 0) {
+      this.elapsed = Math.min(
+        this.elapsed,
+        Math.max(0, slideDuration - readPause),
+      );
+    }
   }
 
   markInteractionComplete(): void {

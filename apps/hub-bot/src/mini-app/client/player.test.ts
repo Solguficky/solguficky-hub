@@ -337,9 +337,17 @@ describe("StoryPlayer: неблокирующие интерактивы", () =>
     expect(cinema.player.currentMoviePick).toBe("«Первый фильм»");
     expect(cinema.player.interactionRequired).toBe(false);
     cinema.player.spinCinema();
+    expect(cinema.player.currentMoviePick).toBe("«Второй фильм»");
     expect(
       cinema.events.filter((event) => event.type === "interaction-completed"),
     ).toHaveLength(1);
+    expect(
+      cinema.events.some(
+        (event) =>
+          event.type === "interaction-updated" &&
+          event.interactionId === cinemaInteractionId,
+      ),
+    ).toBe(true);
 
     const portrait = makePlayer([
       interactiveSlide("portrait", portraitInteractionId, 6800),
@@ -347,6 +355,84 @@ describe("StoryPlayer: неблокирующие интерактивы", () =>
     ]);
     portrait.player.flipPortrait();
     expect(portrait.player.currentPortraitFlipped).toBe(true);
+  });
+
+  it("повторный спин Кинорулетки после автопоказа продлевает паузу, даёт light-хаптику и эмитит перерисовку", () => {
+    const { player, events, hapticsCalls } = makePlayer([
+      interactiveSlide("cinema", cinemaInteractionId, 7200),
+      makeSlide({ id: "next" }),
+    ]);
+    player.advance(3400);
+    expect(player.interactionRequired).toBe(false);
+    expect(player.currentMoviePick).toBe("«Первый фильм»");
+    player.advance(1200);
+    expect(player.elapsedMs).toBe(4600);
+    events.length = 0;
+    hapticsCalls.length = 0;
+
+    player.spinCinema();
+
+    expect(player.currentMoviePick).toBe("«Второй фильм»");
+    expect(player.elapsedMs).toBe(3800);
+    expect(hapticsCalls).toContain("impact:light");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "interaction-updated" &&
+          event.slideId === "cinema" &&
+          event.interactionId === cinemaInteractionId,
+      ),
+    ).toBe(true);
+  });
+
+  it("повторный спин при предзаполненном completedInteractions меняет фильм и эмитит перерисовку", () => {
+    const { player, events } = makePlayer(
+      [
+        interactiveSlide("cinema", cinemaInteractionId, 7200),
+        makeSlide({ id: "next" }),
+      ],
+      { completedInteractions: [cinemaInteractionId] },
+    );
+    expect(player.interactionRequired).toBe(false);
+    expect(player.currentMoviePick).toBe("Первый фильм");
+    events.length = 0;
+
+    player.spinCinema();
+
+    expect(player.currentMoviePick).toBe("«Второй фильм»");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "interaction-updated" &&
+          event.interactionId === cinemaInteractionId,
+      ),
+    ).toBe(true);
+    expect(
+      events.filter((event) => event.type === "interaction-completed"),
+    ).toHaveLength(0);
+  });
+
+  it("повторный выбор на барах обновляет ответ и эмитит перерисовку", () => {
+    const { player, events, hapticsCalls } = makePlayer([
+      interactiveSlide("bars", barsInteractionId, 6800),
+      makeSlide({ id: "next" }),
+    ]);
+    player.answerBars(11);
+    expect(player.currentBarsAnswer).toBe(11);
+    events.length = 0;
+    hapticsCalls.length = 0;
+
+    player.answerBars(19);
+
+    expect(player.currentBarsAnswer).toBe(19);
+    expect(hapticsCalls).toContain("impact:light");
+    expect(
+      events.some(
+        (event) =>
+          event.type === "interaction-updated" &&
+          event.interactionId === barsInteractionId,
+      ),
+    ).toBe(true);
   });
 });
 

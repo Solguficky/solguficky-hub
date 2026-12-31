@@ -165,7 +165,15 @@ describe("mini-app HTTP boundary", () => {
         requestPath === "/app/rewind/index.html"
       ) {
         expect(body).toContain("<title>Солегуфики: Распаковка 2026</title>");
-        expect(body).not.toContain("telegram-web-app.js");
+        expect(body).toContain(
+          '<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+        );
+        const externalUrls = Array.from(
+          body.matchAll(/https?:\/\/[^"'\s<>]+/g),
+        ).map((match) => match[0]);
+        expect(externalUrls).toEqual([
+          "https://telegram.org/js/telegram-web-app.js",
+        ]);
       }
     }
   });
@@ -177,21 +185,35 @@ describe("mini-app HTTP boundary", () => {
       "export const ready = true;\n",
     );
     await writeFile(
+      path.join(clientDir, "portrait-catalog.js"),
+      "export const portraits = true;\n",
+    );
+    await writeFile(
+      path.join(clientDir, "svg-art.js"),
+      "export const svg = true;\n",
+    );
+    await writeFile(
       path.join(clientDir, "legacy.ts"),
       "const x: number = 1;\n",
     );
     const { base, lines } = await startCaptured(grantedIdentity(), {
       clientDir,
     });
-    const response = await fetch(`${base}/app/rewind/client/main.js`);
-    const body = await response.text();
+    for (const [moduleName, expectedBody] of [
+      ["main.js", "export const ready = true;\n"],
+      ["portrait-catalog.js", "export const portraits = true;\n"],
+      ["svg-art.js", "export const svg = true;\n"],
+    ] as const) {
+      const response = await fetch(`${base}/app/rewind/client/${moduleName}`);
+      const body = await response.text();
 
-    expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("text/javascript");
-    expectNoStoreAndNoCookies(response);
-    expect(body).toBe("export const ready = true;\n");
-    expect(body).not.toContain("Алиса");
-    expect(body).not.toContain("Солегуфики");
+      expect(response.status, moduleName).toBe(200);
+      expect(response.headers.get("content-type")).toContain("text/javascript");
+      expectNoStoreAndNoCookies(response);
+      expect(body).toBe(expectedBody);
+      expect(body).not.toContain("Алиса");
+      expect(body).not.toContain("Солегуфики");
+    }
     expect((await fetch(`${base}/app/rewind/client/..%2fmain.js`)).status).toBe(
       404,
     );

@@ -40,16 +40,61 @@ describe("shell", () => {
     expect(shellHtml).not.toContain("итоги 2026");
   });
 
-  it("строгий CSP не ослаблен и внешний telegram-web-app.js не подключён", () => {
+  it("строгий CSP не ослаблен, официальный telegram-web-app.js подключён без других внешних скриптов", () => {
     expect(shellCsp).toContain("style-src 'self'");
     expect(shellCsp).not.toContain("unsafe-inline");
     expect(shellCsp).toContain("img-src 'self' data:");
     expect(shellCsp).not.toContain("blob:");
-    expect(shellHtml).not.toContain("telegram-web-app.js");
-    expect(shellHtml).not.toContain("https://telegram.org/js");
+    expect(shellCsp).toContain("script-src 'self' https://telegram.org");
+    expect(shellHtml).toContain(
+      '<script src="https://telegram.org/js/telegram-web-app.js"></script>',
+    );
+    expect(shellHtml.indexOf("telegram-web-app.js")).toBeLessThan(
+      shellHtml.indexOf('<script type="module" src="/app/rewind/app.js">'),
+    );
     expect(shellHtml).toContain(
       '<script type="module" src="/app/rewind/app.js">',
     );
+    const scriptSources = Array.from(
+      shellHtml.matchAll(/<script[^>]*\ssrc="([^"]+)"/g),
+    ).map((match) => match[1]);
+    expect(scriptSources).toEqual([
+      "https://telegram.org/js/telegram-web-app.js",
+      "/app/rewind/app.js",
+    ]);
+    const externalUrls = Array.from(
+      shellHtml.matchAll(/https?:\/\/[^"'\s<>]+/g),
+    ).map((match) => match[0]);
+    expect(externalUrls).toEqual([
+      "https://telegram.org/js/telegram-web-app.js",
+    ]);
+  });
+
+  it("сцена — inline-size query-контейнер, а финальный экран расширяет #app до 820px", () => {
+    const sceneStart = shellCss.indexOf(".scene {");
+    const sceneBlock = shellCss.slice(
+      sceneStart,
+      shellCss.indexOf("}", sceneStart) + 1,
+    );
+    expect(sceneBlock).toContain("container-type: inline-size;");
+    const appBlock = shellCss.slice(
+      shellCss.indexOf("#app {"),
+      shellCss.indexOf("}", shellCss.indexOf("#app {")) + 1,
+    );
+    expect(appBlock).toContain("max-width: 420px;");
+    expect(shellCss).toContain(
+      '#app[data-final="1"] {\n  max-width: 820px;\n}',
+    );
+  });
+
+  it("визуальный пропуск анимации отключает анимации и переходы в кадре", () => {
+    expect(shellCss).toContain(".slide--skipped *,");
+    expect(shellCss).toContain(".slide--skipped *::before,");
+    expect(shellCss).toContain(".slide--skipped *::after {");
+    expect(shellCss).toContain("animation: none !important;");
+    expect(shellCss).toContain("transition: none !important;");
+    expect(shellCss).toContain(".slide--skipped .knock {");
+    expect(shellCss).toContain("transform: rotate(55deg);");
   });
 
   it("типографика Georgia/Arial, анимации и prefers-reduced-motion", () => {

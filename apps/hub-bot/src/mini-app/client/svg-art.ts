@@ -100,6 +100,10 @@ function textEl(
   anchor: "start" | "middle" | "end" = "start",
   textLength = 0,
 ): string {
+  // Без DOM-измерения не ставим textLength на заведомо коротких строках:
+  // они сохраняют естественную ширину, а длинные сжимает fitLabels.
+  const estimatedWidth = text.length * size * 0.62;
+  const cap = textLength > 0 && estimatedWidth > textLength ? textLength : 0;
   return `<text${attrs([
     { name: "x", value: String(x) },
     { name: "y", value: String(y) },
@@ -107,12 +111,8 @@ function textEl(
     { name: "text-anchor", value: anchor },
     { name: "fill", value: color },
     klass === "" ? false : { name: "class", value: klass },
-    textLength === 0
-      ? false
-      : { name: "textLength", value: String(textLength) },
-    textLength === 0
-      ? false
-      : { name: "lengthAdjust", value: "spacingAndGlyphs" },
+    cap === 0 ? false : { name: "textLength", value: String(cap) },
+    cap === 0 ? false : { name: "lengthAdjust", value: "spacingAndGlyphs" },
   ])}>${esc(text)}</text>`;
 }
 
@@ -1173,6 +1173,14 @@ function pluralMeetups(count: number): string {
   return "сходок";
 }
 
+function sharedMeetupsPhrase(count: number): string {
+  if (count % 10 === 1 && count % 100 !== 11) return "общая сходка";
+  if ([2, 3, 4].includes(count % 10) && ![12, 13, 14].includes(count % 100)) {
+    return "общие сходки";
+  }
+  return "общих сходок";
+}
+
 // --- SVG кадра истории ---
 export function renderSlideSvg(
   slide: Slide,
@@ -1185,6 +1193,7 @@ export function renderSlideSvg(
   const ink = tone === "I" ? PAPER : INK;
   const uid = `s-${slide.id}`;
   const beat = view.beat === 1;
+  let extraDefs = "";
   let out = `<defs>
     <linearGradient id="wash-${esc(uid)}" x1="0" y1="0" x2=".66" y2="1"><stop stop-color="${ga}"/><stop offset=".59" stop-color="${gc}"/><stop offset="1" stop-color="${gd}"/></linearGradient>
     <radialGradient id="sun-${esc(uid)}" cx=".2" cy=".35" r=".61"><stop stop-color="#fff5c3" stop-opacity=".48"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
@@ -1381,39 +1390,37 @@ export function renderSlideSvg(
           52,
           -4,
           GOLD,
-          `${first.sharedMeetups} общие сходки`,
+          `${first.sharedMeetups} ${sharedMeetupsPhrase(first.sharedMeetups)}`,
           24,
         );
       }
-      const rowsY = 456;
-      companions.slice(0, 2).forEach((companion, index) => {
-        const y = rowsY + index * 64;
-        out += rect(28, y, 304, 54, PAPER, 14, INK, 2);
+      const rowsY = 444;
+      companions.slice(0, 3).forEach((companion, index) => {
+        const y = rowsY + index * 52;
+        out += rect(28, y, 304, 46, PAPER, 14, INK, 2);
         const avatar = companion.avatarDataUrl;
         if (avatar !== null && avatar !== undefined) {
-          out += `<defs><clipPath id="av-${index}-${esc(uid)}"><circle cx="58" cy="${y + 27}" r="19"/></clipPath></defs>`;
-          out += `<image href="${esc(avatar)}" x="39" y="${y + 8}" width="38" height="38" clip-path="url(#av-${index}-${esc(uid)})"/>`;
-          out += circle(58, y + 27, 19, "none", INK, 2);
+          out += `<defs><clipPath id="av-${index}-${esc(uid)}"><circle cx="58" cy="${y + 23}" r="17"/></clipPath></defs>`;
+          out += `<image href="${esc(avatar)}" x="41" y="${y + 6}" width="34" height="34" clip-path="url(#av-${index}-${esc(uid)})"/>`;
+          out += circle(58, y + 23, 17, "none", INK, 2);
         } else {
           out +=
-            circle(58, y + 27, 19, SKY, INK, 2) +
-            textEl(58, y + 33, 17, companion.initials, INK, "strong", "middle");
+            circle(58, y + 23, 17, SKY, INK, 2) +
+            textEl(58, y + 29, 16, companion.initials, INK, "strong", "middle");
         }
         out +=
-          textEl(90, y + 25, 19, companion.displayName, INK, "strong") +
+          textEl(90, y + 20, 18, companion.displayName, INK, "strong") +
           textEl(
             90,
-            y + 43,
-            13,
-            avatar !== null && avatar !== undefined
-              ? "inline-аватар · только в сторис"
-              : "fallback инициалов · только в сторис",
+            y + 37,
+            12,
+            `${companion.sharedMeetups} ${sharedMeetupsPhrase(companion.sharedMeetups)}`,
             "#496387",
             "pen",
           );
       });
       out += middle(
-        606,
+        618,
         13,
         "Напарники не попадают на экспортируемую карточку 9:16",
         INK,
@@ -1919,21 +1926,9 @@ export function renderSlideSvg(
       if (creator !== null) {
         badges.push(`${creator.lots_count} ${pluralLots(creator.lots_count)}`);
         lines.push(
-          `Лотов: ${creator.lots_count} · выручка: ${formatCount(creator.sold_revenue_rub)} ₽ · ставок на лоты: ${creator.bids_count}`,
+          `Лотов: ${creator.lots_count} · ставок на лоты: ${creator.bids_count}`,
         );
-        const assetLot =
-          creator.lots.find(
-            (lot) => isValidImageAsset(lot.image_asset) && lot.sold,
-          ) ?? creator.lots.find((lot) => isValidImageAsset(lot.image_asset));
-        if (
-          assetLot?.image_asset !== null &&
-          assetLot?.image_asset !== undefined
-        ) {
-          out += `<image href="${esc(assetLot.image_asset)}" x="250" y="468" width="78" height="78" preserveAspectRatio="xMidYMid slice" clip-path="url(#auc-pic-${esc(uid)})"/>`;
-          out =
-            `<defs><clipPath id="auc-pic-${esc(uid)}"><rect x="250" y="468" width="78" height="78" rx="12"/></clipPath></defs>` +
-            out;
-        }
+        lines.push(`выручка: ${formatCount(creator.sold_revenue_rub)} ₽`);
       }
       if (
         bidding !== null &&
@@ -1941,21 +1936,22 @@ export function renderSlideSvg(
       ) {
         badges.push(`${bidding.bids_count} ставок`);
         lines.push(
-          `Ставок: ${bidding.bids_count} · лотов в борьбе: ${bidding.lots_bid_on_count}` +
-            (bidding.purchases.length > 0
-              ? ` · покупок: ${bidding.purchases.length}`
-              : ""),
+          `Ставок: ${bidding.bids_count} · лотов в борьбе: ${bidding.lots_bid_on_count}`,
         );
+        if (bidding.purchases.length > 0) {
+          lines.push(`покупок: ${bidding.purchases.length}`);
+        }
       }
       if (predictions !== null && predictions.guessed_count > 0) {
         badges.push(
           `${predictions.guessed_count} ${pluralHits(predictions.guessed_count)}`,
         );
-        lines.push(
-          predictions.is_prophet
-            ? "Максимум попаданий — номинация «Пророк Аукциона»"
-            : `Точных прогнозов: ${predictions.guessed_count}`,
-        );
+        if (predictions.is_prophet) {
+          lines.push("Максимум попаданий —");
+          lines.push("номинация «Пророк Аукциона»");
+        } else {
+          lines.push(`Точных прогнозов: ${predictions.guessed_count}`);
+        }
       }
       if (raffle !== null) {
         badges.push(
@@ -1971,12 +1967,38 @@ export function renderSlideSvg(
         badges.push(`Сетов: ${sets.length}`);
         lines.push(`Собрано сетов: ${sets.length}`);
       }
+      const creatorAsset =
+        creator?.lots.find(
+          (lot) => isValidImageAsset(lot.image_asset) && lot.sold,
+        ) ?? creator?.lots.find((lot) => isValidImageAsset(lot.image_asset));
+      const purchaseAsset = bidding?.purchases.find((lot) =>
+        isValidImageAsset(lot.image_asset),
+      );
+      const imageAsset =
+        creatorAsset?.image_asset ?? purchaseAsset?.image_asset ?? null;
+      const imageBox = { x: 268, y: 474, size: 76, radius: 12 } as const;
+      if (imageAsset !== null) {
+        extraDefs += `<clipPath id="auc-pic-${esc(uid)}"><rect x="${imageBox.x}" y="${imageBox.y}" width="${imageBox.size}" height="${imageBox.size}" rx="${imageBox.radius}"/></clipPath>`;
+        out += `<image href="${esc(imageAsset)}" x="${imageBox.x}" y="${imageBox.y}" width="${imageBox.size}" height="${imageBox.size}" preserveAspectRatio="xMidYMid slice" clip-path="url(#auc-pic-${esc(uid)})"/>`;
+      }
       const badge = badges[0] ?? "Участник аукциона";
       out += arc(184, 436, 240, 56, -4, SKY, clean(badge), 24);
-      out += say(
-        lines.slice(0, 3).map((row) => clean(row)),
-        514,
-      );
+      const metricRows = lines.slice(0, 6).map((row) => clean(row));
+      const metricX = imageAsset === null ? 180 : 16;
+      const metricWidth = imageAsset === null ? 312 : 232;
+      const metricAnchor = imageAsset === null ? "middle" : "start";
+      metricRows.forEach((row, index) => {
+        out += textEl(
+          metricX,
+          492 + index * 24,
+          22,
+          row,
+          INK,
+          "pen",
+          metricAnchor,
+          metricWidth,
+        );
+      });
       break;
     }
     case "community_chat": {
@@ -2155,6 +2177,9 @@ export function renderSlideSvg(
     }
     default:
       break;
+  }
+  if (extraDefs !== "") {
+    out = out.replace("</defs>", () => `${extraDefs}</defs>`);
   }
   out += header;
   out += `<rect width="360" height="640" filter="url(#fib-${esc(uid)})" opacity=".21" class="paper-grain"/>`;

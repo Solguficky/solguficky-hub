@@ -24,6 +24,7 @@ const fixture = JSON.parse(readFileSync(fixturePath, "utf8")) as {
 
 const idVeteran = "0190c0de-0000-7000-8000-000000000001";
 const idZero = "0190c0de-0000-7000-8000-000000000003";
+const idAuctionOnly = "0190c0de-0000-7000-8000-000000000004";
 const idCreator = "0190c0de-0000-7000-8000-000000000006";
 
 function profile(id: string): PersonalSnapshot {
@@ -315,4 +316,165 @@ describe("renderers: содержимое кадров и 2 такта", () => {
     expect(svg).toContain("₽");
     expect(svg).not.toContain("Безмолвный пациент");
   });
+
+  it("короткие подписи не получают textLength, длинные сохраняют сжатие", () => {
+    const personal = profile(idVeteran);
+    const slides = allSlides(personal);
+    const cover = slides.find((entry) => entry.kind === "cover");
+    const halloween = slides.find((entry) => entry.kind === "memory_halloween");
+    const oprichnik = slides.find((entry) => entry.kind === "memory_oprichnik");
+    if (
+      cover === undefined ||
+      halloween === undefined ||
+      oprichnik === undefined
+    ) {
+      throw new Error("missing slides");
+    }
+    const coverSvg = renderSlideSvg(cover, viewFor(personal)).svg;
+    const longTag =
+      coverSvg.match(/<text[^>]*>Солегуфики:<\/text>/u)?.[0] ?? "";
+    expect(longTag).toContain('textLength="313"');
+    expect(longTag).toContain('lengthAdjust="spacingAndGlyphs"');
+
+    const halloweenSvg = renderSlideSvg(halloween, viewFor(personal)).svg;
+    const shortTag =
+      halloweenSvg.match(/<text[^>]*>Хэллоуин<\/text>/u)?.[0] ?? "";
+    expect(shortTag).toContain("Хэллоуин");
+    expect(shortTag).not.toContain("textLength");
+
+    const oprichnikSvg = renderSlideSvg(oprichnik, viewFor(personal)).svg;
+    const goydaTag =
+      oprichnikSvg.match(/<text[^>]*>Гойда!<\/text>/u)?.[0] ?? "";
+    expect(goydaTag).toContain("Гойда!");
+    expect(goydaTag).not.toContain("textLength");
+  });
+
+  it("companions показывает 3 напарников без debug-подписей и склоняет общие сходки", () => {
+    const personal = profile(idVeteran);
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "companions",
+    );
+    if (slide === undefined) throw new Error("missing companions");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+    for (const name of ["Анна", "Борис", "Виктор"]) {
+      expect(svg).toContain(name);
+    }
+    expect(svg).not.toContain("inline-аватар");
+    expect(svg).not.toContain("fallback инициалов");
+    expect(svg).not.toContain("только в сторис");
+    expect(svg).toContain("4 общие сходки");
+    expect(svg).toContain("3 общие сходки");
+
+    const custom = {
+      ...slide,
+      companions: [
+        {
+          displayName: "Два",
+          initials: "Д",
+          sharedMeetups: 2,
+          avatarDataUrl: null,
+        },
+        {
+          displayName: "Пять",
+          initials: "П",
+          sharedMeetups: 5,
+          avatarDataUrl: null,
+        },
+        {
+          displayName: "Один",
+          initials: "О",
+          sharedMeetups: 1,
+          avatarDataUrl: null,
+        },
+      ],
+    };
+    const customSvg = renderSlideSvg(custom, viewFor(personal)).svg;
+    expect(customSvg).toContain("2 общие сходки");
+    expect(customSvg).toContain("5 общих сходок");
+    expect(customSvg).toContain("1 общая сходка");
+  });
+
+  it("personal_auction: компактные метрики, фото без перекрытия и один общий defs", () => {
+    const personal = profile(idVeteran);
+    personal.auction!.creator!.lots[0]!.image_asset =
+      "/app/rewind/assets/lots/cover.png";
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+
+    expect(svg).toContain('href="/app/rewind/assets/lots/cover.png"');
+    expect((svg.match(/<defs>/g) ?? []).length).toBe(1);
+    expect(svg).toContain("Лотов: 2 · ставок на лоты: 19");
+    expect(svg).toContain("выручка: 4 200 ₽");
+    expect(svg).not.toContain(
+      "Лотов: 2 · выручка: 4 200 ₽ · ставок на лоты: 19",
+    );
+
+    assertMetricsDoNotOverlapImage(svg);
+  });
+
+  it("personal_auction: image_asset ищется также в bidding.purchases", () => {
+    const personal = profile(idAuctionOnly);
+    personal.auction!.bidding!.purchases[0]!.image_asset =
+      "/app/rewind/assets/lots/purchase.png";
+    const slide = allSlides(personal).find(
+      (entry) => entry.kind === "personal_auction",
+    );
+    if (slide === undefined) throw new Error("missing personal auction");
+    const svg = renderSlideSvg(slide, viewFor(personal)).svg;
+
+    expect(svg).toContain('href="/app/rewind/assets/lots/purchase.png"');
+    expect((svg.match(/<defs>/g) ?? []).length).toBe(1);
+    expect(svg).toContain("покупок: 1");
+    assertMetricsDoNotOverlapImage(svg);
+  });
 });
+
+function attrOf(attrs: string, name: string): string | null {
+  return new RegExp(`${name}="([^"]+)"`, "u").exec(attrs)?.[1] ?? null;
+}
+
+function assertMetricsDoNotOverlapImage(svg: string): void {
+  const imageTag = svg.match(/<image[^>]*>/u)?.[0];
+  if (imageTag === undefined) throw new Error("missing image");
+  const imageX = Number(attrOf(imageTag, "x"));
+  const imageY = Number(attrOf(imageTag, "y"));
+  const imageWidth = Number(attrOf(imageTag, "width"));
+  const imageHeight = Number(attrOf(imageTag, "height"));
+  expect(imageX).toBeGreaterThan(0);
+  expect(imageY).toBeGreaterThan(0);
+  expect(imageX + imageWidth).toBeLessThanOrEqual(360);
+  expect(imageY + imageHeight).toBeLessThanOrEqual(640);
+
+  const metricPattern =
+    /Лотов:|выручка:|Ставок:|покупок:|Максимум попаданий|номинация «Пророк|Точных прогнозов|Билет|Собрано сетов/u;
+  const metricTexts = Array.from(
+    svg.matchAll(/<text([^>]*)>([^<]*)<\/text>/gu),
+  ).filter((match) => metricPattern.test(match[2] ?? ""));
+  expect(metricTexts.length).toBeGreaterThan(0);
+  for (const match of metricTexts) {
+    const attrs = match[1] ?? "";
+    const label = match[2] ?? "";
+    const x = Number(attrOf(attrs, "x"));
+    const y = Number(attrOf(attrs, "y"));
+    const size = Number(attrOf(attrs, "font-size"));
+    const anchor = attrOf(attrs, "text-anchor") ?? "start";
+    const textLength = attrOf(attrs, "textLength");
+    const width =
+      textLength !== null
+        ? Number(textLength)
+        : Array.from(label).length * size * 0.62;
+    const left = anchor === "start" ? x : x - width / 2;
+    const right = left + width;
+    const top = y - size * 0.8;
+    const bottom = y + size * 0.25;
+    const overlapsHorizontally = right > imageX && left < imageX + imageWidth;
+    const overlapsVertically = bottom > imageY && top < imageY + imageHeight;
+    expect(
+      overlapsHorizontally && overlapsVertically,
+      `metric overlaps image: ${label}`,
+    ).toBe(false);
+  }
+}

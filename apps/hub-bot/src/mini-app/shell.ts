@@ -2,7 +2,7 @@
 // HTML и CSS — чистые строки, клиентский TS собирается обычным `tsc` и
 // раздаётся из `/app/rewind/client/*.js` (без бандлера, PER-981).
 // Финальный визуал, типографика и анимации — PER-977/PER-978; внешних
-// зависимостей и внешнего telegram-web-app.js нет.
+// зависимостей нет, кроме официального telegram-web-app.js (ADR-090 §2).
 export const shellCsp =
   "default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'";
 
@@ -24,6 +24,7 @@ export function shellHtmlFor(options: ShellOptions = {}): string {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">${meta}
     <title>Солегуфики: Распаковка 2026</title>
     <link rel="stylesheet" href="/app/rewind/style.css">
+    <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script type="module" src="/app/rewind/app.js"></script>
   </head>
   <body>
@@ -144,6 +145,9 @@ button.primary {
   min-height: 100dvh;
   position: relative;
 }
+#app[data-final="1"] {
+  max-width: 820px;
+}
 .state {
   display: grid;
   gap: 14px;
@@ -219,8 +223,18 @@ button.primary {
   padding: 0 10px;
   position: relative;
 }
+.slide--skipped *,
+.slide--skipped *::before,
+.slide--skipped *::after {
+  animation: none !important;
+  transition: none !important;
+}
+.slide--skipped .knock {
+  transform: rotate(55deg);
+}
 .scene {
   position: relative;
+  container-type: inline-size;
   width: 100%;
   aspect-ratio: 9 / 16;
   max-height: calc(100dvh - 96px);

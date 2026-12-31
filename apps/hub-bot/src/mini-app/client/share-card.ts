@@ -99,6 +99,18 @@ function safeCardText(value: string): string {
     .trim();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function containsWholeName(loweredText: string, loweredName: string): boolean {
+  if (loweredName === "") return false;
+  return new RegExp(
+    `(?<!\\p{L})${escapeRegExp(loweredName)}(?!\\p{L})`,
+    "u",
+  ).test(loweredText);
+}
+
 function isSafePersonalText(
   text: string,
   personal: PersonalSnapshot | null,
@@ -111,14 +123,14 @@ function isSafePersonalText(
     .replace(/\s+/g, " ")
     .trim()
     .toLocaleLowerCase("ru");
-  if (ownName !== "" && lowered.includes(ownName)) return false;
+  if (containsWholeName(lowered, ownName)) return false;
   for (const companion of personal.companions) {
     const name = companion.display_name
       .replace(/@[A-Za-z0-9_]+/g, " ")
       .replace(/\s+/g, " ")
       .trim()
       .toLocaleLowerCase("ru");
-    if (name !== "" && lowered.includes(name)) return false;
+    if (containsWholeName(lowered, name)) return false;
   }
   return true;
 }
@@ -303,7 +315,7 @@ function personalFacts(
     push({
       key: "streak",
       value: String(streak),
-      unit1: "месяцев",
+      unit1: pluralizeFact(streak, "месяц", "месяца", "месяцев"),
       unit2: "подряд",
       label: "Месяцев подряд",
     });
@@ -325,8 +337,8 @@ function personalFacts(
     push({
       key: "jazz_visits",
       value: String(jazz),
-      unit1: jazz === 1 ? "джазовый" : "джазовых",
-      unit2: jazz === 2 ? "вечера" : "вечер",
+      unit1: pluralizeFact(jazz, "джазовый", "джазовых", "джазовых"),
+      unit2: pluralizeFact(jazz, "вечер", "вечера", "вечеров"),
       label: "Джазогуфики",
     });
   }
@@ -361,7 +373,7 @@ function personalFacts(
       push({
         key: "auction_bids",
         value: String(bids),
-        unit1: "моих",
+        unit1: pluralizeFact(bids, "моя", "мои", "моих"),
         unit2: pluralizeFact(bids, "ставка", "ставки", "ставок"),
         label: "Ставки на аукционе",
       });
@@ -381,7 +393,7 @@ function personalFacts(
       push({
         key: "creator_lots",
         value: String(lots),
-        unit1: lots === 1 ? "мой" : lots < 5 ? "моих" : "моих",
+        unit1: pluralizeFact(lots, "мой", "моих", "моих"),
         unit2: pluralizeFact(lots, "лот", "лота", "лотов"),
         label: "Авторские лоты",
       });

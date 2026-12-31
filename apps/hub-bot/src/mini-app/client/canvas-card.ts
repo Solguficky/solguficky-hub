@@ -807,137 +807,159 @@ function propOps(key: string, x: number, y: number): ShareCardDrawOp[] {
   return ops;
 }
 
-function hatOps(hat: string, x: number, y: number): ShareCardDrawOp[] {
+export function hatOps(
+  hat: string,
+  x: number,
+  y: number,
+  scale = 1,
+): ShareCardDrawOp[] {
   const ops: ShareCardDrawOp[] = [];
-  const circleOp = (cx: number, cy: number, r: number, color: string): void => {
+  const px = (value: number): number => x + value * scale;
+  const py = (value: number): number => y + value * scale;
+  const sw = (value: number): number => value * scale;
+  const slw = (value: number): number => Math.max(2, value * scale);
+  const circleOp = (
+    dx: number,
+    dy: number,
+    radius: number,
+    color: string,
+    lineWidth = 6,
+  ): void => {
     ops.push({
       type: "circle",
-      x: cx,
-      y: cy,
-      radius: r,
+      x: px(dx),
+      y: py(dy),
+      radius: sw(radius),
       color,
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(lineWidth),
     });
   };
   if (hat === "witch") {
     ops.push({
       type: "rect",
-      x: x - 95,
-      y: y - 300,
-      width: 190,
-      height: 26,
+      x: px(-95),
+      y: py(-300),
+      width: sw(190),
+      height: sw(26),
       color: INK,
-      radius: 12,
+      radius: sw(12),
     });
     ops.push({
       type: "rect",
-      x: x - 55,
-      y: y - 260,
-      width: 110,
-      height: 150,
+      x: px(-55),
+      y: py(-260),
+      width: sw(110),
+      height: sw(150),
       color: INK,
-      radius: 40,
+      radius: sw(40),
     });
   } else if (hat === "cap") {
     ops.push({
       type: "rect",
-      x: x - 110,
-      y: y - 290,
-      width: 220,
-      height: 120,
+      x: px(-110),
+      y: py(-290),
+      width: sw(220),
+      height: sw(120),
       color: RED,
-      radius: 52,
+      radius: sw(52),
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(6),
     });
     ops.push({
       type: "rect",
-      x: x - 140,
-      y: y - 195,
-      width: 280,
-      height: 34,
+      x: px(-140),
+      y: py(-195),
+      width: sw(280),
+      height: sw(34),
       color: PAPER,
-      radius: 16,
+      radius: sw(16),
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(6),
     });
-    circleOp(x + 130, y - 235, 30, PAPER);
+    circleOp(130, -235, 30, PAPER);
   } else if (hat === "phones") {
     ops.push({
       type: "rect",
-      x: x - 140,
-      y: y - 230,
-      width: 280,
-      height: 160,
+      x: px(-140),
+      y: py(-230),
+      width: sw(280),
+      height: sw(160),
       color: "none",
-      radius: 80,
+      radius: sw(80),
       stroke: INK,
-      lineWidth: 14,
+      lineWidth: slw(14),
     });
     ops.push({
       type: "rect",
-      x: x - 165,
-      y: y - 105,
-      width: 54,
-      height: 92,
+      x: px(-165),
+      y: py(-105),
+      width: sw(54),
+      height: sw(92),
       color: RED,
-      radius: 22,
+      radius: sw(22),
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(6),
     });
     ops.push({
       type: "rect",
-      x: x + 111,
-      y: y - 105,
-      width: 54,
-      height: 92,
+      x: px(111),
+      y: py(-105),
+      width: sw(54),
+      height: sw(92),
       color: RED,
-      radius: 22,
+      radius: sw(22),
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(6),
     });
   } else if (hat === "beret") {
     ops.push({
       type: "circle",
-      x: x - 10,
-      y: y - 230,
-      radius: 120,
+      x: px(-10),
+      y: py(-230),
+      radius: sw(120),
       color: RED,
       stroke: INK,
-      lineWidth: 6,
+      lineWidth: slw(6),
     });
     ops.push({
       type: "rect",
-      x: x - 120,
-      y: y - 190,
-      width: 240,
-      height: 28,
+      x: px(-120),
+      y: py(-190),
+      width: sw(240),
+      height: sw(28),
       color: INK,
-      radius: 12,
+      radius: sw(12),
     });
   } else if (hat === "hat") {
     ops.push({
       type: "rect",
-      x: x - 75,
-      y: y - 330,
-      width: 150,
-      height: 230,
+      x: px(-75),
+      y: py(-330),
+      width: sw(150),
+      height: sw(230),
       color: INK,
-      radius: 10,
+      radius: sw(10),
     });
     ops.push({
       type: "rect",
-      x: x - 120,
-      y: y - 155,
-      width: 240,
-      height: 28,
+      x: px(-120),
+      y: py(-155),
+      width: sw(240),
+      height: sw(28),
       color: RED,
-      radius: 10,
+      radius: sw(10),
     });
   }
   return ops;
 }
+
+export const myYearMascot = {
+  x: shareCardSize.width / 2,
+  y: shareCardSafeArea.top + 590,
+  radius: 125,
+  hatScale: 0.72,
+} as const;
 
 export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
   const { left, right, top, bottom } = shareCardSafeArea;
@@ -992,8 +1014,8 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: titleA,
       x: center,
-      y: top + 164,
-      size: 86,
+      y: top + 140,
+      size: 74,
       font: "serif",
       weight: 700,
       color: INK,
@@ -1006,8 +1028,8 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: titleB,
       x: center,
-      y: top + 256,
-      size: 86,
+      y: top + 220,
+      size: 74,
       font: "serif",
       weight: 700,
       color: INK,
@@ -1016,14 +1038,14 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
     });
   }
 
-  const mascotX = center;
-  const mascotY = top + 470;
+  const mascotX = myYearMascot.x;
+  const mascotY = myYearMascot.y;
   ops.push(
     {
       type: "circle",
       x: mascotX,
       y: mascotY,
-      radius: 160,
+      radius: 125,
       color: c3,
       stroke: INK,
       lineWidth: 4,
@@ -1032,74 +1054,58 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "circle",
       x: mascotX,
       y: mascotY,
-      radius: 140,
+      radius: 108,
       color: "#fffdf5",
-      stroke: INK,
-      lineWidth: 10,
-    },
-    {
-      type: "circle",
-      x: mascotX + 62,
-      y: mascotY - 18,
-      radius: 56,
-      color: GOLD,
       stroke: INK,
       lineWidth: 8,
     },
     {
       type: "circle",
-      x: mascotX + 62,
-      y: mascotY - 18,
-      radius: 34,
-      color: "#fffdf5",
+      x: mascotX + 48,
+      y: mascotY - 14,
+      radius: 44,
+      color: GOLD,
       stroke: INK,
       lineWidth: 6,
     },
     {
       type: "circle",
-      x: mascotX + 58,
-      y: mascotY - 18,
-      radius: 18,
-      color: "#548ad3",
+      x: mascotX + 48,
+      y: mascotY - 14,
+      radius: 27,
+      color: "#fffdf5",
       stroke: INK,
-      lineWidth: 4,
+      lineWidth: 5,
     },
     {
       type: "circle",
-      x: mascotX - 54,
-      y: mascotY - 20,
-      radius: 18,
+      x: mascotX + 45,
+      y: mascotY - 14,
+      radius: 14,
       color: "#548ad3",
       stroke: INK,
-      lineWidth: 4,
-    },
-    {
-      type: "circle",
-      x: mascotX - 54,
-      y: mascotY - 20,
-      radius: 8,
-      color: INK,
+      lineWidth: 3,
     },
     {
       type: "line",
-      x1: mascotX - 120,
-      y1: mascotY + 74,
-      x2: mascotX - 30,
-      y2: mascotY + 96,
-      color: INK,
-      lineWidth: 16,
-    },
-    {
-      type: "line",
-      x1: mascotX + 30,
-      y1: mascotY + 96,
-      x2: mascotX + 120,
+      x1: mascotX - 95,
+      y1: mascotY + 57,
+      x2: mascotX - 24,
       y2: mascotY + 74,
       color: INK,
-      lineWidth: 16,
+      lineWidth: 12,
+    },
+    {
+      type: "line",
+      x1: mascotX + 24,
+      y1: mascotY + 74,
+      x2: mascotX + 95,
+      y2: mascotY + 57,
+      color: INK,
+      lineWidth: 12,
     },
   );
-  ops.push(...hatOps(skin.hat, mascotX, mascotY));
+  ops.push(...hatOps(skin.hat, mascotX, mascotY, myYearMascot.hatScale));
   if (skin.left !== "-") {
     ops.push(...propOps(skin.left, mascotX - 210, mascotY + 120));
   }
@@ -1107,7 +1113,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
     ops.push(...propOps(skin.right, mascotX + 210, mascotY + 120));
   }
 
-  const tagY = mascotY + 250;
+  const tagY = mascotY + 170;
   ops.push(
     {
       type: "rect",
@@ -1149,8 +1155,8 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: line,
       x: center,
-      y: tagY + 126 + index * 46,
-      size: 34,
+      y: tagY + 110 + index * 40,
+      size: 32,
       font: "sans",
       weight: index === replyLines.length - 1 ? 700 : 400,
       color: INK,
@@ -1159,7 +1165,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
     });
   });
 
-  const factsY = tagY + 280;
+  const factsY = tagY + 240;
   const facts = payload.facts.slice(0, 3);
   const columnWidth = width / Math.max(1, facts.length);
   facts.forEach((fact, index) => {
@@ -1170,7 +1176,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
         x1: left + columnWidth * index,
         y1: factsY - 26,
         x2: left + columnWidth * index,
-        y2: factsY + 170,
+        y2: factsY + 154,
         color: INK,
         lineWidth: 3,
       });
@@ -1180,7 +1186,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
         type: "text",
         text: fact.value,
         x,
-        y: factsY + 84,
+        y: factsY + 76,
         size: 92,
         font: "serif",
         weight: 700,
@@ -1192,7 +1198,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
         type: "text",
         text: fact.unit1,
         x,
-        y: factsY + 132,
+        y: factsY + 118,
         size: 28,
         font: "sans",
         weight: 700,
@@ -1204,7 +1210,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
         type: "text",
         text: fact.unit2,
         x,
-        y: factsY + 168,
+        y: factsY + 152,
         size: 28,
         font: "sans",
         weight: 700,
