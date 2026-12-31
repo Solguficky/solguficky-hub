@@ -91,6 +91,8 @@ assert_selects "console selects itself and the hub whose lint covers it" \
     "$always hub-bot-typecheck hub-bot-lint hub-bot-test hub-bot-build bot-console-typecheck bot-console-lint bot-console-test" tests/contour/bot-wire/console/commands.ts
 assert_selects "auction seed selects only itself" \
     "$always auction-seed-typecheck auction-seed-lint auction-seed-test" tools/auction-seed/seed.ts
+assert_selects "rewind selects only itself" \
+    "$always rewind-typecheck rewind-lint rewind-test" tools/rewind/src/cli.ts
 assert_selects "prefix match stops at the directory" "$always" apps/identity-old/readme.md
 assert_selects "shared prefix match stops at the directory" "$always" shared/dotnet-old/readme.md
 assert_selects "auction selects auction" "$always auction-verify" apps/auction/build.sbt
