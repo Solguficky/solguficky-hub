@@ -261,6 +261,47 @@ describe("buildShareCardPayload", () => {
     expect(unknown.pledge2027).toBeNull();
   });
 
+  it("rejects contaminated headline and stat.label, keeping controlled labels and community totals", () => {
+    const personal = profile(idVeteran);
+    personal.share_card_defaults.headline = "Анна · покупки 7500 ₽";
+    for (const stat of personal.share_card_defaults.stats) {
+      stat.label = "Покупки 7500 ₽";
+    }
+    const payload = buildShareCardPayload({
+      community: fixture.community,
+      personal,
+      enabled: { community_auction: true, attended_count: true },
+    });
+    const serialized = JSON.stringify(payload);
+    expect(payload.archetype?.title).toBe("Муринский книголюб");
+    expect(serialized).not.toContain("Анна");
+    expect(serialized).not.toContain("7500");
+    expect(
+      payload.stats.find((stat) => stat.key === "attended_count")?.label,
+    ).toBe("Сходок за год");
+    expect(serialized).not.toContain("Покупки 7500");
+    expect(
+      payload.stats.find((stat) => stat.key === "community_auction")?.value,
+    ).toContain("60 089 ₽");
+  });
+
+  it("falls back to the safe archetype when personal archetype text leaks money or a companion name", () => {
+    const personal = profile(idVeteran);
+    personal.share_card_defaults.headline = "Анна · покупки 7500 ₽";
+    personal.archetype.title = "Анна и рубли 7500";
+    personal.archetype.subtitle = "Покупки на 4200 ₽";
+    const payload = buildShareCardPayload({
+      community: fixture.community,
+      personal,
+    });
+    expect(payload.archetype?.title).toBe("Согуфик года");
+    expect(payload.archetype?.subtitle).toBe(
+      "Был рядом, и год получился общим",
+    );
+    expect(JSON.stringify(payload)).not.toContain("Анна");
+    expect(JSON.stringify(payload)).not.toContain("7500");
+  });
+
   it("sanitizes forbidden phrases and strips @username from all card text", () => {
     const personal = profile(idVeteran);
     personal.archetype.title = "@alice «Безмолвный пациент»";

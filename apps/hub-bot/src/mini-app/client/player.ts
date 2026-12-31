@@ -44,6 +44,24 @@ const defaultSwipeThresholdPx = 48;
 const defaultViewportWidth = 375;
 const moveTolerancePx = 10;
 
+export type PointerRect = {
+  left: number;
+  top: number;
+  width: number;
+};
+
+export function localPointerPosition(
+  clientX: number,
+  clientY: number,
+  rect: PointerRect,
+): { x: number; y: number; width: number } {
+  return {
+    x: clientX - rect.left,
+    y: clientY - rect.top,
+    width: rect.width > 0 ? rect.width : defaultViewportWidth,
+  };
+}
+
 function clamp01(value: number): number {
   if (Number.isNaN(value)) return 0;
   return Math.min(1, Math.max(0, value));
@@ -54,7 +72,7 @@ export class StoryPlayer {
   private readonly haptics: HapticPort;
   private readonly reducedMotion: boolean;
   private readonly completedInteractions: Set<string>;
-  private readonly viewportWidth: number;
+  private viewportWidth: number;
   private readonly holdThresholdMs: number;
   private readonly swipeThresholdPx: number;
   private readonly now: () => number;
@@ -127,6 +145,12 @@ export class StoryPlayer {
 
   get completedInteractionIds(): string[] {
     return [...this.completedInteractions];
+  }
+
+  setViewportWidth(width: number): void {
+    if (Number.isFinite(width) && width > 0) {
+      this.viewportWidth = width;
+    }
   }
 
   progress(): number[] {

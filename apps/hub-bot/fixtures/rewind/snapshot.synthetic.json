@@ -802,14 +802,14 @@
           "buyer": false,
           "creator": false,
           "predictor_winner": false,
-          "raffle_participant": true,
+          "raffle_participant": false,
           "raffle_winner": false,
           "set_collector": false
         },
         "bidding": null,
         "creator": null,
         "predictions": null,
-        "raffle": { "ticket_number": 5, "won": false },
+        "raffle": null,
         "lot_sets_collected": []
       },
       "archetype": {

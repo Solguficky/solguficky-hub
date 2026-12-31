@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { parseSnapshot } from "../snapshot.js";
 import {
   buildDeck,
   chapterLabels,
@@ -8,6 +9,7 @@ import {
   deckText,
   effectiveEdgeCase,
   isOnlyFailedPredictions,
+  personalAuctionHasVisibleRoles,
   resolveArchetype,
   type Slide,
   type SlideDeck,
@@ -82,6 +84,84 @@ describe("buildDeck", () => {
     expect(deck.chapters.every((chapter) => chapter.slideIds.length > 0)).toBe(
       true,
     );
+    expect(allText).toContain("26 декабря");
+    expect(allText).toContain("новогодняя мини-сходка");
+  });
+
+  it("shows a ticket-only raffle participant instead of hiding the auction block", () => {
+    const personal = profile(idFailedPredictions);
+    personal.auction!.roles.raffle_participant = true;
+    personal.auction!.raffle = { ticket_number: 5, won: false };
+    expect(isOnlyFailedPredictions(personal.auction)).toBe(false);
+    expect(personalAuctionHasVisibleRoles(personal.auction)).toBe(true);
+
+    const deck = deckFor(personal);
+    const raffle = slide(deck, "personal_auction_raffle");
+    expect(raffle?.title).toBe("Билет розыгрыша");
+    expect(deckText(raffle as Slide)).toContain("5");
+    expect(kinds(deck)).not.toContain("personal_auction_bidding");
+    expect(kinds(deck)).not.toContain("personal_auction_predictions");
+  });
+
+  it("neutralizes banned lot names but keeps personal purchase sums, creator prices and set counts", () => {
+    const personal = profile(idVeteran);
+    personal.auction!.bidding!.purchases = [
+      {
+        lot_id: "l-1",
+        title: "Свыня",
+        price_rub: 7500,
+        image_asset: null,
+      },
+    ];
+    personal.auction!.bidding!.total_spent_rub = 7500;
+    personal.auction!.creator!.lots = [
+      {
+        lot_id: "l-2",
+        title: "Костяной инженер",
+        sold: true,
+        final_price_rub: 4200,
+        image_asset: null,
+      },
+    ];
+    personal.auction!.creator!.lots_count = 1;
+    personal.auction!.lot_sets_collected = ["Обличия Гуфена"];
+
+    const deck = deckFor(personal);
+    const bidding = slide(deck, "personal_auction_bidding");
+    const creator = slide(deck, "personal_auction_creator");
+    const sets = slide(deck, "personal_auction_sets");
+
+    expect(bidding).toBeDefined();
+    expect(bidding?.lines.join("\n")).toContain("лот сообщества");
+    expect(bidding?.lines.join("\n")).toMatch(/7\s500/u);
+    expect(bidding?.lines.join("\n")).toContain("Всего покупок");
+    expect(creator).toBeDefined();
+    expect(creator?.lines.join("\n")).toContain("лот сообщества");
+    expect(creator?.lines.join("\n")).toMatch(/4\s200/u);
+    expect(sets).toBeDefined();
+    expect(sets?.lines).toEqual(["лот сообщества"]);
+    expect(sets?.stats).toEqual([{ label: "Сетов", value: "1" }]);
+
+    const allText = texts(deck).toLowerCase();
+    expect(allText).not.toContain("свын");
+    expect(allText).not.toContain("костяной инженер");
+    expect(allText).not.toContain("обличия гуфена");
+  });
+
+  it("accepts emoji initials end-to-end through parseSnapshot and buildDeck", () => {
+    const doc = structuredClone(fixture) as unknown as Record<string, any>;
+    doc["personal_by_identity_id"][idVeteran]["companions"][0]["initials"] =
+      "🦊А";
+    const parsed = parseSnapshot(JSON.stringify(doc));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const personal = parsed.config.personalByIdentityId.get(idVeteran) ?? null;
+    const deck = buildDeck({
+      community: parsed.config.community,
+      personal,
+    });
+    const companionsSlide = slide(deck, "personal_companions");
+    expect(companionsSlide?.companions?.[0]?.initials).toBe("🦊А");
   });
 
   it("kinds of zero_activity profile match personal = null", () => {
@@ -379,7 +459,36 @@ describe("companionsForStory", () => {
     );
     expect(companionsSlide?.companions?.[1]?.avatarDataUrl).toBeNull();
     expect(companionsSlide?.companions?.[1]?.initials).toBe("Б");
+    expect(companionsSlide?.lines).toEqual([]);
     expect(deckText(companionsSlide as Slide)).not.toContain("@");
+  });
+
+  it("keeps distinct companions with identical name and shared count when avatars differ", () => {
+    const personal = profile(idVeteran);
+    const avatar =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Z2ZkAAAAASUVORK5CYII=";
+    personal.companions = [
+      {
+        display_name: "Анна",
+        initials: "А",
+        shared_meetups: 3,
+        avatar_data_url: null,
+      },
+      {
+        display_name: "Анна",
+        initials: "А",
+        shared_meetups: 3,
+        avatar_data_url: avatar,
+      },
+    ];
+    const companions = companionsForStory(personal);
+    expect(companions).toHaveLength(2);
+    expect(
+      companions.filter((item) => item.avatarDataUrl === null),
+    ).toHaveLength(1);
+    expect(
+      companions.filter((item) => item.avatarDataUrl === avatar),
+    ).toHaveLength(1);
   });
 
   it("resolveArchetype returns snapshot archetype or warm fallback without observer label", () => {
@@ -390,6 +499,14 @@ describe("companionsForStory", () => {
     expect(fallback.source).toBe("fallback");
     expect(fallback.title.toLowerCase()).not.toContain("наблюдател");
     expect(resolveArchetype(null, "one_meetup").title).toBe("Начало положено");
+  });
+
+  it("does not duplicate archetype text in body or lines", () => {
+    const deck = deckFor(profile(idVeteran));
+    const archetypeSlide = slide(deck, "personal_archetype");
+    expect(archetypeSlide?.body).toBeUndefined();
+    expect(archetypeSlide?.lines).toEqual([]);
+    expect(archetypeSlide?.title).toBe("Муринский книголюб");
   });
 });
 

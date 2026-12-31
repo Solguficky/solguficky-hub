@@ -1,5 +1,6 @@
 import {
   effectiveEdgeCase,
+  fallbackArchetype,
   isOnlyFailedPredictions,
   monthName,
   resolveArchetype,
@@ -77,11 +78,40 @@ export const shareStatOrder: readonly ShareStatKey[] = [
   "community_auction",
 ];
 
+const personalMoneyPattern = /\d[\d\s\u00a0]*\s*(?:₽|руб\.?|р\.?\b)/i;
+
 function safeCardText(value: string): string {
   return sanitizeStoryText(value)
     .replace(/@[A-Za-z0-9_]+/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function isSafePersonalCardText(
+  text: string,
+  personal: PersonalSnapshot | null,
+): boolean {
+  if (personalMoneyPattern.test(text)) return false;
+  if (personal === null) return true;
+  const lowered = text.toLocaleLowerCase("ru");
+  for (const companion of personal.companions) {
+    const name = companion.display_name
+      .replace(/@[A-Za-z0-9_]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLocaleLowerCase("ru");
+    if (name !== "" && lowered.includes(name)) return false;
+  }
+  return true;
+}
+
+function safePersonalCardText(
+  value: string,
+  personal: PersonalSnapshot | null,
+): string | null {
+  const cleaned = safeCardText(value);
+  if (cleaned === "") return null;
+  return isSafePersonalCardText(cleaned, personal) ? cleaned : null;
 }
 
 function defaultLabels(): Record<ShareStatKey, string> {
@@ -122,8 +152,10 @@ function auctionBadge(personal: PersonalSnapshot | null): string | null {
         : `Угадано прогнозов: ${predictions.guessed_count}`,
     );
   }
-  if (auction.raffle?.won === true) {
-    parts.push("Победитель розыгрыша");
+  if (auction.raffle !== null) {
+    parts.push(
+      auction.raffle.won ? "Победитель розыгрыша" : "Участник розыгрыша",
+    );
   }
   if (auction.lot_sets_collected.length > 0) {
     parts.push(`Собрано сетов: ${auction.lot_sets_collected.length}`);
@@ -188,11 +220,7 @@ function computedValues(
 function defaultsFromInput(
   input: ShareCardInput,
   values: Record<ShareStatKey, { available: boolean; value: string }>,
-): {
-  enabled: Record<ShareStatKey, boolean>;
-  labels: Record<ShareStatKey, string>;
-} {
-  const labels = defaultLabels();
+): { enabled: Record<ShareStatKey, boolean> } {
   const enabled: Record<ShareStatKey, boolean> = {
     attended_count: false,
     favorite_kind: false,
@@ -211,16 +239,13 @@ function defaultsFromInput(
   }
   if (input.personal !== null) {
     for (const stat of input.personal.share_card_defaults.stats) {
-      if (stat.label.trim() !== "") {
-        labels[stat.key] = safeCardText(stat.label);
-      }
       enabled[stat.key] = stat.default_enabled;
     }
   }
   for (const key of shareStatOrder) {
     enabled[key] = enabled[key] && values[key].available;
   }
-  return { enabled, labels };
+  return { enabled };
 }
 
 export function buildShareCardOptions(
@@ -228,13 +253,14 @@ export function buildShareCardOptions(
 ): ShareCardFieldOption[] {
   const values = computedValues(input.community, input.personal);
   const defaults = defaultsFromInput(input, values);
+  const labels = defaultLabels();
   return shareStatOrder.map((key) => {
     const available = values[key].available;
     const defaultEnabled = defaults.enabled[key] === true;
     const override = input.enabled?.[key];
     return {
       key,
-      label: safeCardText(defaults.labels[key]),
+      label: labels[key],
       value: safeCardText(values[key].value),
       available,
       defaultEnabled,
@@ -258,27 +284,33 @@ function resolvePledge(
 export function buildShareCardPayload(input: ShareCardInput): ShareCardPayload {
   const options = buildShareCardOptions(input);
   const edge = effectiveEdgeCase(input.personal);
-  const archetype = resolveArchetype(input.personal, edge);
+  const fallback = fallbackArchetype(edge);
+  const resolved = resolveArchetype(input.personal, edge);
+  const safeResolvedTitle =
+    safePersonalCardText(resolved.title, input.personal) ?? fallback.title;
+  const safeResolvedSubtitle =
+    safePersonalCardText(resolved.subtitle, input.personal) ??
+    fallback.subtitle;
   const rawTitle = input.community.cover.working_title.trim();
   const communityTitle =
     rawTitle === ""
       ? defaultCommunityTitle
       : safeCardText(rawTitle) || defaultCommunityTitle;
-  const defaultHeadline = safeCardText(
+  const defaultHeadline = safePersonalCardText(
     input.personal?.share_card_defaults.headline ?? "",
+    input.personal,
   );
-  const headline =
-    defaultHeadline !== ""
-      ? defaultHeadline
-      : input.personal === null && edge === "zero_activity"
-        ? "Мой старт в 2027"
-        : safeCardText(archetype.title);
+  const zeroStartHeadline =
+    input.personal === null && edge === "zero_activity"
+      ? "Мой старт в 2027"
+      : null;
+  const headline = defaultHeadline ?? zeroStartHeadline ?? safeResolvedTitle;
   return {
     communityTitle,
     year: 2026,
     archetype: {
       title: headline,
-      subtitle: safeCardText(archetype.subtitle),
+      subtitle: safeResolvedSubtitle,
     },
     stats: options
       .filter((option) => option.available && option.enabled)

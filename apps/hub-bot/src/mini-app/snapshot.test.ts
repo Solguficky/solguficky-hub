@@ -404,6 +404,20 @@ describe("snapshot", () => {
     expect(maxSize.ok).toBe(true);
   });
 
+  it("counts companion initials by Unicode codepoints", () => {
+    const two = parseFixture((doc) => {
+      doc["personal_by_identity_id"][identityA]["companions"][0]["initials"] =
+        "🦊А";
+    });
+    expect(two.ok).toBe(true);
+
+    const three = parseFixture((doc) => {
+      doc["personal_by_identity_id"][identityA]["companions"][0]["initials"] =
+        "🦊АБ";
+    });
+    expect(three.ok).toBe(false);
+  });
+
   it("rejects 16 KiB avatar budget overflow by one byte", () => {
     const result = parseFixture((doc) => {
       const prefix = "data:image/webp;base64,";

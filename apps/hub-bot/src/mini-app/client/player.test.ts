@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { Slide } from "./deck.js";
 import type { HapticPort } from "./haptics.js";
-import { type StoryEvent, StoryPlayer, startStoryLoop } from "./player.js";
+import {
+  localPointerPosition,
+  type StoryEvent,
+  StoryPlayer,
+  startStoryLoop,
+} from "./player.js";
 
 function makeSlide(overrides: Partial<Slide> = {}): Slide {
   return {
@@ -368,6 +373,29 @@ describe("StoryPlayer", () => {
     player.pointerMove(215, 100);
     player.pointerUp(215, 100);
     expect(player.index).toBe(0);
+  });
+
+  it("uses updated viewport width and local pointer coordinates", () => {
+    expect(
+      localPointerPosition(460, 50, { left: 430, top: 20, width: 420 }),
+    ).toEqual({ x: 30, y: 30, width: 420 });
+    expect(
+      localPointerPosition(460, 50, { left: 0, top: 0, width: 0 }).width,
+    ).toBe(375);
+
+    const { player } = makePlayer([
+      makeSlide({ id: "a" }),
+      makeSlide({ id: "b" }),
+    ]);
+    player.setViewportWidth(1000);
+    player.pointerDown(300, 100);
+    player.pointerUp(300, 100);
+    expect(player.index).toBe(0);
+
+    player.setViewportWidth(375);
+    player.pointerDown(300, 100);
+    player.pointerUp(300, 100);
+    expect(player.index).toBe(1);
   });
 
   it("pointer cancel removes hold pause without navigating", () => {

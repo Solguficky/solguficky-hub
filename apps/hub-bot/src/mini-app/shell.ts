@@ -368,6 +368,7 @@ body {
     animation: none;
   }
 }
+[hidden] { display: none !important; }
 `;
 
 // Точка входа модуля клиента: `app.js` остаётся стабильным адресом оболочки,

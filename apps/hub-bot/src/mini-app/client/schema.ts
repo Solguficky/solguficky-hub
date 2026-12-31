@@ -397,6 +397,12 @@ function isNoUsernameName(value: unknown): value is string {
   return isNonEmptyStr(value) && !value.includes("@");
 }
 
+function isInitials(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const codePoints = Array.from(value.trim());
+  return codePoints.length >= 1 && codePoints.length <= 2;
+}
+
 function validateCalendarEntry(
   value: unknown,
 ): value is Record<string, unknown> {
@@ -654,9 +660,7 @@ function validatePersonal(value: unknown): value is PersonalSnapshot {
       (item): item is Record<string, unknown> =>
         isObj(item) &&
         isNoUsernameName(item["display_name"]) &&
-        isStr(item["initials"]) &&
-        item["initials"].length >= 1 &&
-        item["initials"].length <= 2 &&
+        isInitials(item["initials"]) &&
         isInt(item["shared_meetups"], 2) &&
         (item["avatar_data_url"] === null ||
           isValidAvatarDataUrl(item["avatar_data_url"])),

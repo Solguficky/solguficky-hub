@@ -65,8 +65,11 @@ export function createShareCardRenderer(deps: ShareCardUiDeps): SlideRenderer {
       wrap.append(make("h1", "slide__title", slide.title));
       wrap.append(make("p", "slide__subtitle", slide.subtitle ?? ""));
 
-      const canvas = make("canvas", "share__canvas");
+      const canvas = make("canvas");
       canvas.dataset["interactive"] = "true";
+      const preview = make("img", "share__canvas");
+      preview.alt = "Карточка итогов 2026";
+      preview.dataset["interactive"] = "true";
       const previewPayload = () =>
         buildShareCardPayload({
           community: deps.community,
@@ -80,6 +83,12 @@ export function createShareCardRenderer(deps: ShareCardUiDeps): SlideRenderer {
           previewPayload(),
           deps.theme,
         );
+        try {
+          preview.src = canvas.toDataURL("image/png");
+        } catch {
+          // Если canvas недоступен, превью остаётся пустым, экспорт ниже
+          // всё равно попробует собрать PNG.
+        }
       };
 
       const hint = make("p", "share__hint");
@@ -89,7 +98,7 @@ export function createShareCardRenderer(deps: ShareCardUiDeps): SlideRenderer {
         hint.hidden = text === null;
       };
 
-      wrap.append(canvas);
+      wrap.append(preview);
 
       wrap.append(make("p", "share__label", "Поля карточки"));
       const fields = make("div", "share__fields");

@@ -214,10 +214,7 @@ function clean(text: string): string {
 }
 
 function cleanLines(lines: readonly string[]): string[] {
-  return lines
-    .filter((line) => !isBannedLotTitle(line))
-    .map(clean)
-    .filter((line) => line.trim() !== "");
+  return lines.map(clean).filter((line) => line.trim() !== "");
 }
 
 function displayNameWithoutUsername(name: string): string {
@@ -236,24 +233,23 @@ function initialsOf(name: string): string {
     .filter((word) => word !== "");
   if (words.length === 0) return "•";
   const first = words.slice(0, 2).map((word) => [...word][0] ?? "");
-  return first.join("").toLocaleUpperCase("ru").slice(0, 2) || "•";
+  return (
+    Array.from(first.join("").toLocaleUpperCase("ru")).slice(0, 2).join("") ||
+    "•"
+  );
 }
 
 export function companionsForStory(
   personal: PersonalSnapshot | null,
 ): CompanionSlideView[] {
   if (personal === null) return [];
-  const seen = new Set<string>();
   const companions: CompanionSlideView[] = [];
   for (const companion of personal.companions) {
     if (companion.shared_meetups < 2) continue;
     const displayName = displayNameWithoutUsername(companion.display_name);
     const initials =
-      companion.initials.trim().slice(0, 2) ||
+      Array.from(companion.initials.trim()).slice(0, 2).join("") ||
       (displayName !== "" ? initialsOf(displayName) : "•");
-    const key = `${displayName}\u0000${initials}\u0000${companion.shared_meetups}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
     companions.push({
       displayName: displayName !== "" ? displayName : initials,
       initials,
@@ -314,6 +310,17 @@ const fallbackArchetypes: Readonly<
   },
 };
 
+export function fallbackArchetype(edgeCase: EdgeCase): ResolvedArchetype {
+  const fallback = fallbackArchetypes[edgeCase];
+  return {
+    code: fallback.code,
+    source: "fallback",
+    title: fallback.title,
+    subtitle: fallback.subtitle,
+    accentSlug: fallback.accent,
+  };
+}
+
 export function resolveArchetype(
   personal: PersonalSnapshot | null,
   edgeCase: EdgeCase,
@@ -333,14 +340,7 @@ export function resolveArchetype(
       accentSlug: raw.accent_slug ?? "community",
     };
   }
-  const fallback = fallbackArchetypes[edgeCase];
-  return {
-    code: fallback.code,
-    source: "fallback",
-    title: fallback.title,
-    subtitle: fallback.subtitle,
-    accentSlug: fallback.accent,
-  };
+  return fallbackArchetype(edgeCase);
 }
 
 type AuctionRolesView = {
@@ -354,17 +354,14 @@ export function personalAuctionHasVisibleRoles(
 ): boolean {
   if (auction === null) return false;
   if (auction.bidding !== null && auction.bidding.bids_count > 0) return true;
-  if (
-    auction.bidding !== null &&
-    auction.bidding.purchases.some((lot) => !isBannedLotTitle(lot.title))
-  ) {
+  if (auction.bidding !== null && auction.bidding.purchases.length > 0) {
     return true;
   }
   if (auction.creator !== null) return true;
   if (auction.predictions !== null && auction.predictions.guessed_count > 0) {
     return true;
   }
-  if (auction.raffle?.won === true) return true;
+  if (auction.raffle !== null) return true;
   if (auction.lot_sets_collected.length > 0) return true;
   return false;
 }
@@ -380,7 +377,7 @@ export function isOnlyFailedPredictions(
     bids === 0 &&
     purchases === 0 &&
     auction.creator === null &&
-    auction.raffle?.won !== true &&
+    auction.raffle === null &&
     auction.lot_sets_collected.length === 0 &&
     guessed === 0
   );
@@ -401,9 +398,7 @@ function auctionSlides(
 
   const slides: Slide[] = [];
   const bidding = auction.bidding;
-  const purchases = (bidding?.purchases ?? []).filter(
-    (lot) => !isBannedLotTitle(lot.title),
-  );
+  const purchases = bidding?.purchases ?? [];
   if (bidding !== null && (bidding.bids_count > 0 || purchases.length > 0)) {
     const lines = cleanLines([
       ...purchases.map(
@@ -435,7 +430,7 @@ function auctionSlides(
 
   if (auction.creator !== null) {
     const creator = auction.creator;
-    const lots = creator.lots.filter((lot) => !isBannedLotTitle(lot.title));
+    const lots = creator.lots;
     const lines = cleanLines([
       "Спасибо за работы — они сделали аукцион особенным",
       ...lots.map((lot) =>
@@ -520,7 +515,12 @@ function auctionSlides(
       title: "Ты собрал сет",
       subtitle: "Целый набор лотов — в одни руки",
       lines: sets,
-      stats: [{ label: "Сетов", value: String(sets.length) }],
+      stats: [
+        {
+          label: "Сетов",
+          value: String(auction.lot_sets_collected.length),
+        },
+      ],
     });
   }
 
@@ -736,12 +736,7 @@ function personalSlides(
         animationMs,
         title: headline,
         subtitle: "Люди, с которыми ты пересекался чаще всего",
-        lines: cleanLines(
-          companions.map(
-            (companion) =>
-              `${companion.displayName} — ${companion.sharedMeetups} общих сходок`,
-          ),
-        ),
+        lines: [],
         stats: [],
         companions,
       });
@@ -757,8 +752,7 @@ function personalSlides(
     animationMs,
     title: archetype.title,
     subtitle: archetype.subtitle,
-    body: clean(archetype.subtitle),
-    lines: cleanLines([archetype.title]),
+    lines: [],
     stats: [],
     interactive: interactions
       ? {
@@ -797,6 +791,15 @@ function communitySlides(
   const peakLines = meetups.peak_months.map(
     (peak) => `${monthName(peak.month)} — ${peak.count} сходок`,
   );
+  const newYearMeetup = meetups.calendar.find(
+    (meetup) =>
+      meetup.date === "2026-12-26" || meetup.tags.includes("new_year"),
+  );
+  if (newYearMeetup !== undefined) {
+    peakLines.push(
+      `${newYearMeetup.date.slice(8, 10)} декабря — новогодняя мини-сходка / стрим (входит в ${meetups.total_count} сходок)`,
+    );
+  }
   slides.push({
     id: "community-scale",
     kind: "community_scale",
@@ -805,7 +808,7 @@ function communitySlides(
     animationMs,
     title: `${meetups.total_count} сходок в ${meetups.active_months_count} месяцах`,
     subtitle: "Год получился плотным и тёплым",
-    lines: cleanLines(peakLines.length > 0 ? peakLines : []),
+    lines: cleanLines(peakLines),
     stats: [
       { label: "Сходок", value: String(meetups.total_count) },
       { label: "Активных месяцев", value: String(meetups.active_months_count) },

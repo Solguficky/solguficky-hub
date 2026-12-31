@@ -1,9 +1,13 @@
+import { AppLifecycle } from "./app-lifecycle.js";
 import {
   type ClientState,
+  type DevSnapshot,
   devProfilesEnabled,
   devProfilesMetaName,
   devProfileViews,
   devSnapshotPath,
+  firstDevEnvelope,
+  initialAction,
   loadRewind,
   parseDevSnapshot,
   stateView,
@@ -15,7 +19,12 @@ import {
   prefersReducedMotion,
   type TelegramHapticsLike,
 } from "./haptics.js";
-import { type StoryEvent, StoryPlayer, startStoryLoop } from "./player.js";
+import {
+  localPointerPosition,
+  type StoryEvent,
+  StoryPlayer,
+  startStoryLoop,
+} from "./player.js";
 import {
   createBaseDefaultRegistry,
   createDefaultRenderer,
@@ -122,7 +131,34 @@ function main(): void {
   let registry = createBaseDefaultRegistry();
   let pointerActive = false;
   let devSnapshotLoaded = false;
-  let loadSequence = 0;
+  const startLoopInternal = (): void => {
+    if (
+      player === null ||
+      stopLoop !== null ||
+      lifecycle === null ||
+      !lifecycle.pageActive
+    ) {
+      return;
+    }
+    stopLoop = startStoryLoop(
+      player,
+      (callback) => window.requestAnimationFrame(callback),
+      (handle) => window.cancelAnimationFrame(handle),
+    );
+  };
+  let lifecycle: AppLifecycle | null = null;
+  lifecycle = new AppLifecycle({
+    setTelegramActive: (active) => {
+      player?.setTelegramActive(active);
+    },
+    stopLoop: () => {
+      stopLoop?.();
+      stopLoop = null;
+    },
+    startLoop: () => {
+      startLoopInternal();
+    },
+  });
 
   const showState = (state: ClientState): void => {
     const view = stateView(state);
@@ -239,17 +275,15 @@ function main(): void {
       haptics,
       reducedMotion,
       completedInteractions: readCompleted(),
-      viewportWidth: slideEl.clientWidth || 375,
+      viewportWidth:
+        slideEl.getBoundingClientRect().width || slideEl.clientWidth || 375,
       onEvent: handleEvent,
     });
+    player.setTelegramActive(lifecycle?.telegramActive !== false);
     player.setHidden(document.hidden);
     renderSlide();
     renderProgress();
-    stopLoop = startStoryLoop(
-      player,
-      (callback) => window.requestAnimationFrame(callback),
-      (handle) => window.cancelAnimationFrame(handle),
-    );
+    lifecycle?.startLoopIfPossible(player !== null, stopLoop !== null);
   };
 
   retryButton.addEventListener("click", () => {
@@ -259,11 +293,25 @@ function main(): void {
   const isInteractiveTarget = (target: EventTarget | null): boolean =>
     target instanceof Element && target.closest("[data-interactive]") !== null;
 
+  const pointerPoint = (
+    event: PointerEvent,
+  ): { x: number; y: number; width: number } => {
+    const rect = slideEl.getBoundingClientRect();
+    const point = localPointerPosition(event.clientX, event.clientY, {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width || slideEl.clientWidth || 375,
+    });
+    player?.setViewportWidth(point.width);
+    return point;
+  };
+
   slideEl.addEventListener("pointerdown", (event) => {
     if (player === null || isInteractiveTarget(event.target)) return;
     if (event.button !== 0 && event.pointerType === "mouse") return;
     pointerActive = true;
-    player.pointerDown(event.clientX, event.clientY);
+    const point = pointerPoint(event);
+    player.pointerDown(point.x, point.y);
     try {
       slideEl.setPointerCapture(event.pointerId);
     } catch {
@@ -272,12 +320,14 @@ function main(): void {
   });
   slideEl.addEventListener("pointermove", (event) => {
     if (!pointerActive || player === null) return;
-    player.pointerMove(event.clientX, event.clientY);
+    const point = pointerPoint(event);
+    player.pointerMove(point.x, point.y);
   });
   const endPointer = (event: PointerEvent): void => {
     if (!pointerActive || player === null) return;
     pointerActive = false;
-    player.pointerUp(event.clientX, event.clientY);
+    const point = pointerPoint(event);
+    player.pointerUp(point.x, point.y);
   };
   slideEl.addEventListener("pointerup", endPointer);
   slideEl.addEventListener("pointercancel", () => {
@@ -306,75 +356,114 @@ function main(): void {
     player?.setHidden(document.hidden);
   });
   telegram?.onEvent?.("deactivated", () => {
-    player?.setTelegramActive(false);
+    lifecycle?.telegramDeactivated();
   });
   telegram?.onEvent?.("activated", () => {
-    player?.setTelegramActive(true);
+    lifecycle?.telegramActivated();
   });
 
-  const setupDevProfiles = async (): Promise<void> => {
-    if (devSnapshotLoaded) return;
-    const meta = document.querySelector<HTMLMetaElement>(
+  const devMetaContent = (): string | null =>
+    document.querySelector<HTMLMetaElement>(
       `meta[name="${devProfilesMetaName}"]`,
-    );
-    if (!devProfilesEnabled(meta?.content ?? null, false)) {
-      devEl.hidden = true;
-      return;
-    }
+    )?.content ?? null;
+
+  const fetchDevSnapshot = async (): Promise<DevSnapshot | null> => {
+    if (!devProfilesEnabled(devMetaContent(), false)) return null;
     try {
       const response = await fetch(devSnapshotPath, {
         method: "GET",
         credentials: "omit",
         cache: "no-store",
       });
-      if (response.status !== 200) {
-        devEl.hidden = true;
-        return;
-      }
-      const snapshot = parseDevSnapshot(await response.json());
-      if (snapshot === null) {
-        devEl.hidden = true;
-        return;
-      }
-      devSnapshotLoaded = true;
-      const label = document.createElement("label");
-      label.textContent = "Dev-профиль синтетической фикстуры";
-      const select = document.createElement("select");
-      const nullOption = document.createElement("option");
-      nullOption.value = "";
-      nullOption.textContent = "personal = null";
-      select.append(nullOption);
-      for (const profile of devProfileViews(snapshot)) {
-        const option = document.createElement("option");
-        option.value = profile.identityId;
-        option.textContent = `${profile.displayName} · ${profile.edgeCase}`;
-        select.append(option);
-      }
-      select.addEventListener("change", () => {
-        if (currentEnvelope === null) return;
-        const chosen = snapshot.profiles.find(
-          (profile) => profile.identityId === select.value,
-        );
-        startStory({
-          community: currentEnvelope.community,
-          personal: chosen?.personal ?? null,
-        });
-      });
-      devEl.replaceChildren(label, select);
-      devEl.hidden = false;
+      if (response.status !== 200) return null;
+      return parseDevSnapshot(await response.json());
     } catch {
-      devEl.hidden = true;
+      return null;
     }
   };
 
+  const renderDevProfiles = (
+    snapshot: DevSnapshot,
+    selectedIdentityId?: string,
+  ): void => {
+    const label = document.createElement("label");
+    label.textContent = "Dev-профиль синтетической фикстуры";
+    const select = document.createElement("select");
+    const nullOption = document.createElement("option");
+    nullOption.value = "";
+    nullOption.textContent = "personal = null";
+    select.append(nullOption);
+    for (const profile of devProfileViews(snapshot)) {
+      const option = document.createElement("option");
+      option.value = profile.identityId;
+      option.textContent = `${profile.displayName} · ${profile.edgeCase}`;
+      select.append(option);
+    }
+    if (selectedIdentityId !== undefined) {
+      select.value = selectedIdentityId;
+    }
+    select.addEventListener("change", () => {
+      if (currentEnvelope === null) return;
+      const chosen = snapshot.profiles.find(
+        (profile) => profile.identityId === select.value,
+      );
+      const personal = chosen?.personal ?? null;
+      startStory({
+        community: currentEnvelope.community,
+        personal,
+      });
+      showState(personal === null ? "empty_personal" : "ready");
+    });
+    devEl.replaceChildren(label, select);
+    devEl.hidden = false;
+  };
+
+  const setupDevProfiles = async (): Promise<void> => {
+    if (devSnapshotLoaded) return;
+    const snapshot = await fetchDevSnapshot();
+    if (snapshot === null) {
+      devEl.hidden = true;
+      return;
+    }
+    devSnapshotLoaded = true;
+    renderDevProfiles(snapshot);
+  };
+
+  const loadDevEntry = async (): Promise<void> => {
+    if (lifecycle === null) return;
+    const sequence = lifecycle.beginLoad();
+    stopLoop?.();
+    stopLoop = null;
+    player = null;
+    showState("loading");
+    const snapshot = await fetchDevSnapshot();
+    if (!lifecycle.isCurrentLoad(sequence)) return;
+    if (snapshot === null) {
+      showState("invalid_context");
+      return;
+    }
+    const envelope = firstDevEnvelope(snapshot);
+    currentEnvelope = envelope;
+    devSnapshotLoaded = true;
+    try {
+      startStory(envelope);
+    } catch {
+      showState("unavailable");
+      return;
+    }
+    showState(envelope.personal === null ? "empty_personal" : "ready");
+    renderDevProfiles(snapshot, snapshot.profiles[0]?.identityId ?? "");
+  };
+
   const load = async (): Promise<void> => {
-    const sequence = ++loadSequence;
+    if (lifecycle === null) return;
+    const sequence = lifecycle.beginLoad();
     stopLoop?.();
     stopLoop = null;
     player = null;
     showState("loading");
     const outcome = await loadRewind({ initData });
-    if (sequence !== loadSequence) return;
+    if (!lifecycle.isCurrentLoad(sequence)) return;
     if (!outcome.ok) {
       showState(outcome.state);
       return;
@@ -394,14 +483,22 @@ function main(): void {
   };
 
   window.addEventListener("pagehide", () => {
-    stopLoop?.();
-    stopLoop = null;
+    lifecycle?.pageHide();
+  });
+  window.addEventListener("pageshow", () => {
+    lifecycle?.pageShow(player !== null, stopLoop !== null);
   });
 
-  if (initData.trim() === "") {
-    showState("invalid_context");
-  } else {
+  const action = initialAction(
+    initData,
+    devProfilesEnabled(devMetaContent(), false),
+  );
+  if (action === "dev") {
+    void loadDevEntry();
+  } else if (action === "load") {
     void load();
+  } else {
+    showState("invalid_context");
   }
 }
 

@@ -165,6 +165,27 @@ export function devProfilesEnabled(
   return !production && metaContent === "1";
 }
 
+export type InitialAction = "load" | "dev" | "invalid_context";
+
+export function initialAction(
+  initData: string,
+  devEnabled: boolean,
+): InitialAction {
+  if (initData.trim() !== "") return "load";
+  return devEnabled ? "dev" : "invalid_context";
+}
+
+export function firstDevEnvelope(snapshot: DevSnapshot): {
+  community: CommunitySnapshot;
+  personal: PersonalSnapshot | null;
+} {
+  const first = snapshot.profiles[0];
+  return {
+    community: snapshot.community,
+    personal: first?.personal ?? null,
+  };
+}
+
 export type DevProfileView = {
   identityId: string;
   displayName: string;

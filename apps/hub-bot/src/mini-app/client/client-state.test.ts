@@ -6,6 +6,8 @@ import {
   clientStateForResponse,
   devProfilesEnabled,
   devProfileViews,
+  firstDevEnvelope,
+  initialAction,
   loadRewind,
   parseDevSnapshot,
   stateView,
@@ -202,6 +204,25 @@ describe("dev profiles", () => {
     expect(parseDevSnapshot(null)).toBeNull();
     expect(
       parseDevSnapshot({ community: {}, personal_by_identity_id: [] }),
+    ).toBeNull();
+  });
+
+  it("opens the synthetic dev entry without initData only when dev profiles are enabled", () => {
+    expect(initialAction("", true)).toBe("dev");
+    expect(initialAction("   ", true)).toBe("dev");
+    expect(initialAction("", false)).toBe("invalid_context");
+    expect(initialAction("signed", false)).toBe("load");
+    expect(initialAction("signed", true)).toBe("load");
+
+    const snapshot = parseDevSnapshot(fixture);
+    expect(snapshot).not.toBeNull();
+    if (snapshot === null) return;
+    const envelope = firstDevEnvelope(snapshot);
+    expect(envelope.community).toBe(snapshot.community);
+    expect(envelope.personal).toBe(snapshot.profiles[0]?.personal ?? null);
+    expect(
+      firstDevEnvelope({ community: snapshot.community, profiles: [] })
+        .personal,
     ).toBeNull();
   });
 });

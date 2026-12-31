@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AnchorLike,
   defaultShareCardFileName,
@@ -8,6 +8,7 @@ import {
   type ExportDocumentLike,
   exportShareCardPng,
   fallbackHintFor,
+  shareCardTitle,
 } from "./export.js";
 
 function pngBlob(): Blob {
@@ -41,6 +42,55 @@ function fakeDocument() {
 }
 
 describe("exportShareCardPng", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("calls navigator.canShare and navigator.share with their receiver", async () => {
+    const calls: string[] = [];
+    const nav = {
+      canShare(this: unknown, data: { files: File[] }): boolean {
+        if (this !== nav) throw new TypeError("Illegal invocation");
+        calls.push("canShare");
+        expect(data.files[0]).toBeInstanceOf(File);
+        return true;
+      },
+      async share(this: unknown, data: { title?: string }): Promise<void> {
+        if (this !== nav) throw new TypeError("Illegal invocation");
+        calls.push("share");
+        expect(data.title).toBe(shareCardTitle);
+      },
+    };
+    const outcome = await exportShareCardPng(pngBlob(), { navigator: nav });
+    expect(outcome).toEqual({ method: "share", shared: true });
+    expect(calls).toEqual(["canShare", "share"]);
+  });
+
+  it("calls Telegram WebApp downloadFile with its receiver", async () => {
+    const calls: string[] = [];
+    const webApp = {
+      downloadFile(
+        this: unknown,
+        params: { url: string; file_name: string },
+      ): void {
+        if (this !== webApp) throw new TypeError("Illegal invocation");
+        calls.push(`${params.url}:${params.file_name}`);
+      },
+    };
+    const outcome = await exportShareCardPng(pngBlob(), {
+      document: { createElement: () => null },
+      telegramWebApp: webApp,
+      httpsUrl: "https://example.test/card.png",
+    });
+    expect(outcome.method).toBe("telegram_download");
+    expect(calls).toEqual([
+      `https://example.test/card.png:${defaultShareCardFileName}`,
+    ]);
+  });
+
   it("uses Web Share API with a PNG file when available", async () => {
     const shared: Array<{ files: File[]; title?: string }> = [];
     const fetchSpy = vi
@@ -112,6 +162,10 @@ describe("exportShareCardPng", () => {
     expect(clicks).toHaveLength(1);
     expect(clicks[0]?.href).toBe("blob:rewind-card");
     expect(clicks[0]?.download).toBe(defaultShareCardFileName);
+    expect(revoked).toEqual([]);
+    vi.advanceTimersByTime(999);
+    expect(revoked).toEqual([]);
+    vi.advanceTimersByTime(1);
     expect(revoked).toEqual(["blob:rewind-card"]);
   });
 
@@ -129,7 +183,7 @@ describe("exportShareCardPng", () => {
       userAgent: "Android",
     });
     expect(android.method).toBe("download");
-    expect(android.hint).toContain("Скачать");
+    expect(android.hint).toBe("Удерживай картинку выше, чтобы сохранить её.");
   });
 
   it("falls back safely when navigator.canShare throws", async () => {
@@ -197,7 +251,9 @@ describe("exportShareCardPng", () => {
       "desktop",
     );
     expect(fallbackHintFor("ios")).toContain("удерживай");
-    expect(fallbackHintFor("android")).toContain("Скачать");
+    expect(fallbackHintFor("android")).toBe(
+      "Удерживай картинку выше, чтобы сохранить её.",
+    );
     expect(fallbackHintFor("desktop")).toContain("Сохранить");
 
     const ios = await exportShareCardPng(pngBlob(), {
@@ -214,7 +270,9 @@ describe("exportShareCardPng", () => {
       httpsUrl: "http://insecure.example/card.png",
     });
     expect(androidFallback.method).toBe("fallback");
-    expect(androidFallback.hint).toContain("Скачать");
+    expect(androidFallback.hint).toBe(
+      "Удерживай картинку выше, чтобы сохранить её.",
+    );
   });
 
   it("survives a throwing anchor click and contains no server-side bot upload path", async () => {

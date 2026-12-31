@@ -70,7 +70,7 @@ export function fallbackHintFor(platform: ExportPlatform): string {
     return "Нажми и удерживай картинку, затем выбери «Сохранить изображение».";
   }
   if (platform === "android") {
-    return "Нажми «Скачать» или удерживай картинку, чтобы сохранить её.";
+    return "Удерживай картинку выше, чтобы сохранить её.";
   }
   return "Нажми правой кнопкой по картинке и выбери «Сохранить изображение».";
 }
@@ -96,12 +96,14 @@ export async function exportShareCardPng(
   } catch {
     // Среда без конструктора File уходит в скачивание или подсказку.
   }
-  const share = env.navigator?.share;
-  const canShare = env.navigator?.canShare;
-  if (file !== null && typeof share === "function") {
+  const nav = env.navigator;
+  if (file !== null && nav !== undefined && typeof nav.share === "function") {
     try {
-      if (typeof canShare !== "function" || canShare({ files: [file] })) {
-        await share({ files: [file], title: shareCardTitle });
+      if (
+        typeof nav.canShare !== "function" ||
+        nav.canShare({ files: [file] })
+      ) {
+        await nav.share({ files: [file], title: shareCardTitle });
         return { method: "share", shared: true };
       }
     } catch (cause) {
@@ -144,15 +146,20 @@ export async function exportShareCardPng(
       // Падение скачивания в WebView уходит в безопасный fallback ниже.
     } finally {
       if (url !== null) {
-        revokeUrl(url);
+        const pendingUrl = url;
+        setTimeout(() => revokeUrl(pendingUrl), 1000);
       }
     }
   }
 
-  const downloadFile = env.telegramWebApp?.downloadFile;
-  if (typeof downloadFile === "function" && isHttpsUrl(env.httpsUrl)) {
+  const webApp = env.telegramWebApp;
+  if (
+    webApp !== undefined &&
+    typeof webApp.downloadFile === "function" &&
+    isHttpsUrl(env.httpsUrl)
+  ) {
     try {
-      downloadFile({ url: env.httpsUrl, file_name: fileName });
+      webApp.downloadFile({ url: env.httpsUrl, file_name: fileName });
       return { method: "telegram_download", fileName };
     } catch {
       // Ниже — fallback с подсказкой.
