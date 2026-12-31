@@ -64,7 +64,7 @@ describe("сходка участника", () => {
     // в «Управлении» у участника нет.
     await author.says("/meetups");
     expect(author.sees()).toContain(`${title} (скрыта)`);
-    await author.presses(listedAs(title));
+    await author.presses(listedAs(author, title));
     expect(author.buttons()).toContain("‹ Сходки");
     await author.presses("🛠 Управление");
     await author.presses("📌 Статус");
@@ -87,7 +87,7 @@ describe("сходка участника", () => {
     const edit = targetOf(author, "🛠 Управление");
     await author.presses("🛠 Управление");
     await author.presses("✏️ Изменить");
-    await author.presses("Название");
+    await author.presses("🔖 Название");
     await author.says(`${title} обновлена`);
 
     expect(author.sees()).toContain("Изменение сохранено");

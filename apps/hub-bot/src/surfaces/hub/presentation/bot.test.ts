@@ -18,6 +18,7 @@ import {
 import type { TelegramEnvironment } from "../../../core/config.js";
 import { strayHintText } from "../../../core/entry.js";
 import * as failures from "../../../core/failures.js";
+import { createChatCommandsSync } from "../../../core/menu-commands.js";
 import { noopTracing } from "../../../core/tracing.js";
 import type { Dispatcher } from "../application/dispatcher.js";
 import { createDispatcher } from "../application/dispatcher.js";
@@ -49,8 +50,9 @@ import type {
 import type { MeetupSnapshot, Meetups } from "../meetups/port.js";
 import type { Notifications } from "../notifications/port.js";
 import { createBot } from "./bot.js";
-import { managerCommands } from "./commands.js";
+import { hubCommands, managerCommands } from "./commands.js";
 import { tokenToUuid, uuidToToken } from "./meetup-deep-link.js";
+import { createNotificationSender } from "./notification-message.js";
 import { auctionFaqData } from "./parse-callback.js";
 import { escapeHtml, refusalText, screenText } from "./screens/kit.js";
 
@@ -439,10 +441,11 @@ function listing(): Dispatcher {
         : bareDispatcher.execute(request),
   };
 }
-// Корневое меню (PER-592) и приветствие человека без права хаба
-// (дополнение ADR-060 от 2026-10-12).
+// Корневое меню (PER-592, сводка PER-970) и приветствие человека без права
+// хаба (дополнение ADR-060 от 2026-10-12). Пустой список и отсутствие событий
+// дают тихое состояние меню.
 const menuText =
-  "<b>Меню</b>\n\nРазделы бота. Те же разделы — в кнопке меню рядом с полем ввода.";
+  "<b>Меню</b>\n\nБлижайших сходок и активных событий сейчас нет.\n\nРазделы бота — ниже и в кнопке меню рядом с полем ввода.";
 const welcomeText = screenText(
   hubWelcome.title,
   ...hubWelcome.paragraphs.map(escapeHtml),
@@ -456,6 +459,24 @@ function buttonLabels(call: RecordedCall | undefined): string[] {
       | undefined
   )?.reply_markup;
   return (markup?.inline_keyboard ?? []).flat().map((button) => button.text);
+}
+
+function buttonData(
+  call: RecordedCall | undefined,
+  label: string,
+): string | undefined {
+  const markup = (
+    call?.payload as
+      | {
+          reply_markup?: {
+            inline_keyboard?: { text: string; callback_data?: string }[][];
+          };
+        }
+      | undefined
+  )?.reply_markup;
+  return (markup?.inline_keyboard ?? [])
+    .flat()
+    .find((button) => button.text === label)?.callback_data;
 }
 
 // Подсказка на сообщение, которое бот не читает (PER-592).
@@ -2438,7 +2459,9 @@ describe("presentation adapter", () => {
     );
     expect(calls.at(-1)).toMatchObject({
       method: "editMessageText",
-      payload: { text: expect.stringContaining("Материалы · 2 из 2") },
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
     });
   });
 
@@ -2488,6 +2511,11 @@ describe("presentation adapter", () => {
         text: expect.stringContaining("Оригинал в Telegram останется на месте"),
       },
     });
+    // «Нет» на подтверждении возвращает в «Материалы · порядок», откуда оно
+    // открыто (PER-972), а не в список просмотра.
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"✖️ Нет","callback_data":"v1:mm:ord:AZLzpLXGfY6fChssPU5fYA"',
+    );
     const confirm = `${data.replace("v1:mm:rm:", "v1:mm:cr:")}:6`;
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(confirm);
     await bot.handleUpdate(callbackUpdate(confirm));
@@ -2499,6 +2527,483 @@ describe("presentation adapter", () => {
         materialId: material.id,
         expectedVersion: 6,
       }),
+    );
+  });
+
+  it("opens a forged order button for a participant as read-only materials", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "file" as const,
+        fileId: "photo-1",
+        fileKind: "photo" as const,
+      },
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: { ...publishedMeetup(), materials: [material] },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("member"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate("v1:mm:ord:AZLzpLXGfY6fChssPU5fYA"));
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(payload).toContain("Материалы");
+    expect(payload).toContain("1 · 🖼 Афиша");
+    expect(payload).not.toContain("Материалы · порядок");
+    expect(payload).not.toContain("📎 Прикрепить");
+    expect(payload).not.toContain("↕️ Порядок");
+    expect(payload).not.toContain("↑");
+    expect(payload).not.toContain("🗑");
+  });
+
+  it("keeps the material order screen after a removal and shows actual numbering", async () => {
+    const materials = [
+      {
+        id: "0199c0de-0000-7000-8000-000000000001",
+        title: "Анонс",
+        source: {
+          kind: "message-link" as const,
+          url: "https://t.me/c/1234567890/77",
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title: "Афиша",
+        source: {
+          kind: "file" as const,
+          fileId: "photo-1",
+          fileKind: "photo" as const,
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000003",
+        title: "Программа",
+        source: {
+          kind: "file" as const,
+          fileId: "doc-1",
+          fileKind: "document" as const,
+        },
+      },
+    ];
+    const removed = {
+      ...publishedMeetup(),
+      version: 7,
+      materials: materials.slice(1),
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "material-removed",
+      meetup: removed,
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAAE:6",
+      ),
+    );
+
+    const screen = calls.at(-1);
+    expect(screen).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining(
+          "<b>Материалы · порядок</b>\n<i>Настолки</i>",
+        ),
+      },
+    });
+    const payload = JSON.stringify(screen?.payload);
+    expect(payload).toContain("1. 🖼 Афиша");
+    expect(payload).toContain("2. 📄 Программа");
+    expect(payload).not.toContain("Анонс");
+    expect(payload).toContain('"text":"1"');
+    expect(payload).toContain('"text":"2"');
+    expect(payload).toContain('"text":"‹ Материалы"');
+  });
+
+  it("restores the material order page after removal and clamps it to the last page", async () => {
+    const token = uuidToToken(publishedMeetup().id);
+    const materialsOf = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        id: `0199c0de-0000-7000-8000-${String(index + 1).padStart(12, "0")}`,
+        title: `Материал ${index + 1}`,
+        source: {
+          kind: "message-link" as const,
+          url: `https://t.me/c/1234567890/${index + 1}`,
+        },
+      }));
+    const run = async (options: {
+      domain: "mm" | "md";
+      count: number;
+      removeIndex: number;
+      page?: number;
+    }) => {
+      const materials = materialsOf(options.count);
+      const remaining = materials.filter(
+        (_, index) => index !== options.removeIndex,
+      );
+      const meetup = {
+        ...(options.domain === "md" ? draftMeetup() : publishedMeetup()),
+        version: 6,
+        materials,
+      };
+      const removed = materials[options.removeIndex];
+      if (removed === undefined) throw new Error("removed material missing");
+      const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+        kind: "material-removed",
+        meetup: { ...meetup, version: 7, materials: remaining },
+      });
+      const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+        execute,
+      });
+      await bot.init();
+
+      const prefix = `v1:${options.domain}:`;
+      const confirm = `${prefix}cr:${token}:${uuidToToken(removed.id)}:6`;
+      const update =
+        options.page === undefined
+          ? callbackUpdate(confirm)
+          : callbackMessageUpdate(confirm, {
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    { text: "✔️ Да, убрать", callback_data: confirm },
+                    {
+                      text: "✖️ Нет",
+                      callback_data:
+                        options.page === 0
+                          ? `${prefix}ord:${token}`
+                          : `${prefix}ord:${token}:${options.page}`,
+                    },
+                  ],
+                ],
+              },
+            });
+      await bot.handleUpdate(update);
+      return calls.at(-1);
+    };
+
+    const secondPage = await run({
+      domain: "mm",
+      count: 10,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(secondPage).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    const secondPagePayload = JSON.stringify(secondPage?.payload);
+    expect(secondPagePayload).toContain("9. 🔗 Материал 10");
+    expect(secondPagePayload).toContain(
+      `"callback_data":"v1:mm:list:${token}:1"`,
+    );
+
+    const draftSecondPage = await run({
+      domain: "md",
+      count: 10,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(draftSecondPage).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    expect(JSON.stringify(draftSecondPage?.payload)).toContain(
+      `"callback_data":"v1:md:list:${token}:1"`,
+    );
+
+    const clamped = await run({
+      domain: "mm",
+      count: 17,
+      removeIndex: 16,
+      page: 2,
+    });
+    expect(clamped).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 2 из 2"),
+      },
+    });
+    const clampedPayload = JSON.stringify(clamped?.payload);
+    expect(clampedPayload).toContain("16. 🔗 Материал 16");
+    expect(clampedPayload).toContain(`"callback_data":"v1:mm:list:${token}:1"`);
+    expect(clampedPayload).not.toContain(`v1:mm:list:${token}:2`);
+
+    const lastPageGone = await run({
+      domain: "md",
+      count: 9,
+      removeIndex: 8,
+      page: 1,
+    });
+    expect(lastPageGone).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("<b>Материалы · порядок</b>"),
+      },
+    });
+    const lastPageGonePayload = JSON.stringify(lastPageGone?.payload);
+    expect(lastPageGonePayload).not.toContain("из 2");
+    expect(lastPageGonePayload).toContain(
+      `"callback_data":"v1:md:list:${token}"`,
+    );
+
+    const noMarkup = await run({
+      domain: "mm",
+      count: 10,
+      removeIndex: 8,
+    });
+    expect(noMarkup).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Материалы · порядок · 1 из 2"),
+      },
+    });
+    expect(JSON.stringify(noMarkup?.payload)).toContain(
+      `"callback_data":"v1:mm:list:${token}"`,
+    );
+
+    const emptied = await run({
+      domain: "md",
+      count: 1,
+      removeIndex: 0,
+      page: 1,
+    });
+    expect(emptied).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Пока ничего не прикреплено."),
+      },
+    });
+    const emptiedPayload = JSON.stringify(emptied?.payload);
+    expect(emptiedPayload).toContain("📎 Прикрепить");
+    expect(emptiedPayload).not.toContain("↕️ Порядок");
+  });
+
+  it("offers only attach when the order screen loses its last material", async () => {
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "material-removed",
+      meetup: { ...publishedMeetup(), version: 7 },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAAE:6",
+      ),
+    );
+
+    const payload = JSON.stringify(calls.at(-1)?.payload);
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("Пока ничего не прикреплено."),
+      },
+    });
+    expect(payload).toContain("📎 Прикрепить");
+    expect(payload).not.toContain("↕️ Порядок");
+  });
+
+  it("refuses stale move and remove buttons after the organizer right is revoked", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "message-link" as const,
+        url: "https://t.me/c/1234567890/78",
+      },
+    };
+    const meetup = {
+      ...publishedMeetup(),
+      version: 6,
+      materials: [material],
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup,
+    });
+    const { bot, calls } = createHarness(
+      resolvedIdentity("member", false, ["access-hub", "place-bids"]),
+      { execute },
+    );
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:u:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:6"),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+
+    await bot.handleUpdate(
+      callbackUpdate("v1:mm:rm:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg"),
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "view-meetup" }),
+    );
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:cr:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:6",
+      ),
+    );
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(
+      execute.mock.calls.some(
+        ([request]) => request.intent === "remove-material",
+      ),
+    ).toBe(false);
+    expect(calls.at(-1)).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: refusalText("Это действие доступно организатору сходки."),
+      },
+    });
+  });
+
+  it("opens the numbered material from the order screen before and after reorder", async () => {
+    const materials = [
+      {
+        id: "0199c0de-0000-7000-8000-000000000001",
+        title: "Анонс",
+        source: {
+          kind: "message-link" as const,
+          url: "https://t.me/c/1234567890/77",
+        },
+      },
+      {
+        id: "0199c0de-0000-7000-8000-000000000002",
+        title: "Афиша",
+        source: {
+          kind: "file" as const,
+          fileId: "photo-1",
+          fileKind: "photo" as const,
+        },
+      },
+    ];
+    const reordered = [materials[1], materials[0]].filter(
+      (material): material is (typeof materials)[number] =>
+        material !== undefined,
+    );
+    const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+      if (request.intent === "view-meetup") {
+        return {
+          kind: "meetup-card",
+          meetup: { ...publishedMeetup(), version: 6, materials },
+        };
+      }
+      if (request.intent === "move-material") {
+        return {
+          kind: "materials-reordered",
+          meetup: {
+            ...publishedMeetup(),
+            version: 7,
+            materials: reordered,
+          },
+        };
+      }
+      return { kind: "rejected", reason: "unexpected" };
+    });
+    const token = uuidToToken(publishedMeetup().id);
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(callbackUpdate(`v1:mm:ord:${token}`));
+    const ordered = calls.at(-1);
+    expect(ordered).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining(
+          "<b>Материалы · порядок</b>\n<i>Настолки</i>",
+        ),
+      },
+    });
+    const board = JSON.stringify(ordered?.payload);
+    expect(board).toContain(`"text":"1","url":"https://t.me/c/1234567890/77"`);
+    expect(board).toContain(
+      `"text":"2","callback_data":"v1:mm:file:${token}:${uuidToToken(materials[1]?.id ?? "")}"`,
+    );
+    expect(board).toContain('"text":"‹ Материалы"');
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        `v1:mm:d:${token}:${uuidToToken(materials[0]?.id ?? "")}:6`,
+      ),
+    );
+    const after = calls.at(-1);
+    expect(after).toMatchObject({
+      method: "editMessageText",
+      payload: {
+        text: expect.stringContaining("1. 🖼 Афиша\n2. 🔗 Анонс"),
+      },
+    });
+    const afterBoard = JSON.stringify(after?.payload);
+    expect(afterBoard).toContain(
+      `"text":"1","callback_data":"v1:mm:file:${token}:${uuidToToken(reordered[0]?.id ?? "")}"`,
+    );
+    expect(afterBoard).toContain(
+      `"text":"2","url":"https://t.me/c/1234567890/77"`,
+    );
+    expect(afterBoard).toContain('"text":"‹ Материалы"');
+  });
+
+  it("returns to the material order page from the removal confirmation", async () => {
+    const material = {
+      id: "0199c0de-0000-7000-8000-00000000009a",
+      title: "Афиша",
+      source: {
+        kind: "message-link" as const,
+        url: "https://t.me/c/1234567890/78",
+      },
+    };
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-card",
+      meetup: {
+        ...publishedMeetup(),
+        version: 6,
+        materials: [material],
+      },
+    });
+    const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+      execute,
+    });
+    await bot.init();
+
+    await bot.handleUpdate(
+      callbackUpdate(
+        "v1:mm:rm:AZLzpLXGfY6fChssPU5fYA:AZnA3gAAcACAAAAAAAAAmg:1",
+      ),
+    );
+
+    expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
+      '"text":"✖️ Нет","callback_data":"v1:mm:ord:AZLzpLXGfY6fChssPU5fYA:1"',
     );
   });
 
@@ -4563,13 +5068,18 @@ describe("presentation adapter", () => {
   // «‹ Меню» и прежние кнопки «Меню» в чатах открывают корневое меню на
   // месте нажатого экрана (PER-592).
   it("opens the menu from a menu button by editing the same message", async () => {
-    const execute = vi.fn<Dispatcher["execute"]>();
+    const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+      kind: "meetup-list",
+      meetups: [],
+    });
     const { bot, calls, records } = createHarness(resolvedIdentity("admin"), {
       execute,
     });
     await bot.init();
     await bot.handleUpdate(callbackUpdate("v1:nav:start"));
-    expect(execute).not.toHaveBeenCalled();
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({ intent: "list-visible-meetups" }),
+    );
     expect(calls.map((call) => call.method)).toEqual([
       "answerCallbackQuery",
       "editMessageText",
@@ -4610,19 +5120,19 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• 15 августа, сб — Настолки\n• Без даты (Без даты)",
+        text: "<b>Сходки</b>\n\n1. 15 августа, сб — Настолки\n2. Без даты (Без даты)",
         reply_markup: {
           inline_keyboard: [
             meetupActionsRow,
             [
               {
-                text: "15 августа · Настолки",
+                text: "1 · 15 авг · Настолки",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zw",
               },
             ],
             [
               {
-                text: "Без даты",
+                text: "2 · Без даты",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
@@ -4657,7 +5167,7 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• Черновик (скрыта, Без даты)\n• Настолки (Без даты)",
+        text: "<b>Сходки</b>\n\n1. Черновик (скрыта, Без даты)\n2. Настолки (Без даты)",
       },
     });
   });
@@ -4681,12 +5191,12 @@ describe("presentation adapter", () => {
     expect(calls[1]).toMatchObject({
       method: "editMessageText",
       payload: {
-        text: "<b>Сходки</b>\n\n• Без названия (Без даты)",
+        text: "<b>Сходки</b>\n\n1. Без названия (Без даты)",
         reply_markup: {
           inline_keyboard: expect.arrayContaining([
             [
               {
-                text: "Без названия",
+                text: "1 · Без названия",
                 callback_data: "v1:view:AZjypHwefTqbIU-OEqs0zg",
               },
             ],
@@ -4715,7 +5225,7 @@ describe("presentation adapter", () => {
     await bot.handleUpdate(callbackUpdate("v1:nav:archive"));
     const text = (calls[1] as { payload: { text: string } } | undefined)
       ?.payload.text;
-    expect(text).toContain("• Без названия (отменена)");
+    expect(text).toContain("1. Без названия (отменена)");
   });
 
   it("offers the hidden meetups and the refused in their management groups", async () => {
@@ -5282,7 +5792,7 @@ describe("presentation adapter", () => {
       callbackUpdate("v1:manage:open:AZLzpLXGfY6fChssPU5fYA"),
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-      "<b>Управление</b>",
+      "<h1>Управление</h1>",
     );
     expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
       '"callback_data":"v1:manage:fields:AZLzpLXGfY6fChssPU5fYA"',
@@ -6732,6 +7242,185 @@ describe("presentation adapter", () => {
       expect(sendMessageText(calls[0])).toBe(emptyMeetupsText);
     });
 
+    // PER-970: меню показывает ближайшую видимую сходку с датой и «Ближайшая»
+    // открывает именно её; скрытая и прошедшая не становятся ближайшей даже у
+    // администратора, а время не выдумывается.
+    it("shows the nearest visible meetup in the menu and opens it on «Ближайшая»", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-08-10T12:00Z"),
+      });
+      try {
+        const nearestId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c3";
+        const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+          if (request.intent === "claim-pending-attendance") {
+            return { kind: "attendance-claims", claims: [] } as const;
+          }
+          if (request.intent === "list-visible-meetups") {
+            return {
+              kind: "meetup-list",
+              meetups: [
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1",
+                  title: "Скрытая раньше",
+                  schedule: { year: 2026, month: 8, day: 12 },
+                  visibility: "hidden" as const,
+                },
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2",
+                  title: "Прошедшая",
+                  schedule: { year: 2026, month: 8, day: 5 },
+                  visibility: "visible" as const,
+                },
+                {
+                  id: nearestId,
+                  title: "Ближе",
+                  schedule: { year: 2026, month: 8, day: 15 },
+                  visibility: "visible" as const,
+                },
+                {
+                  id: "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c4",
+                  title: "Позже",
+                  schedule: { year: 2026, month: 8, day: 20 },
+                  visibility: "visible" as const,
+                },
+              ],
+            } as const;
+          }
+          if (request.intent === "view-meetup") {
+            return { kind: "meetup-card", meetup: publishedMeetup() } as const;
+          }
+          return Promise.reject(new Error(`unexpected ${request.intent}`));
+        });
+        const { bot, calls } = createHarness(resolvedIdentity("admin"), {
+          execute,
+        });
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/start"));
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
+        );
+        const menu = sendMessageText(menuCall);
+        expect(menu).toBe(
+          "<b>Меню</b>\n\n<b>Ближайшая сходка</b>\n📅 15 августа, сб — Ближе",
+        );
+        expect(menu).not.toContain("Скрытая раньше");
+        expect(menu).not.toContain("Прошедшая");
+        expect(menu).not.toContain("Позже");
+        expect(menu).not.toMatch(/\d{2}:\d{2}/);
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(nearestId)}`);
+
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            intent: "view-meetup",
+            meetupId: nearestId,
+          }),
+        );
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // PER-970, F-2: при равных датах порядок списка Meetups не определён
+    // (ADR-022). Показанную встречу A кнопка открывает по её токену и не
+    // перечитывает список, иначе при перестановке [B, A] открылась бы B.
+    it("opens the shown meetup when two visible meetups share a date", async () => {
+      vi.useFakeTimers({
+        toFake: ["Date"],
+        now: new Date("2026-08-10T12:00Z"),
+      });
+      try {
+        const firstId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c1";
+        const secondId = "0198f2a4-7c1e-7d3a-9b21-4f8e12ab34c2";
+        const sameDay = (
+          id: string,
+          title: string,
+        ): {
+          id: string;
+          title: string;
+          schedule: { year: number; month: number; day: number };
+          visibility: "visible";
+        } => ({
+          id,
+          title,
+          schedule: { year: 2026, month: 8, day: 15 },
+          visibility: "visible",
+        });
+        const first = sameDay(firstId, "Первая");
+        const second = sameDay(secondId, "Вторая");
+        let listReads = 0;
+        const execute = vi.fn<Dispatcher["execute"]>(async (request) => {
+          if (request.intent === "list-visible-meetups") {
+            listReads += 1;
+            return {
+              kind: "meetup-list",
+              meetups: listReads === 1 ? [first, second] : [second, first],
+            } as const;
+          }
+          if (request.intent === "view-meetup") {
+            return { kind: "meetup-card", meetup: publishedMeetup() } as const;
+          }
+          return Promise.reject(new Error(`unexpected ${request.intent}`));
+        });
+        const { bot, calls } = createHarness(resolvedIdentity(), {
+          execute,
+        });
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/menu"));
+        const menuCall = calls.findLast(
+          (call) => call.method === "sendMessage",
+        );
+        expect(sendMessageText(menuCall)).toContain(
+          "📅 15 августа, сб — Первая",
+        );
+        const nearestButton = buttonData(menuCall, "Ближайшая");
+        expect(nearestButton).toBe(`v1:view:${uuidToToken(firstId)}`);
+
+        await bot.handleUpdate(callbackUpdate(nearestButton ?? ""));
+        expect(execute).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            intent: "view-meetup",
+            meetupId: firstId,
+          }),
+        );
+        expect(listReads).toBe(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // PER-970, М-1: обычное меню — HTML-сообщение в обоих режимах
+    // представления; права администратора сохраняются.
+    it.each(["plain", "rich"] as const)(
+      "renders the menu as an HTML message in %s presentation",
+      async (presentation) => {
+        const execute = vi.fn<Dispatcher["execute"]>().mockResolvedValue({
+          kind: "meetup-list",
+          meetups: [],
+        });
+        const { bot, calls } = createHarness(
+          resolvedIdentity("admin"),
+          { execute },
+          [],
+          undefined,
+          presentation,
+        );
+        await bot.init();
+        await bot.handleUpdate(messageUpdate("/menu"));
+        expect(
+          calls.filter((call) => call.method === "sendRichMessage"),
+        ).toEqual([]);
+        const sent = calls.findLast((call) => call.method === "sendMessage");
+        expect(sent).toMatchObject({
+          method: "sendMessage",
+          payload: { text: menuText, parse_mode: "HTML" },
+        });
+        expect(buttonLabels(sent)).toContain("🛠 Управление");
+      },
+    );
+
     it("gives the welcome to a person without the hub right", async () => {
       const execute = vi.fn<Dispatcher["execute"]>();
       const { bot, calls } = createHarness(
@@ -6742,6 +7431,228 @@ describe("presentation adapter", () => {
       await bot.handleUpdate(messageUpdate("/settings"));
       expect(sendMessageText(calls[0])).toBe(welcomeText);
       expect(execute).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Rewind entry (PER-952)", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const withRewind = (holder: Holder = "member") =>
+      createHarness(
+        resolvedIdentity(holder),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+
+    it("shows the seasonal block, Mini App button and /rewind when configured", async () => {
+      const { bot, calls, commands } = withRewind();
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/menu"));
+      expect(
+        commands.findLast((call) => call.method === "setMyCommands")?.payload,
+      ).toMatchObject({ commands: hubCommands({ rewind: true }) });
+      const menuCall = calls.findLast((call) => call.method === "sendMessage");
+      const menuRows =
+        (
+          menuCall?.payload as
+            | {
+                reply_markup?: {
+                  inline_keyboard?: {
+                    text: string;
+                    web_app?: { url: string };
+                  }[][];
+                };
+              }
+            | undefined
+        )?.reply_markup?.inline_keyboard ?? [];
+      expect(sendMessageText(menuCall)).toContain("<b>🎁 Распаковка 2026</b>");
+      expect(sendMessageText(menuCall)).toContain("Итоги года:");
+      expect(buttonLabels(menuCall)[0]).toBe("🎁 Распаковка 2026");
+      expect(menuRows[0]).toEqual([
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "primary",
+        },
+      ]);
+
+      await bot.handleUpdate(messageUpdate("/rewind"));
+      const rewindCall = calls.findLast(
+        (call) => call.method === "sendMessage",
+      );
+      const rewindRows =
+        (
+          rewindCall?.payload as
+            | {
+                reply_markup?: {
+                  inline_keyboard?: {
+                    text: string;
+                    web_app?: { url: string };
+                  }[][];
+                };
+              }
+            | undefined
+        )?.reply_markup?.inline_keyboard ?? [];
+      expect(sendMessageText(rewindCall)).toBe(
+        "<b>🎁 Распаковка 2026</b>\n\nИтоги года: собрали главное за 2026 год сообщества — твои сходки, аукцион и рекорды.",
+      );
+      expect(rewindRows).toEqual([
+        [
+          {
+            text: "🎁 Распаковка 2026",
+            web_app: { url: rewindUrl },
+            style: "primary",
+          },
+        ],
+        [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
+      ]);
+    });
+
+    it("lists /rewind in help and in the chat commands of an access_hub holder only when configured", async () => {
+      const member = withRewind("member");
+      await member.bot.init();
+      await member.bot.handleUpdate(messageUpdate("/help"));
+      expect(sendMessageText(member.calls.at(-1))).toContain(
+        "• /rewind — Распаковка 2026",
+      );
+
+      const admin = withRewind("admin");
+      await admin.bot.init();
+      await admin.bot.handleUpdate(messageUpdate("/start"));
+      expect(
+        admin.commands.findLast((call) => call.method === "setMyCommands")
+          ?.payload,
+      ).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
+
+      const disabled = createHarness(resolvedIdentity("member"), listing());
+      await disabled.bot.init();
+      await disabled.bot.handleUpdate(messageUpdate("/help"));
+      expect(sendMessageText(disabled.calls.at(-1))).not.toContain("/rewind");
+    });
+
+    it("hides Rewind and answers /rewind with a safe hint when disabled", async () => {
+      const { bot, calls, records } = createHarness(
+        resolvedIdentity("member"),
+        listing(),
+      );
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/menu"));
+      const menuCall = calls.findLast((call) => call.method === "sendMessage");
+      expect(sendMessageText(menuCall)).not.toContain("Распаковка");
+      expect(JSON.stringify(menuCall?.payload)).not.toContain("web_app");
+
+      await bot.handleUpdate(messageUpdate("/rewind"));
+      const hint = calls.findLast((call) => call.method === "sendMessage");
+      expect(sendMessageText(hint)).toBe(
+        "<b>Распаковка 2026 сейчас недоступна.</b> Загляни в меню — там разделы бота.",
+      );
+      expect(JSON.stringify(hint?.payload)).not.toContain("https://");
+      expect(hint?.payload).toMatchObject({
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
+          ],
+        },
+      });
+      expect(
+        records.findLast((record) => record.fields.result !== undefined)?.fields
+          .result,
+      ).toBe("ok");
+    });
+
+    it("does not show or open Rewind without access_hub or when blocked", async () => {
+      const withoutRight = createHarness(
+        resolvedIdentity("none", false, ["place-bids"]),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+      await withoutRight.bot.init();
+      await withoutRight.bot.handleUpdate(messageUpdate("/rewind"));
+      expect(sendMessageText(withoutRight.calls.at(-1))).toBe(welcomeText);
+      expect(JSON.stringify(withoutRight.calls)).not.toContain(rewindUrl);
+      expect(JSON.stringify(withoutRight.calls)).not.toContain("Распаковка");
+      expect(withoutRight.commands).toEqual([]);
+
+      const blocked = createHarness(
+        resolvedIdentity("member", true),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl },
+      );
+      await blocked.bot.init();
+      await blocked.bot.handleUpdate(messageUpdate("/rewind"));
+      expect(screen(blocked.calls.at(-1)).text).toBe(
+        refusalText(blockedHubAccessText),
+      );
+      expect(JSON.stringify(blocked.calls)).not.toContain(rewindUrl);
+      expect(JSON.stringify(blocked.calls)).not.toContain("Распаковка");
+      expect(blocked.commands).toEqual([]);
+    });
+
+    it("restores /rewind after a preset-granted notice writes through the shared chat command cache", async () => {
+      const chatCommandsSync = createChatCommandsSync();
+      const { bot, commands } = createHarness(
+        resolvedIdentity("admin"),
+        listing(),
+        [],
+        undefined,
+        undefined,
+        undefined,
+        { rewindUrl, chatCommandsSync },
+      );
+      const sender = createNotificationSender(
+        bot.api as never,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        chatCommandsSync,
+      );
+      await bot.init();
+      await bot.handleUpdate(messageUpdate("/start"));
+      const afterAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
+
+      await expect(
+        sender.send({
+          telegramUserId: 42n,
+          message: { kind: "preset-granted", preset: "admin" },
+        }),
+      ).resolves.toEqual({ kind: "sent" });
+      const afterNotice = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNotice.length).toBe(afterAction.length + 1);
+      const noticePayload = afterNotice.at(-1)?.payload as
+        | { commands?: readonly { command: string }[] }
+        | undefined;
+      expect(noticePayload?.commands).toEqual(managerCommands);
+
+      await bot.handleUpdate(messageUpdate("/help"));
+      const afterNextAction = commands.filter(
+        (call) => call.method === "setMyCommands",
+      );
+      expect(afterNextAction.length).toBe(afterNotice.length + 1);
+      expect(afterNextAction.at(-1)?.payload).toMatchObject({
+        commands: hubCommands({ manage: true, rewind: true }),
+      });
     });
   });
 
@@ -7780,7 +8691,7 @@ describe("confirmations", () => {
           callback_data: `v1:mm:cr:${token}:${materialToken}:1`,
           style: "danger",
         },
-        { text: "✖️ Нет", callback_data: `v1:mm:list:${token}` },
+        { text: "✖️ Нет", callback_data: `v1:mm:ord:${token}` },
       ],
     ]);
   });
@@ -7995,7 +8906,7 @@ describe("questions", () => {
     expect(calls.map((call) => call.method)).toEqual([
       "deleteMessage",
       "answerCallbackQuery",
-      "sendMessage",
+      "sendRichMessage",
     ]);
     expect(calls[0]?.payload).toMatchObject({ message_id: 9 });
   });
@@ -8182,7 +9093,7 @@ describe("questions", () => {
         call.method === "sendMessage" || call.method === "sendRichMessage",
     );
     // «Отмена» возвращает на экран, с которого задан вопрос, — в «Управление».
-    expect(JSON.stringify(shown?.payload)).toContain("<b>Управление</b>");
+    expect(JSON.stringify(shown?.payload)).toContain("<h1>Управление</h1>");
     expect(JSON.stringify(shown?.payload)).toContain(
       `"callback_data":"v1:bc:m:${token}"`,
     );
@@ -9682,21 +10593,21 @@ describe("deferred publication frames", () => {
         inline_keyboard: [
           [
             {
-              text: "Название",
+              text: "🔖 Название",
               callback_data: `v1:manage:draft:${draftToken}:title`,
             },
             {
-              text: "Описание",
+              text: "📝 Описание",
               callback_data: `v1:manage:draft:${draftToken}:description`,
             },
           ],
           [
             {
-              text: "Дата и время",
+              text: "📅 Дата и время",
               callback_data: `v1:manage:draft:${draftToken}:schedule`,
             },
             {
-              text: "Место",
+              text: "📍 Место",
               callback_data: `v1:manage:draft:${draftToken}:venue`,
             },
           ],
@@ -9708,11 +10619,11 @@ describe("deferred publication frames", () => {
           ],
           [
             {
-              text: "Опубликовать",
+              text: "🌐 Опубликовать",
               callback_data: `v1:manage:republish:${draftToken}:d`,
             },
             {
-              text: "Отложить",
+              text: "⏰ Отложить",
               callback_data: `v1:manage:publish-later:${draftToken}:d`,
             },
           ],
@@ -9759,11 +10670,11 @@ describe("deferred publication frames", () => {
           inline_keyboard: expect.arrayContaining([
             [
               {
-                text: "Опубликовать",
+                text: "🌐 Опубликовать",
                 callback_data: `v1:manage:republish:${draftToken}:d`,
               },
               {
-                text: "Отложить",
+                text: "⏰ Отложить",
                 callback_data: `v1:manage:publish-later:${draftToken}:d`,
               },
             ],
@@ -10432,7 +11343,7 @@ describe("deferred publication frames", () => {
         ),
       ).toBe(false);
       expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
-        "<b>Управление</b>",
+        "<h1>Управление</h1>",
       );
     });
 
@@ -10628,9 +11539,9 @@ describe("deferred publication frames", () => {
       // PER-954: с черновика отложенная публикация возвращает обновлённый
       // черновик с [Перенести], а не полную карточку сходки.
       const scheduledDraft = JSON.stringify(calls.at(-1)?.payload);
-      expect(scheduledDraft).toContain("Публикация назначена на");
+      expect(scheduledDraft).toContain("⏰ Публикация:");
       expect(scheduledDraft).toContain(
-        `"text":"Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
+        `"text":"⏰ Перенести","callback_data":"v1:manage:publish-later:${draftToken}:d"`,
       );
       expect(scheduledDraft).toContain("v1:manage:draft:");
       expect(scheduledDraft).not.toContain("v1:manage:open:");
@@ -11110,7 +12021,7 @@ describe("deferred publication frames", () => {
 
       await bot.handleUpdate(callbackUpdate(`v1:manage:draft:${token}`));
 
-      expect(buttonLabels(calls.at(-1))).toContain("Название");
+      expect(buttonLabels(calls.at(-1))).toContain("🔖 Название");
       expect(JSON.stringify(calls.at(-1)?.payload)).toContain(
         `v1:manage:draft:${token}:title`,
       );
@@ -12882,7 +13793,9 @@ describe("auction queue and moderation", () => {
     const execute = vi.fn<Dispatcher["execute"]>(async (request) =>
       request.intent === "claim-pending-attendance"
         ? { kind: "attendance-claims", claims: [] }
-        : Promise.reject(new Error(`unexpected ${request.intent}`)),
+        : request.intent === "list-visible-meetups"
+          ? { kind: "meetup-list", meetups: [] }
+          : Promise.reject(new Error(`unexpected ${request.intent}`)),
     );
     const { bot, calls, commands } = createHarness(
       resolvedIdentity("member", false, runner),
@@ -12901,7 +13814,11 @@ describe("auction queue and moderation", () => {
     expect(JSON.stringify(calls.at(-1))).toContain(
       "Это действие тебе недоступно.",
     );
-    expect(execute).toHaveBeenCalledTimes(1);
+    expect(execute.mock.calls.map(([request]) => request.intent)).toEqual([
+      "list-visible-meetups",
+      "claim-pending-attendance",
+      "list-visible-meetups",
+    ]);
     expect(execute).toHaveBeenCalledWith(
       expect.objectContaining({
         intent: "claim-pending-attendance",

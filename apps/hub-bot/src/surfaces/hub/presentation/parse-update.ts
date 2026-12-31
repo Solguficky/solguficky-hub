@@ -32,6 +32,7 @@ export type ParsedUpdate =
 
 export type SectionCommand =
   | "menu"
+  | "rewind"
   | "meetups"
   | "next"
   | "events"
@@ -41,6 +42,7 @@ export type SectionCommand =
 
 const sectionCommands: Readonly<Record<string, SectionCommand>> = {
   menu: "menu",
+  rewind: "rewind",
   meetups: "meetups",
   next: "next",
   events: "events",

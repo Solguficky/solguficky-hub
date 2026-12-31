@@ -23,7 +23,11 @@ import type {
   RemoveMeetupAttendeeTarget,
 } from "../meetups/port.js";
 import { uuidToToken } from "./meetup-deep-link.js";
-import { attendeesManageData, attendeesViewData } from "./screens/kit.js";
+import {
+  attendeesManageData,
+  attendeesRemoveData,
+  attendeesViewData,
+} from "./screens/kit.js";
 import {
   addAttendeeBoundData,
   askAttendeeSearchData,
@@ -750,15 +754,14 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
 
     await app.bot.handleUpdate(press(attendeesManageData(token)));
     const manage = lastScreen(app.calls);
-    expect(manage.text).toContain("<b>Пришедшие</b>");
+    expect(manage.text).toContain("<b>Пришедшие (3)</b>");
+    expect(manage.text).toContain("<i>Настолки</i>");
     expect(manage.text).toContain("• ты");
     expect(manage.text).toContain("• @masha · не в боте");
     expect(manage.rows).toEqual([
-      ["🗑 Убрать себя"],
-      ["🗑 Убрать @masha"],
-      ["🗑 Убрать @old_guest"],
       ["Найти участника"],
       ["Добавить по нику"],
+      ["🗑 Убрать из состава"],
       ["‹ Управление"],
     ]);
 
@@ -795,6 +798,7 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
     });
     expect(app.state.boundIds).toContain(mashaId);
     expect(app.state.unboundUsernames).toEqual(["old_guest"]);
+    expect(lastScreen(app.calls).text).toContain("<b>Пришедшие (3)</b>");
 
     // Удаление привязанной и непривязанной строк
     await app.bot.handleUpdate(
@@ -818,14 +822,28 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
       return lastScreen(app.calls);
     };
 
-    // Найденный member — автопривязка в bound
+    // Найденный member — автопривязка в bound: нейтральный исход со счётчиком.
     const bound = await submitUsername("@Nina");
-    expect(bound.text).toContain("Участник добавлен в состав");
+    expect(bound.text).toContain("<b>Ник в списке</b>");
+    expect(bound.text).toContain("<b>@nina</b>");
+    expect(bound.text).toContain("Всего в составе: 1.");
+    expect(bound.text).toContain(
+      "Строка привязана к профилю участника сообщества.",
+    );
+    expect(bound.text).not.toContain("добавлен");
+    expect(bound.rows).toEqual([["Добавить ещё по нику"], ["‹ Пришедшие"]]);
     expect(app.state.boundIds).toContain(ninaId);
 
-    // Незнакомый ник — непривязанная строка
+    // Незнакомый ник — непривязанная строка, тот же нейтральный заголовок.
     const unbound = await submitUsername("fresh_person");
-    expect(unbound.text).toContain("Человек добавлен по нику");
+    expect(unbound.text).toContain("<b>Ник в списке</b>");
+    expect(unbound.text).toContain("<b>@fresh_person</b>");
+    expect(unbound.text).toContain("Всего в составе: 2.");
+    expect(unbound.text).toContain(
+      "Когда человек откроет бот сообщества, строка привяжется к его профилю.",
+    );
+    expect(unbound.text).not.toContain("добавлен");
+    expect(unbound.rows).toEqual([["Добавить ещё по нику"], ["‹ Пришедшие"]]);
     expect(app.state.unboundUsernames).toContain("fresh_person");
 
     // Отказы Identity
@@ -854,11 +872,11 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
 
     await app.bot.handleUpdate(press(attendeesManageData(token)));
     const manage = lastScreen(app.calls);
-    expect(manage.rows).toEqual([
-      ["🗑 Убрать @Masha"],
-      ["🗑 Убрать @stranger"],
-      ["‹ Управление"],
-    ]);
+    expect(manage.text).toContain("<b>Пришедшие (2)</b>");
+    expect(manage.text).toContain(
+      "Сходка отменена: добавлять новых нельзя, но можно убрать лишние строки.",
+    );
+    expect(manage.rows).toEqual([["🗑 Убрать из состава"], ["‹ Управление"]]);
 
     // Поддельные нажатия добавления на отменённой сходке
     for (const data of [
@@ -886,6 +904,7 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
 
     for (const data of [
       attendeesManageData(token),
+      attendeesRemoveData(token),
       askAttendeeSearchData(token),
       askAttendeeUsernameData(token),
       addAttendeeBoundData(token, uuidToToken(ninaId)),
@@ -903,10 +922,16 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
 
     // Обычный участник без права organize-meetups тоже получает отказ на тех же кнопках
     app.switchTo({ identityId: ninaId, rights: MEMBER });
-    await app.bot.handleUpdate(press(attendeesManageData(token)));
-    expect(lastScreen(app.calls).text).toContain(
-      "Это может только организатор сходки или администратор.",
-    );
+    for (const data of [
+      attendeesRemoveData(token),
+      removeAttendeeBoundData(token, uuidToToken(mashaId)),
+      removeAttendeeUnboundData(token, "stranger"),
+    ]) {
+      await app.bot.handleUpdate(press(data));
+      expect(lastScreen(app.calls).text).toContain(
+        "Это может только организатор сходки или администратор.",
+      );
+    }
     expect(app.mutations).toHaveLength(0);
   });
 
@@ -989,9 +1014,8 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
       }),
     );
 
-    expect(lastScreen(restarted.calls).text).toContain(
-      "Человек добавлен по нику",
-    );
+    expect(lastScreen(restarted.calls).text).toContain("<b>Ник в списке</b>");
+    expect(lastScreen(restarted.calls).text).toContain("Всего в составе: 1.");
     expect(first.state.unboundUsernames).toEqual(["someone_new"]);
   });
 
@@ -1091,12 +1115,263 @@ describe("meetup attendees editing, refusals, lifecycle and authorization", () =
 
     await app.bot.handleUpdate(press(attendeesManageData(token)));
     const page1 = lastScreen(app.calls);
-    expect(page1.text).toContain("Пришедшие · 1 из 2");
-    expect(page1.rows).toHaveLength(12);
+    expect(page1.text).toContain("<b>Пришедшие (9) · 1 из 2</b>");
+    expect(page1.text).toContain("• @u01 · не в боте");
+    expect(page1.rows).toEqual([
+      ["Найти участника"],
+      ["Добавить по нику"],
+      ["🗑 Убрать из состава"],
+      ["→"],
+      ["‹ Управление"],
+    ]);
+    expect(page1.buttons.find((b) => b.text === "→")?.callback_data).toBe(
+      attendeesManageData(token, 1),
+    );
 
     await app.bot.handleUpdate(press(attendeesManageData(token, 1)));
     const page2 = lastScreen(app.calls);
-    expect(page2.text).toContain("Пришедшие · 2 из 2");
+    expect(page2.text).toContain("<b>Пришедшие (9) · 2 из 2</b>");
     expect(page2.text).toContain("• @u09 · не в боте");
+    expect(page2.rows).toEqual([
+      ["Найти участника"],
+      ["Добавить по нику"],
+      ["🗑 Убрать из состава"],
+      ["←"],
+      ["‹ Управление"],
+    ]);
+    expect(
+      page2.buttons.find((b) => b.text === "🗑 Убрать из состава")
+        ?.callback_data,
+    ).toBe(attendeesRemoveData(token, 1));
+  });
+
+  it("shows compact manage screen with count, context, empty and cancelled states", async () => {
+    const empty = await started({ identityId: leshaId, rights: ORGANIZER });
+    await empty.bot.handleUpdate(press(attendeesManageData(token)));
+    const emptyScreen = lastScreen(empty.calls);
+    expect(emptyScreen.text).toContain("<b>Пришедшие (0)</b>");
+    expect(emptyScreen.text).toContain("<i>Настолки</i>");
+    expect(emptyScreen.text).toContain(
+      "Пока никого не отметили. Найди участников бота или добавь человека по нику.",
+    );
+    expect(emptyScreen.rows).toEqual([
+      ["Найти участника"],
+      ["Добавить по нику"],
+      ["‹ Управление"],
+    ]);
+
+    const cancelledEmpty = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      { meetup: meetup({ lifecycle: "cancelled" }) },
+    );
+    await cancelledEmpty.bot.handleUpdate(press(attendeesManageData(token)));
+    const cancelledScreen = lastScreen(cancelledEmpty.calls);
+    expect(cancelledScreen.text).toContain("<b>Пришедшие (0)</b>");
+    expect(cancelledScreen.text).toContain(
+      "Состав пуст. Добавлять пришедших в отменённую сходку нельзя.",
+    );
+    expect(cancelledScreen.rows).toEqual([["‹ Управление"]]);
+
+    const eight = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      {
+        boundIds: [leshaId, mashaId, ninaId, petyaId],
+        unboundUsernames: ["g01", "g02", "g03", "g04"],
+      },
+    );
+    await eight.bot.handleUpdate(press(attendeesManageData(token)));
+    const eightScreen = lastScreen(eight.calls);
+    expect(eightScreen.text).toContain("<b>Пришедшие (8)</b>");
+    expect(eightScreen.text).toContain("<i>Настолки</i>");
+    expect(eightScreen.text).toContain("• ты");
+    expect(eightScreen.text).toContain("• @Masha");
+    expect(eightScreen.text).toContain("• участник №1, без ника");
+    expect(eightScreen.text).toContain("• @g01 · не в боте");
+    expect(eightScreen.rows).toEqual([
+      ["Найти участника"],
+      ["Добавить по нику"],
+      ["🗑 Убрать из состава"],
+      ["‹ Управление"],
+    ]);
+  });
+
+  it("opens remove sub-screen on current page, cancels back unchanged, and removes only chosen attendee", async () => {
+    const app = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      {
+        boundIds: [leshaId],
+        unboundUsernames: [
+          "u01",
+          "u02",
+          "u03",
+          "u04",
+          "u05",
+          "u06",
+          "u07",
+          "u08",
+        ],
+      },
+    );
+
+    await app.bot.handleUpdate(press(attendeesManageData(token, 1)));
+    const managePage2 = lastScreen(app.calls);
+    expect(managePage2.text).toContain("<b>Пришедшие (9) · 2 из 2</b>");
+    const openRemove = managePage2.buttons.find(
+      (button) => button.text === "🗑 Убрать из состава",
+    )?.callback_data;
+    expect(openRemove).toBe(attendeesRemoveData(token, 1));
+
+    await app.bot.handleUpdate(press(openRemove ?? ""));
+    const removePage2 = lastScreen(app.calls);
+    expect(removePage2.text).toContain("<b>Убрать из состава · 2 из 2</b>");
+    expect(removePage2.text).toContain("<i>Настолки</i>");
+    expect(removePage2.text).toContain(
+      "Выбери, кого убрать из списка (9). При нескольких страницах открывается текущая страница списка.",
+    );
+    expect(removePage2.rows).toEqual([
+      ["🗑 Убрать @u08"],
+      ["←"],
+      ["‹ Пришедшие"],
+    ]);
+    const back = removePage2.buttons.find(
+      (button) => button.text === "‹ Пришедшие",
+    );
+    expect(back?.callback_data).toBe(attendeesManageData(token, 1));
+
+    // Отмена выбора сохраняет состав и возвращает на ту же страницу.
+    await app.bot.handleUpdate(press(back?.callback_data ?? ""));
+    expect(app.mutations).toHaveLength(0);
+    expect(app.state.unboundUsernames).toHaveLength(8);
+    expect(lastScreen(app.calls).text).toContain(
+      "<b>Пришедшие (9) · 2 из 2</b>",
+    );
+
+    // Удаление нацелено на выбранного человека и возвращает список с точным счётчиком.
+    await app.bot.handleUpdate(press(openRemove ?? ""));
+    const removeAgain = lastScreen(app.calls);
+    const removeU08 = removeAgain.buttons.find(
+      (button) => button.text === "🗑 Убрать @u08",
+    )?.callback_data;
+    expect(removeU08).toBe(removeAttendeeUnboundData(token, "u08", 1));
+    await app.bot.handleUpdate(press(removeU08 ?? ""));
+    expect(app.mutations.at(-1)).toEqual({
+      kind: "remove",
+      viewer: leshaId,
+      target: { kind: "unbound", normalizedUsername: "u08" },
+    });
+    expect(app.state.unboundUsernames).toEqual([
+      "u01",
+      "u02",
+      "u03",
+      "u04",
+      "u05",
+      "u06",
+      "u07",
+    ]);
+    const afterRemove = lastScreen(app.calls);
+    expect(afterRemove.text).toContain("<b>Пришедшие (8)</b>");
+    expect(afterRemove.text).not.toContain("u08");
+    expect(afterRemove.rows).toEqual([
+      ["Найти участника"],
+      ["Добавить по нику"],
+      ["🗑 Убрать из состава"],
+      ["‹ Управление"],
+    ]);
+  });
+
+  it("labels unnamed bound attendees explicitly on remove sub-screen and degrades safely", async () => {
+    const app = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      {
+        meetup: meetup({ lifecycle: "held" }),
+        boundIds: [leshaId, mashaId, petyaId],
+        unboundUsernames: ["free_nick"],
+      },
+    );
+    await app.bot.handleUpdate(press(attendeesManageData(token)));
+    const manage = lastScreen(app.calls);
+    expect(manage.text).toContain("• @Masha");
+    expect(manage.text).toContain("• участник №1, без ника");
+    expect(manage.text).toContain("• @free_nick · не в боте");
+
+    await app.bot.handleUpdate(press(attendeesRemoveData(token)));
+    const remove = lastScreen(app.calls);
+    expect(remove.text).toContain("<b>Убрать из состава</b>");
+    expect(remove.rows).toEqual([
+      ["🗑 Убрать себя"],
+      ["🗑 Убрать @Masha"],
+      ["🗑 Убрать участника №1 (без ника)"],
+      ["🗑 Убрать @free_nick"],
+      ["‹ Пришедшие"],
+    ]);
+
+    const degraded = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      {
+        boundIds: [leshaId, petyaId],
+        unboundUsernames: ["free_nick"],
+        usernamesUnavailable: true,
+      },
+    );
+    await degraded.bot.handleUpdate(press(attendeesRemoveData(token)));
+    const degradedRemove = lastScreen(degraded.calls);
+    expect(degradedRemove.text).toContain(
+      "Ники привязанных участников сейчас не загрузились",
+    );
+    expect(degradedRemove.rows).toEqual([
+      ["🗑 Убрать себя"],
+      ["🗑 Убрать участника №1"],
+      ["🗑 Убрать @free_nick"],
+      ["‹ Пришедшие"],
+    ]);
+  });
+
+  it("keeps count on repeated username with another case and asks next username directly", async () => {
+    const app = await started(
+      { identityId: leshaId, rights: ORGANIZER },
+      {
+        boundIds: [leshaId],
+        unboundUsernames: [
+          "max_retro",
+          "u01",
+          "u02",
+          "u03",
+          "u04",
+          "u05",
+          "u06",
+        ],
+      },
+    );
+    await app.bot.handleUpdate(press(askAttendeeUsernameData(token)));
+    await app.bot.handleUpdate(
+      reply("@MAX_RETRO", { messageId: lastSentMessageId(app.calls) }),
+    );
+    const repeated = lastScreen(app.calls);
+    expect(repeated.text).toContain("<b>Ник в списке</b>");
+    expect(repeated.text).toContain("<b>@max_retro</b>");
+    expect(repeated.text).toContain("Всего в составе: 8.");
+    expect(repeated.text).not.toContain("добавлен");
+    expect(app.state.unboundUsernames).toHaveLength(7);
+    expect(repeated.rows).toEqual([["Добавить ещё по нику"], ["‹ Пришедшие"]]);
+
+    const next = repeated.buttons.find(
+      (button) => button.text === "Добавить ещё по нику",
+    )?.callback_data;
+    await app.bot.handleUpdate(press(next ?? ""));
+    expect(lastScreen(app.calls).text).toContain(
+      "Кого добавить по нику? Отправь ник в Telegram с @ или без.",
+    );
+    await app.bot.handleUpdate(
+      reply("@new_guest", { messageId: lastSentMessageId(app.calls) }),
+    );
+    const added = lastScreen(app.calls);
+    expect(added.text).toContain("<b>Ник в списке</b>");
+    expect(added.text).toContain("<b>@new_guest</b>");
+    expect(added.text).toContain("Всего в составе: 9.");
+    expect(added.text).toContain(
+      "Когда человек откроет бот сообщества, строка привяжется к его профилю.",
+    );
+    expect(app.state.unboundUsernames).toHaveLength(8);
+    expect(app.state.unboundUsernames).toContain("new_guest");
   });
 });

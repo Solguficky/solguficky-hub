@@ -75,7 +75,10 @@ import {
 import { countFailure, type FailureCategory } from "../../../core/failures.js";
 import type { LogFields, Logger } from "../../../core/logging.js";
 import type { MediaChat } from "../../../core/media-chat.js";
-import { createChatCommandsSync } from "../../../core/menu-commands.js";
+import {
+  type ChatCommandsSync,
+  createChatCommandsSync,
+} from "../../../core/menu-commands.js";
 import {
   createAnnouncementPhotos,
   logMissingAnnouncementPhoto,
@@ -88,6 +91,7 @@ import {
 import type { RpcMetadata } from "../../../core/rpc-metadata.js";
 import type { Tracing } from "../../../core/tracing.js";
 import { createUuidV7, uuidV7Of } from "../../../core/uuid-v7.js";
+import { rewindUnavailableText } from "../../../rewind.js";
 import type {
   AnnouncementAudience,
   AnnouncementTemplate,
@@ -153,7 +157,7 @@ import type {
   WindowRef,
 } from "../application/types.js";
 import { type AuctionScreens, viewerOf } from "../auction/port.js";
-import { type CommunityDay, isBeforeDay } from "../community-time.js";
+import type { CommunityDay } from "../community-time.js";
 import { cursorAtApplication } from "../identity/application-cursor.js";
 import {
   type AccessRequester,
@@ -188,7 +192,6 @@ import type {
   MeetupMaterialSource,
   MeetupSchedule,
   MeetupSnapshot,
-  MeetupSummary,
   PendingAttendanceClaim,
 } from "../meetups/port.js";
 import { type FormattedText, formatting } from "../meetups/text.js";
@@ -309,6 +312,7 @@ import {
   withMeetupPeople,
 } from "./meetup-people.js";
 import { newLotId, newLotIdOf, newLotKey } from "./new-lot-id.js";
+import { nextMeetupOf } from "./next-meetup.js";
 import {
   renderNotification as renderOutgoingNotification,
   telegramTextLimit,
@@ -619,7 +623,7 @@ import {
   materialsConfirmAttachData,
   materialsConfirmRemoveData,
   materialsDeclineData,
-  materialsListData,
+  materialsOrderData,
   materialsRenameData,
 } from "./screens/materials-data.js";
 import {
@@ -629,6 +633,7 @@ import {
   descriptionMessage,
   draftScreen,
   hiddenScreen,
+  materialsOrderScreen,
   materialsScreen,
   materialTitle,
   meetupAnnouncementScreen,
@@ -649,6 +654,8 @@ import {
   askAttendeeUsernameData,
   attendanceClaimScreen,
   attendanceClaimTitleLabel,
+  attendeeAddedOutcome,
+  attendeeCountOf,
   attendeeDeclinedBySelfText,
   attendeeSearchFailedText,
   attendeeSearchInvalidText,
@@ -658,6 +665,7 @@ import {
   attendeesManageScreen,
   attendeesOutcomeScreen,
   attendeesPreconditionUnknownText,
+  attendeesRemoveScreen,
   attendeesScreen,
   attendeesSearchScreen,
   attendeeUsernameFailedText,
@@ -699,14 +707,17 @@ import {
   canManageMeetups,
   canManageMembers,
   canOpenManagement,
+  canOpenRewind,
   canRunAuctions,
   commandsFor,
   helpScreen,
+  type MenuMeetups,
   manageGroupScreen,
   manageGroups,
   manageItemParent,
   manageScreen,
   menuScreen,
+  rewindScreen,
   settingsScreen,
 } from "./screens/menu.js";
 import {
@@ -791,6 +802,13 @@ export type BotRuntime = {
   // Имя бота поддержки без «@»: «Помощь» и кадр ожидания допуска несут
   // ссылку «Написать в поддержку» (PER-625). Нет — ни ряда, ни кнопки.
   supportBotUsername?: string;
+  // Полный адрес Mini App Rewind 2026 (PER-950, PER-952). Нет — сезонного
+  // блока и кнопки нет, `/rewind` отвечает подсказкой.
+  rewindUrl?: string;
+  // Общая память записанных списков команд чата (PER-952): уведомление о
+  // назначении администратором пишет через неё, и следующее действие
+  // администратора возвращает `/rewind`. Нет — бот заводит свою.
+  chatCommandsSync?: ChatCommandsSync;
   // Данные сборки образа (PER-736): строку версии «Помощь» показывает
   // мейнтейнеру. Нет — версия называется локальной сборкой.
   build?: BuildInfo;
@@ -1540,6 +1558,8 @@ type UpdateContext = ShellContext & {
   // Личность, разрешённая на этом update: по её правам после ответа
   // сверяется список команд чата (PER-592).
   commandsPerson?: Person;
+  // Личность заблокирована: список команд чата с `/rewind` ей не ставится.
+  commandsBlocked?: boolean;
   // Открытые карточки финала (PER-336) и отметка, что этот update показал
   // карточку заново: без неё нажатие под карточкой её из реестра снимает.
   liveCards?: LiveCards;
@@ -1650,7 +1670,8 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
   const albums = createSeenAlbums();
   const posts = createPublishedPosts();
   const hintedAlbums = createHintedAlbums();
-  const syncCommands = createChatCommandsSync(runtime.logger);
+  const syncCommands =
+    runtime.chatCommandsSync ?? createChatCommandsSync(runtime.logger);
   const liveCards =
     runtime.live === undefined
       ? undefined
@@ -1816,11 +1837,15 @@ export function createBot(options: BotRuntime): Bot<UpdateContext> {
     const chatId = ctx.chat?.id;
     if (person === undefined || chatId === undefined) return;
     if (ctx.chat?.type !== "private") return;
-    await syncCommands(
-      ctx.api,
-      chatId,
-      canOpenManagement(person) ? commandsFor(person) : undefined,
-    );
+    const commands =
+      ctx.commandsBlocked === true
+        ? undefined
+        : canOpenManagement(person)
+          ? commandsFor(person, runtime.rewindUrl !== undefined)
+          : runtime.rewindUrl !== undefined && canOpenRewind(person)
+            ? commandsFor(person, true)
+            : undefined;
+    await syncCommands(ctx.api, chatId, commands);
   });
   // «Не следить» под сообщением трансляции прежней выкладки (PER-826): у
   // сообщения нечем ходить в поток, и оно говорит, куда слежение переехало.
@@ -4350,10 +4375,10 @@ async function handleMessage(
       if (added.kind === "meetup-attendees") {
         await showScreen(ctx, {
           ...attendeesOutcomeScreen({
-            outcome:
-              found.kind === "bound"
-                ? "Участник добавлен в состав. Ник совпал с профилем участника сообщества — строка сразу привязана."
-                : "Человек добавлен по нику. Когда он откроет бот сообщества, строка привяжется к его профилю.",
+            outcome: attendeeAddedOutcome(
+              found.kind,
+              attendeeCountOf(added.attendees),
+            ),
             subject: `@${found.normalizedUsername}`,
             parent: toAttendeesManage(token),
             action: {
@@ -4771,6 +4796,7 @@ async function handleMessage(
       blocked: resolved.blocked,
     };
     ctx.commandsPerson = identity.person;
+    ctx.commandsBlocked = identity.blocked;
     const denied = await denyHubAccessIfNeeded(
       ctx,
       runtime,
@@ -5907,7 +5933,9 @@ async function handleCallback(
         const index = result.meetup.materials.findIndex(
           (material) => material.id === tokenToUuid(action.materialToken),
         );
-        await renderMaterialManagement(
+        // После сдвига остаёмся в режиме «Материалы · порядок» на странице
+        // переставленного материала (PER-972).
+        await renderMaterialOrder(
           ctx,
           result.meetup,
           true,
@@ -5929,6 +5957,17 @@ async function handleCallback(
     if (action.kind === "confirm-remove-material") {
       const meetupId = tokenToUuid(action.token);
       const materialId = tokenToUuid(action.materialToken);
+      // После отзыва права старая кнопка подтверждения не удаляет материал
+      // (PER-972): отказ до Meetups, а окончательно право проверяет Meetups.
+      if (!canOrganizeMeetups(person)) {
+        await showRefusal(
+          ctx,
+          organizerOnlyText,
+          exitToMaterials(action.token, action.origin),
+        );
+        outcome = materialForbiddenOutcome(person, meetupId);
+        return;
+      }
       const result =
         action.version === undefined
           ? await unversionedConfirmation(
@@ -5973,7 +6012,15 @@ async function handleCallback(
           format: "HTML",
         });
       } else {
-        await renderMaterialResult(ctx, result, action.token, action.origin);
+        await renderMaterialResult(
+          ctx,
+          result,
+          action.token,
+          action.origin,
+          undefined,
+          "order",
+          materialOrderPageFromConfirmation(ctx, action.token, action.origin),
+        );
       }
       outcome = screenBoundary(result, {
         ok: ["material-removed"],
@@ -5986,6 +6033,7 @@ async function handleCallback(
     }
     if (
       action.kind === "manage-materials" ||
+      action.kind === "manage-material-order" ||
       action.kind === "decline-attach-material" ||
       action.kind === "begin-attach-material" ||
       action.kind === "remove-material"
@@ -6019,6 +6067,7 @@ async function handleCallback(
       const canManageMaterials = current.viewer?.manages ?? false;
       if (
         action.kind !== "manage-materials" &&
+        action.kind !== "manage-material-order" &&
         action.kind !== "decline-attach-material" &&
         !canManageMaterials
       ) {
@@ -6033,6 +6082,7 @@ async function handleCallback(
       if (
         current.meetup.lifecycle === "cancelled" &&
         action.kind !== "manage-materials" &&
+        action.kind !== "manage-material-order" &&
         action.kind !== "decline-attach-material"
       ) {
         await showRefusal(
@@ -6040,16 +6090,36 @@ async function handleCallback(
           "Сходка уже отменена. Изменять её материалы больше нельзя.",
           exitToMaterials(action.token, action.origin),
         );
-      } else if (action.kind === "manage-materials") {
+      } else if (
+        action.kind === "manage-materials" ||
+        action.kind === "manage-material-order"
+      ) {
         // «‹ Черновик» — только тому, кто ведёт сходку: подделанная кнопка
         // домена `md` участнику открывает список с обычным возвратом на карточку.
-        await renderMaterialManagement(
-          ctx,
-          current.meetup,
-          canManageMaterials,
-          action.page ?? 0,
-          action.origin === "draft" && canManageMaterials ? "draft" : "card",
-        );
+        const origin =
+          action.origin === "draft" && canManageMaterials ? "draft" : "card";
+        if (
+          action.kind === "manage-material-order" &&
+          canManageMaterials &&
+          current.meetup.lifecycle !== "cancelled" &&
+          current.meetup.materials.length > 0
+        ) {
+          await renderMaterialOrder(
+            ctx,
+            current.meetup,
+            true,
+            action.page ?? 0,
+            origin,
+          );
+        } else {
+          await renderMaterialManagement(
+            ctx,
+            current.meetup,
+            canManageMaterials,
+            action.page ?? 0,
+            origin,
+          );
+        }
       } else if (action.kind === "decline-attach-material") {
         const buttons =
           ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ??
@@ -6135,6 +6205,7 @@ async function handleCallback(
               materialToken: action.materialToken,
               version: current.meetup.version,
               title: materialTitle(material, 1),
+              ...(action.page === undefined ? {} : { page: action.page }),
             }),
           );
         }
@@ -6778,6 +6849,10 @@ async function handleCallback(
       outcome = await openEvents(ctx, runtime, person, useCase);
       return;
     }
+    if (action.kind === "rewind") {
+      outcome = await openRewind(ctx, runtime, person, useCase);
+      return;
+    }
     // «‹ Меню» и прежние кнопки «Меню» открывают корневое меню (PER-592).
     if (action.kind === "home") {
       outcome = await openMenu(ctx, runtime, person, useCase);
@@ -6911,6 +6986,7 @@ async function handleCallback(
               ? {}
               : { timeZone: ctx.communityTimeZone }),
             announce: ctx.announceEnabled === true,
+            presentation: runtime.presentation ?? "rich",
           }),
         );
       } else if (action.kind === "manage-edit") {
@@ -6958,6 +7034,7 @@ async function handleCallback(
               meetup,
               presentation: runtime.presentation ?? "rich",
               today: communityToday(ctx),
+              people: current.people,
               administrator: current.viewer?.administrator ?? false,
             }),
           );
@@ -9260,6 +9337,7 @@ function removeConfirmScreen(confirm: {
   materialToken: string;
   version: number;
   title: string;
+  page?: number;
 }): ShownScreen {
   return {
     id: "material-remove-confirm",
@@ -9276,7 +9354,9 @@ function removeConfirmScreen(confirm: {
         confirm.materialToken,
         confirm.version,
       ),
-      noData: materialsListData(confirm.origin, confirm.token),
+      // «Нет» возвращает в экран, с которого открыто подтверждение (PER-972):
+      // в «Материалы · порядок» той же страницы.
+      noData: materialsOrderData(confirm.origin, confirm.token, confirm.page),
       irreversible: true,
     }),
     format: "HTML",
@@ -9358,12 +9438,58 @@ async function renderMaterialManagement(
   });
 }
 
+/** Режим «Материалы · порядок» (PER-972): тот же источник и та же отмена. */
+async function renderMaterialOrder(
+  ctx: UpdateContext,
+  meetup: MeetupSnapshot,
+  canManage = true,
+  requestedPage = 0,
+  origin: MaterialsOrigin,
+): Promise<void> {
+  await showScreen(ctx, {
+    ...materialsOrderScreen(
+      meetup,
+      canManage,
+      requestedPage,
+      materialsEntryOrigin(meetup, origin),
+    ),
+  });
+}
+
+// Страница «Материалов · порядок» едет кнопкой «Нет» в подтверждении удаления
+// (PER-972): `cr` с девятизначной версией уже занимает 64 байта, поэтому
+// страницу читаем из соседней кнопки, только если её домен, сходка и источник
+// совпали с нажатием.
+function materialOrderPageFromConfirmation(
+  ctx: UpdateContext,
+  token: string,
+  origin: MaterialsOrigin,
+): number {
+  const buttons =
+    ctx.callbackQuery?.message?.reply_markup?.inline_keyboard.flat() ?? [];
+  for (const button of buttons) {
+    const candidate = parseCallback(
+      "callback_data" in button ? button.callback_data : undefined,
+    );
+    if (
+      candidate.kind === "manage-material-order" &&
+      candidate.token === token &&
+      candidate.origin === origin
+    ) {
+      return candidate.page ?? 0;
+    }
+  }
+  return 0;
+}
+
 async function renderMaterialResult(
   ctx: UpdateContext,
   result: Awaited<ReturnType<Dispatcher["execute"]>>,
   meetupToken: string,
   origin: MaterialsOrigin,
   fileTrace?: string,
+  afterRemove: "list" | "order" = "list",
+  orderPage = 0,
 ): Promise<void> {
   if (result.kind === "material-attached") {
     await renderMaterialManagement(
@@ -9377,7 +9503,11 @@ async function renderMaterialResult(
     return;
   }
   if (result.kind === "material-removed") {
-    await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
+    if (afterRemove === "order" && result.meetup.materials.length > 0) {
+      await renderMaterialOrder(ctx, result.meetup, true, orderPage, origin);
+    } else {
+      await renderMaterialManagement(ctx, result.meetup, true, 0, origin);
+    }
     return;
   }
   const text =
@@ -9784,6 +9914,7 @@ type AttendeesAction = Extract<
       | "attendance-claim-page"
       | "return-own-attendance"
       | "meetup-attendees-manage"
+      | "meetup-attendees-remove"
       | "ask-attendee-search"
       | "ask-attendee-username"
       | "add-attendee-bound"
@@ -9799,6 +9930,7 @@ const attendeesActionKinds: readonly AttendeesAction["kind"][] = [
   "attendance-claim-page",
   "return-own-attendance",
   "meetup-attendees-manage",
+  "meetup-attendees-remove",
   "ask-attendee-search",
   "ask-attendee-username",
   "add-attendee-bound",
@@ -10446,6 +10578,28 @@ async function handleAttendeesAction(
       );
       return ok("meetup attendees manage sent");
     }
+    case "meetup-attendees-remove": {
+      const resolved = await resolveAttendeeUsernames(
+        ctx,
+        runtime,
+        person,
+        meetupId,
+        current.attendees,
+        useCase,
+      );
+      await showScreen(
+        ctx,
+        attendeesRemoveScreen({
+          meetup: current.meetup,
+          attendees: current.attendees,
+          viewerId: person.identityId,
+          usernames: resolved.usernames,
+          identityDegraded: resolved.identityDegraded,
+          requestedPage: action.page,
+        }),
+      );
+      return ok("meetup attendees remove sent");
+    }
     case "ask-attendee-search":
     case "ask-attendee-username": {
       if (current.meetup.lifecycle === "cancelled") {
@@ -10723,7 +10877,7 @@ async function handleAttendeesAction(
             viewerId: person.identityId,
             usernames: resolved.usernames,
             identityDegraded: resolved.identityDegraded,
-            requestedPage: 0,
+            requestedPage: action.page ?? 0,
           }),
         );
         return ok("attendee removed");
@@ -12850,6 +13004,7 @@ async function openNavScreen(
 
 const commandUseCase: Record<SectionCommand, ProductUseCase> = {
   menu: "find_meetup",
+  rewind: "find_meetup",
   meetups: "find_meetup",
   next: "view_meetup",
   events: "view_auction",
@@ -12862,6 +13017,7 @@ const commandUseCase: Record<SectionCommand, ProductUseCase> = {
 // команду нажатием.
 const commandRetry: Record<SectionCommand, string> = {
   menu: toMenu.data,
+  rewind: "v1:nav:rewind",
   meetups: "v1:nav:hub",
   next: "v1:nav:next",
   events: toEvents.data,
@@ -12901,6 +13057,8 @@ async function handleSectionCommand(
   switch (command) {
     case "menu":
       return openMenu(ctx, runtime, person, useCase);
+    case "rewind":
+      return openRewind(ctx, runtime, person, useCase);
     case "meetups":
       return openNavScreen(ctx, runtime, person, "hub", useCase);
     case "next":
@@ -12952,28 +13110,81 @@ async function openMenu(
   person: Person,
   useCase: ProductUseCase,
 ): Promise<BoundaryOutcome> {
-  // Меню — горячий путь `/start` и «‹ Меню»: медленный Auction его не держит,
-  // а события после срока пропадают, как при отказе (PER-669).
-  const events = await within(
-    currentEvents(ctx, runtime, person, useCase),
-    menuEventsBudgetMs,
-    { kind: "unavailable" as const },
-  );
+  // Меню — горячий путь `/start` и «‹ Меню»: список сходок и Auction идут
+  // независимо и параллельно в одном бюджете меню (PER-669, PER-970).
+  // Медленный источник не держит меню и не ждёт второй такой же срок: после
+  // срока он пропадает, как при отказе, а доступный результат остаётся.
+  const [meetups, events] = await Promise.all([
+    within(currentMenuMeetups(ctx, runtime, person, useCase), menuBudgetMs, {
+      kind: "unavailable" as const,
+    }),
+    within(currentEvents(ctx, runtime, person, useCase), menuBudgetMs, {
+      kind: "unavailable" as const,
+    }),
+  ]);
   await showScreen(
     ctx,
     menuScreen(person, {
-      events: events.kind === "ok" ? events.events : [],
+      meetups,
+      events,
       timeZone: runtime.communityTimeZone ?? "UTC",
       today: communityToday(ctx),
+      ...(runtime.rewindUrl === undefined
+        ? {}
+        : { rewindUrl: runtime.rewindUrl }),
     }),
   );
   return {
     level: "info",
-    message:
-      events.kind === "ok" ? "menu sent" : "menu sent; events unavailable",
+    message: menuSentMessage(meetups, events),
     result: "ok",
     use_case: useCase,
   };
+}
+
+/**
+ * Команда `/rewind` и повтор после её сбоя (PER-952): при заданном адресе
+ * открывает экран с сезонным блоком и кнопкой Mini App; при выключенном входе
+ * отвечает безопасной подсказкой с «‹ Меню», без ссылки. Допуск уже проверен
+ * вызывающим: человек без `access_hub` получает свой кадр и сюда не доходит.
+ */
+async function openRewind(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  _person: Person,
+  useCase: ProductUseCase,
+): Promise<BoundaryOutcome> {
+  if (runtime.rewindUrl === undefined) {
+    await showScreen(ctx, {
+      id: "hint",
+      text: refusalText(rewindUnavailableText),
+      keyboard: withNav(new InlineKeyboard(), toMenu),
+      format: "HTML",
+    });
+    return {
+      level: "info",
+      message: "rewind unavailable",
+      result: "ok",
+      use_case: useCase,
+    };
+  }
+  await showScreen(ctx, rewindScreen(runtime.rewindUrl));
+  return {
+    level: "info",
+    message: "rewind sent",
+    result: "ok",
+    use_case: useCase,
+  };
+}
+
+function menuSentMessage(meetups: MenuMeetups, events: CurrentEvents): string {
+  if (meetups.kind === "ok" && events.kind === "ok") return "menu sent";
+  if (meetups.kind !== "ok" && events.kind !== "ok") {
+    return "menu sent; meetups unavailable; events unavailable";
+  }
+  return meetups.kind !== "ok"
+    ? "menu sent; meetups unavailable"
+    : "menu sent; events unavailable";
 }
 
 // Вход с привязкой отметок по нику (ADR-088, п. 6; PER-963): после допуска
@@ -13463,7 +13674,26 @@ async function currentEvents(
   return readCurrentEvents(runtime.auction, person, rpcCall(ctx, useCase));
 }
 
-const menuEventsBudgetMs = 1_500;
+// Видимые сходки для меню (PER-970): тот же список, что читает `/next`, без
+// запросов за деталями встречи. Отказ источника — отдельное состояние меню,
+// а не пустой список.
+async function currentMenuMeetups(
+  ctx: UpdateContext,
+  runtime: BotRuntime,
+  person: Person,
+  useCase: ProductUseCase,
+): Promise<MenuMeetups> {
+  const result = await runtime.dispatcher.execute({
+    identity: person,
+    intent: "list-visible-meetups",
+    ...rpcCall(ctx, useCase),
+  });
+  return result.kind === "meetup-list"
+    ? { kind: "ok", meetups: result.meetups }
+    : { kind: "unavailable" };
+}
+
+const menuBudgetMs = 1_500;
 
 // Ответ работы или запасной, если работа не успела к сроку или отказала.
 async function within<T>(
@@ -13575,6 +13805,7 @@ async function applyForHub(
     });
   }
   ctx.commandsPerson = entry.person;
+  ctx.commandsBlocked = entry.access !== "admitted";
   if (entry.access !== "admitted") {
     // Код канала нужен кадру закрытой очереди: его кнопка — та же «Подать
     // заявку».
@@ -13655,6 +13886,7 @@ async function openHelp(
       ...(runtime.supportBotUsername === undefined
         ? {}
         : { supportBotUsername: runtime.supportBotUsername }),
+      rewind: runtime.rewindUrl !== undefined,
     }),
   );
   return {
@@ -13713,28 +13945,6 @@ async function openReleaseNotes(
     rejectedMessage: "release notes rejected",
     useCase,
   });
-}
-
-/**
- * Ближайшая предстоящая сходка, видимая смотрящему: опубликованная, с датой не
- * раньше сегодняшнего дня сообщества, самая ранняя. Скрытые сходки, которые
- * видят автор и администратор, не в счёт: «ближайшая сходка» — та, что
- * объявлена сообществу.
- */
-function nextMeetupOf(
-  meetups: readonly MeetupSummary[],
-  today: CommunityDay,
-): MeetupSummary | undefined {
-  let nearest: MeetupSummary | undefined;
-  for (const meetup of meetups) {
-    const day = meetup.schedule;
-    if (meetup.visibility !== "visible" || day === undefined) continue;
-    if (isBeforeDay(day, today)) continue;
-    if (nearest?.schedule === undefined || isBeforeDay(day, nearest.schedule)) {
-      nearest = meetup;
-    }
-  }
-  return nearest;
 }
 
 // `/next` открывает карточку ближайшей сходки; нет ни одной — «Сходки» с их
@@ -19802,6 +20012,7 @@ async function resolvePerson(
     rights: resolved.rights,
   };
   ctx.commandsPerson = person;
+  ctx.commandsBlocked = resolved.blocked;
   return { kind: "resolved", person, blocked: resolved.blocked };
 }
 
@@ -20064,6 +20275,7 @@ async function renderFormResult(
         meetup: result.meetup,
         presentation,
         today: communityToday(ctx),
+        people: result.people,
         administrator: result.viewer?.administrator ?? false,
       }),
     );
@@ -20138,6 +20350,7 @@ async function renderFormResult(
           meetup: result.meetup,
           presentation,
           today: communityToday(ctx),
+          people: result.people,
           administrator: result.viewer?.administrator ?? false,
         }),
       );
@@ -21579,6 +21792,7 @@ function callbackUseCase(
     | "settings-auction"
     | "meetup-extensions"
     | "help"
+    | "rewind"
     | "release-notes"
     | "next"
     | "events"
@@ -21769,6 +21983,7 @@ function callbackUseCase(
     | "manage-type-schedule"
     | "manage-retry-past-schedule"
     | "manage-materials"
+    | "manage-material-order"
     | "material-edge"
     | "move-material"
     | "begin-attach-material"
@@ -21791,6 +22006,7 @@ function callbackUseCase(
     | "attendance-claim-page"
     | "return-own-attendance"
     | "meetup-attendees-manage"
+    | "meetup-attendees-remove"
     | "ask-attendee-search"
     | "ask-attendee-username"
     | "add-attendee-bound"
@@ -21842,6 +22058,7 @@ function callbackUseCase(
     case "manage-pick-schedule":
     case "manage-type-schedule":
     case "manage-materials":
+    case "manage-material-order":
     case "material-edge":
     case "move-material":
     case "begin-attach-material":
@@ -21863,6 +22080,7 @@ function callbackUseCase(
     case "attendance-claim-page":
     case "return-own-attendance":
     case "meetup-attendees-manage":
+    case "meetup-attendees-remove":
     case "ask-attendee-search":
     case "ask-attendee-username":
     case "add-attendee-bound":
@@ -22057,6 +22275,7 @@ function callbackUseCase(
     case "home":
     case "apply":
     case "help":
+    case "rewind":
       return "find_meetup";
     case "release-notes":
       return "view_release_notes";

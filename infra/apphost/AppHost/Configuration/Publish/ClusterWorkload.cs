@@ -36,13 +36,16 @@ internal abstract record WorkloadProbe;
 internal sealed record GrpcProbe(int Port, string ReadinessService) : WorkloadProbe;
 
 /// <summary>
-/// Readiness — HTTP-путь, который отвечает готовностью с базой (Auction, <c>/health</c>).
-/// Startup и liveness — TCP-подключение к тому же порту: путь готовности отвечает
-/// 503 при недоступной базе, и проба на нём перезапускала бы под по кругу, пока
-/// база лежит. Аналог пустого имени сервиса у gRPC-пробы. Порт Auction слушает
-/// только после миграции и join кластера, поэтому TCP-startup их и ждёт.
+/// Readiness — HTTP-путь, который отвечает готовностью с базой (Auction,
+/// <c>/health</c>). Startup и liveness — TCP-подключение к тому же порту: путь
+/// готовности отвечает 503 при недоступной базе, и проба на нём перезапускала
+/// бы под по кругу, пока база лежит. Аналог пустого имени сервиса у gRPC-пробы.
+/// Порт Auction слушает только после миграции и join кластера, поэтому
+/// TCP-startup их и ждёт. <see cref="LivenessPath"/> задан — liveness тоже
+/// спрашивает HTTP-путь (Mini App: собственный <c>/health</c> не зависит от
+/// базы, и зависший HTTP-процесс виден пробе лучше TCP).
 /// </summary>
-internal sealed record HttpProbe(int Port, string ReadinessPath) : WorkloadProbe;
+internal sealed record HttpProbe(int Port, string ReadinessPath, string? LivenessPath = null) : WorkloadProbe;
 
 /// <summary>
 /// Все три пробы — TCP-подключение к порту. Для workload'а, чья готовность
@@ -133,7 +136,9 @@ internal static class ClusterWorkloadExtensions
                         break;
                     case HttpProbe http:
                         container.StartupProbe = Timed(new() { TcpSocket = new() { Port = http.Port } }, periodSeconds: 5, failureThreshold: 60);
-                        container.LivenessProbe = Timed(new() { TcpSocket = new() { Port = http.Port } });
+                        container.LivenessProbe = http.LivenessPath is null
+                            ? Timed(new() { TcpSocket = new() { Port = http.Port } })
+                            : Timed(new() { HttpGet = new() { Port = http.Port, Path = http.LivenessPath } });
                         container.ReadinessProbe = Timed(new() { HttpGet = new() { Port = http.Port, Path = http.ReadinessPath } });
                         break;
                     case TcpProbe tcp:

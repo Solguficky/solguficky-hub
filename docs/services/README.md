@@ -9,7 +9,7 @@ Service brief описывает ответственность, жизненн�
 | Meetups | MVP | [meetups.md](meetups.md) |
 | Identity | MVP | [identity.md](identity.md) |
 | Notifications | MVP | [notifications.md](notifications.md) |
-| Mini App | Вне MVP, Deferred | [mini-app.md](mini-app.md) |
+| Mini App | Future, Accepted (Rewind 2026) | [mini-app.md](mini-app.md) |
 | Auction | Future | [auction.md](auction.md) |
 | Achievements | Future | [achievements.md](achievements.md) |
 

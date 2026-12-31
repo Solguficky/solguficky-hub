@@ -120,13 +120,34 @@ public class HubBotWiringTests
         environment.ShouldNotContainKey("BOT_STREAM_URL");
     }
 
+    /// <summary>Вход в Rewind (PER-952): адрес Mini App как есть, без пробелов.</summary>
+    [Fact]
+    public async Task HubBot_GetsTheConfiguredRewindUrl()
+    {
+        var environment = await EnvironmentAsync(
+            null,
+            rewindUrl: " https://app.example.org/app/rewind/ ");
+
+        environment["BOT_REWIND_URL"].ShouldBe("https://app.example.org/app/rewind/");
+    }
+
+    /// <summary>Без адреса Rewind вход выключен, а бот стартует как прежде.</summary>
+    [Fact]
+    public async Task HubBot_WithoutRewindUrl_GetsNoVariable()
+    {
+        var environment = await EnvironmentAsync(null);
+
+        environment.ShouldNotContainKey("BOT_REWIND_URL");
+    }
+
     private static async Task<Dictionary<string, object>> EnvironmentAsync(
         string? auctionBotUsername,
         string? supportBotUsername = null,
         string? mediaChannelId = null,
         string? hallScreenUrl = null,
         string? hallStreamUrl = null,
-        string? communityChatId = null)
+        string? communityChatId = null,
+        string? rewindUrl = null)
     {
         var builder = DistributedApplication.CreateBuilder(
             new DistributedApplicationOptions { Args = [], DisableDashboard = true });
@@ -140,6 +161,7 @@ public class HubBotWiringTests
             [BotHallLinks.ScreenUrlKey] = hallScreenUrl,
             [BotHallLinks.StreamUrlKey] = hallStreamUrl,
             [HubBotCommunityChat.ChatIdKey] = communityChatId,
+            [HubRewind.UrlKey] = rewindUrl,
         });
         var profile = new ProfileConfig { Name = "hub", Services = ["hub-bot"], Infrastructure = [] };
         var bot = HubBotSetup.Configure(new ServiceGraphContext(builder, profile)).Resource;

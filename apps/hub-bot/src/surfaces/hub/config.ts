@@ -6,6 +6,7 @@ import {
   readBotUsername,
   reader,
 } from "../../core/config.js";
+import { readRewindUrl } from "../../rewind.js";
 
 // Своё у поверхности хаба: адреса Meetups, Notifications и Auction и имя бота
 // аукциона для ссылок каналов прихода. Токены, среда, пояс, форма карточки и
@@ -31,6 +32,9 @@ export type HubConfig = {
   // работает. Из других групп он выходит. Нет — группы бот, как прежде, не
   // обрабатывает и ни из одной не выходит.
   communityChatId?: number;
+  // Полный адрес входа Mini App Rewind 2026 (PER-950, PER-952). Нет — вход
+  // выключен: ни сезонного блока, ни кнопки, ни команды в списке.
+  rewindUrl?: string;
 };
 
 // Id группы в Bot API отрицательный: у обычной группы — минус и номер, у
@@ -70,6 +74,8 @@ export function readHubConfig(env: Env): Loaded<HubConfig> {
   if (!supportBot.ok) return supportBot;
   const communityChat = readCommunityChatId(env);
   if (!communityChat.ok) return communityChat;
+  const rewind = readRewindUrl(env);
+  if (!rewind.ok) return rewind;
   const auctionUrl = read("AUCTION_GRPC_URL");
   return {
     ok: true,
@@ -90,6 +96,7 @@ export function readHubConfig(env: Env): Loaded<HubConfig> {
       ...(communityChat.config === undefined
         ? {}
         : { communityChatId: communityChat.config }),
+      ...(rewind.url === undefined ? {} : { rewindUrl: rewind.url }),
     },
   };
 }

@@ -209,8 +209,19 @@ export function attendeesManageData(token: string, page?: number): string {
     : `v1:at:m:${token}:${page}`;
 }
 
-export function toAttendeesManage(token: string): Parent {
-  return { name: "Пришедшие", data: attendeesManageData(token) };
+export function toAttendeesManage(token: string, page?: number): Parent {
+  return { name: "Пришедшие", data: attendeesManageData(token, page) };
+}
+
+/**
+ * Подэкран «Убрать из состава» (PER-973): 31 байт без страницы, до 36 с
+ * четырьмя цифрами. Номер страницы сохраняет место списка, с которого открыт
+ * выбор удаления.
+ */
+export function attendeesRemoveData(token: string, page?: number): string {
+  return page === undefined || page === 0
+    ? `v1:at:rm:${token}`
+    : `v1:at:rm:${token}:${page}`;
 }
 
 /**
@@ -438,6 +449,28 @@ function utcDate(day: CommunityDay): Date {
 /** «12 июня»: день и месяц в родительном падеже; чужой год называется. */
 export function dayLabel(day: CommunityDay, today: CommunityDay): string {
   const label = dayFormat.format(utcDate(day));
+  return day.year === today.year ? label : `${label} ${day.year}`;
+}
+
+const shortMonthNames = [
+  "янв",
+  "фев",
+  "мар",
+  "апр",
+  "мая",
+  "июн",
+  "июл",
+  "авг",
+  "сен",
+  "окт",
+  "ноя",
+  "дек",
+] as const;
+
+/** «12 июн» или «3 янв 2027» — короткая дата кнопки списка сходок. */
+export function shortDayLabel(day: CommunityDay, today: CommunityDay): string {
+  const month = shortMonthNames[day.month - 1] ?? String(day.month);
+  const label = `${day.day} ${month}`;
   return day.year === today.year ? label : `${label} ${day.year}`;
 }
 

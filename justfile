@@ -211,8 +211,8 @@ delivery-check id report="":
 check-delivery-facts:
     sh tools/delivery/check-facts-test.sh
 
-# Механический гейт перед сдачей: agent tooling, MCP, команды, публикуемые страницы, номера ADR/RFC, применимость ADR, ссылки в docs, селектор verify-changed, проверка готовности среды, проверка фактов сдачи на фикстурах, контракты и их кодогенерация, Identity, пакет ботов — бот хаба и бот аукциона, API сайта, пульт провода двух ботов (его typecheck, lint и L0 — сам пульт не гейт), наполнение аукциона (его typecheck, lint и L0 — само наполнение не гейт), путь AppHost в aspire.config.json, AppHost и фикстуры проверки его чарта, Meetups, Notifications, формат F#, Auction, формат Scala, Achievements, его формат и сверка картинок ачивок с шаблоном, nats-tester, наблюдатель ручного гейта и unit-тесты (L0). Docker и PostgreSQL гейту не нужны: интеграционные и сквозной наборы гоняют CI и `test-all`
-verify: check-agent-tools check-mcp check-commands check-published-pages check-document-numbers check-adr-applicability check-doc-links check-verify-selection check-agent-ready check-delivery-facts contracts-build contracts-check contracts-codegen-buf identity-build identity-test identity-test-log-check identity-lint hub-bot-typecheck hub-bot-lint hub-bot-test hub-bot-build community-site-api-typecheck community-site-api-lint community-site-api-test bot-console-typecheck bot-console-lint bot-console-test auction-seed-typecheck auction-seed-lint auction-seed-test apphost-config-check apphost-build apphost-test apphost-chart-test meetups-contracts-check meetups-build meetups-test meetups-format-check notifications-contracts-check notifications-build notifications-test auction-verify achievements-build achievements-test achievements-format-check achievements-images-check nats-tester-check gate-observer-check
+# Механический гейт перед сдачей: agent tooling, MCP, команды, публикуемые страницы, номера ADR/RFC, применимость ADR, ссылки в docs, селектор verify-changed, проверка готовности среды, проверка фактов сдачи на фикстурах, контракты и их кодогенерация, Identity, пакет ботов — бот хаба и бот аукциона, API сайта, пульт провода двух ботов (его typecheck, lint и L0 — сам пульт не гейт), наполнение аукциона (его typecheck, lint и L0 — само наполнение не гейт), генератор снимка Rewind (его typecheck, lint и L0 — сам генератор не гейт), путь AppHost в aspire.config.json, AppHost и фикстуры проверки его чарта, Meetups, Notifications, формат F#, Auction, формат Scala, Achievements, его формат и сверка картинок ачивок с шаблоном, nats-tester, наблюдатель ручного гейта и unit-тесты (L0). Docker и PostgreSQL гейту не нужны: интеграционные и сквозной наборы гоняют CI и `test-all`
+verify: check-agent-tools check-mcp check-commands check-published-pages check-document-numbers check-adr-applicability check-doc-links check-verify-selection check-agent-ready check-delivery-facts contracts-build contracts-check contracts-codegen-buf identity-build identity-test identity-test-log-check identity-lint hub-bot-typecheck hub-bot-lint hub-bot-test hub-bot-build community-site-api-typecheck community-site-api-lint community-site-api-test bot-console-typecheck bot-console-lint bot-console-test auction-seed-typecheck auction-seed-lint auction-seed-test rewind-typecheck rewind-lint rewind-test apphost-config-check apphost-build apphost-test apphost-chart-test meetups-contracts-check meetups-build meetups-test meetups-format-check notifications-contracts-check notifications-build notifications-test auction-verify achievements-build achievements-test achievements-format-check achievements-images-check nats-tester-check gate-observer-check
 
 # Тот же гейт, сужённый до компонентов, которые задевает правка: дешёвые
 # проверки репозитория идут всегда, рецепты компонента — если изменённый путь
@@ -256,7 +256,7 @@ test-all: identity-test-integration hub-bot-test hub-bot-test-integration commun
 tools:
     #!/usr/bin/env sh
     failed=""
-    for recipe in identity-tools hub-bot-tools community-site-api-tools bot-console-tools auction-seed-tools dotnet-tools auction-tools achievements-tools achievements-images-tools nats-tester-tools; do
+    for recipe in identity-tools hub-bot-tools community-site-api-tools bot-console-tools auction-seed-tools rewind-tools dotnet-tools auction-tools achievements-tools achievements-images-tools nats-tester-tools; do
         echo "tools: $recipe"
         "{{ just_executable() }}" "$recipe" || failed="${failed:+$failed }$recipe"
     done
@@ -299,7 +299,7 @@ apphost-build:
 
 # Порог поднимается руками вместе с набором: выведенный из текущего прогона
 # сравнивал бы набор сам с собой. Добавил тест — обнови число тем же изменением.
-APPHOST_TEST_THRESHOLD := "192"
+APPHOST_TEST_THRESHOLD := "213"
 
 # Тесты графа и профилей. Уровень L0 и Docker не требуется: валидация и
 # материализация модели отрабатывают до старта ресурсов, поэтому единственная
@@ -368,7 +368,7 @@ identity-test: identity-proto
 # `go test -tags=integration -list . ./...` без базы. Опечатка в теге молча
 # выключает файл, на который не ссылаются соседние файлы пакета, и недобор до
 # порога — единственный её след; файл со ссылками роняет компиляцию пакета.
-IDENTITY_TEST_THRESHOLD := "294"
+IDENTITY_TEST_THRESHOLD := "297"
 
 # Все тесты Identity под тегом integration: unit-файлы тег не исключает, поэтому
 # прогон полный. База обязательна: `testdb` без PostgreSQL роняет тест, а не
@@ -1092,6 +1092,29 @@ auction-seed-lint:
 # Наполнение аукциона по JSON-каталогу; вне verify, test-all и CI
 auction-seed catalog: hub-bot-proto
     AUCTION_SEED_CATALOG="$(realpath '{{ catalog }}')" npm --prefix tools/auction-seed run seed
+
+# --- Генератор снимка Rewind 2026 (TypeScript) ------------------------------
+#
+# `tools/rewind` — своя единица (PER-979): read-only генератор замороженного
+# снимка Rewind 2026 по JSON v1, локальная матрица и генератор SQL тихой
+# заливки. Зависимости свои (pg, vitest, typescript, biome). L0 работает на
+# синтетической фикстуре и фейках, без PostgreSQL, Docker и сети.
+
+# Установка зависимостей генератора; нужна сеть, входит в `tools`, не в verify
+rewind-tools:
+    cd tools/rewind && npm ci
+
+# Typecheck генератора; входит в verify и CI, PostgreSQL и сеть не нужны
+rewind-typecheck:
+    cd tools/rewind && npm run typecheck
+
+# Lint генератора; входит в verify и CI, PostgreSQL и сеть не нужны
+rewind-lint:
+    cd tools/rewind && npm run lint
+
+# L0 генератора на синтетической фикстуре; входит в verify и CI, PostgreSQL и сеть не нужны
+rewind-test:
+    cd tools/rewind && npm test
 
 # Контрактный проект контура остаётся generated-only (ADR-025)
 contour-contracts-check:

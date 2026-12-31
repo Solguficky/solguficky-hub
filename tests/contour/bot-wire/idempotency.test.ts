@@ -94,7 +94,7 @@ describe("идемпотентность по журналу Meetups", () => {
     );
     const before = await direct.journalOf(adminId);
 
-    await organizer.presses("Опубликовать");
+    await organizer.presses("🌐 Опубликовать");
     await organizer.pressesTwice("Опубликовать и оповестить");
 
     const after = await direct.journalOf(adminId);

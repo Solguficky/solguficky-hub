@@ -8,6 +8,10 @@ import type { BotCommand } from "../../../core/menu-commands.js";
 // `/start` в списке нет: его читают как команду первого запуска (PER-401).
 
 const menu = { command: "menu", description: "Меню" } as const;
+// Сезонный вход в Rewind 2026 (PER-952): в списке команд только пока задан
+// адрес Mini App в конфигурации; разбор команды работает и без него, чтобы
+// выключенная `/rewind` отвечала подсказкой, а не «неизвестной командой».
+const rewind = { command: "rewind", description: "Распаковка 2026" } as const;
 const meetups = { command: "meetups", description: "Сходки" } as const;
 const next = { command: "next", description: "Ближайшая сходка" } as const;
 // «События» — в списке всегда (PER-669): без идущих событий команда открывает
@@ -17,15 +21,31 @@ const settings = { command: "settings", description: "Настройки" } as c
 const manage = { command: "manage", description: "Управление" } as const;
 const help = { command: "help", description: "Помощь" } as const;
 
+export type HubCommandsOptions = {
+  // Держатель права управления: `/manage` стоит перед `/help`.
+  manage?: boolean;
+  // Адрес Rewind задан конфигурацией: `/rewind` стоит сразу после `/menu`.
+  rewind?: boolean;
+};
+
+/** Список команд кнопки меню клиента по правам и включённым входам. */
+export function hubCommands(
+  options: HubCommandsOptions = {},
+): readonly BotCommand[] {
+  return [
+    menu,
+    ...(options.rewind === true ? [rewind] : []),
+    meetups,
+    next,
+    events,
+    settings,
+    ...(options.manage === true ? [manage] : []),
+    help,
+  ];
+}
+
 /** Общий список личных чатов: его видит каждый. */
-export const botCommands = [
-  menu,
-  meetups,
-  next,
-  events,
-  settings,
-  help,
-] as const satisfies readonly BotCommand[];
+export const botCommands = hubCommands() as readonly BotCommand[];
 
 /**
  * Невидимые команды чата сообщества (ADR-078; развилка D-2 плана эпика
@@ -52,12 +72,4 @@ export const communityChatCommands = [
  * Его ставит `/start` и сообщение о назначении администратором — список
  * администраторов живёт в Identity, и общий список на старте его не знает.
  */
-export const managerCommands = [
-  menu,
-  meetups,
-  next,
-  events,
-  settings,
-  manage,
-  help,
-] as const satisfies readonly BotCommand[];
+export const managerCommands = hubCommands({ manage: true });

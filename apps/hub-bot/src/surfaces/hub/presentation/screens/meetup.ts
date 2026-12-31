@@ -63,6 +63,7 @@ import {
   readableDay,
   readableMoment,
   screenText,
+  shortDayLabel,
   subjectLine,
   submenuText,
   titleHtml,
@@ -84,6 +85,7 @@ import {
   materialsFileData,
   materialsListData,
   materialsMoveData,
+  materialsOrderData,
   materialsRemoveData,
 } from "./materials-data.js";
 import type { ScreenPhoto, ShownScreen } from "./show.js";
@@ -94,6 +96,8 @@ import type { ScreenPhoto, ShownScreen } from "./show.js";
 /** Сколько материалов карточка перечисляет сама; остальное — в «Материалах». */
 const materialCardLimit = 20;
 const materialDisplayTitleLimit = 80;
+// Предел текста rich-сообщения Bot API (32768 символов).
+const richTextLimit = 32768;
 
 // Черновик получает название вторым шагом формы, и брошенный на первом вопросе
 // остаётся с пустым: Telegram не принимает кнопку без текста, а строка списка
@@ -125,42 +129,223 @@ function hiddenParent(hidden: boolean, administrator: boolean): Parent {
   return hidden && administrator ? toHidden : toMeetups;
 }
 
+// Подпись кнопки списка сходок (С-1А): «№ · дата · начало…конец», не длиннее
+// 33 знаков, как в макете; начало и конец названия видны на узком экране.
+const listButtonLimit = 33;
+const listSeparator = " · ";
+const listEllipsis = "…";
+const prefixStopWords = new Set([
+  "а",
+  "без",
+  "в",
+  "во",
+  "для",
+  "до",
+  "за",
+  "и",
+  "из",
+  "или",
+  "к",
+  "на",
+  "над",
+  "не",
+  "но",
+  "о",
+  "об",
+  "от",
+  "под",
+  "по",
+  "при",
+  "про",
+  "с",
+  "со",
+  "у",
+]);
+const suffixStopTokens = new Set(["—", "–", "-", "•"]);
+// Минимальное начало, которое остаётся, если целому последнему слову нужно
+// занять больше половины бюджета подписи (например, «Петербург»).
+const minimumSuffixStart = 3;
+const graphemeSegmenter = new Intl.Segmenter("ru", {
+  granularity: "grapheme",
+});
+
+function pointsLength(value: string): number {
+  return [...value].length;
+}
+
+function graphemes(value: string): string[] {
+  return Array.from(graphemeSegmenter.segment(value), ({ segment }) => segment);
+}
+
+function takeStart(value: string, limit: number): string {
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value)) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept += segment;
+    used += size;
+  }
+  return kept;
+}
+
+function takeEnd(value: string, limit: number): string {
+  const budget = Math.max(0, limit);
+  let kept = "";
+  let used = 0;
+  for (const segment of graphemes(value).reverse()) {
+    const size = pointsLength(segment);
+    if (used + size > budget) break;
+    kept = segment + kept;
+    used += size;
+  }
+  return kept;
+}
+
+function fitPrefix(tokens: readonly string[], budget: number): string {
+  const chosen: string[] = [];
+  let used = 0;
+  for (const token of tokens) {
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add > budget) {
+      if (chosen.length === 0 && budget > 0) {
+        chosen.push(takeStart(token, budget));
+      }
+      break;
+    }
+    chosen.push(token);
+    used += add;
+  }
+  while (
+    chosen.length > 1 &&
+    prefixStopWords.has((chosen.at(-1) ?? "").toLowerCase())
+  ) {
+    chosen.pop();
+  }
+  return chosen.join(" ");
+}
+
+function fitSuffix(
+  tokens: readonly string[],
+  halfBudget: number,
+  maxBudget: number,
+): string {
+  let last = tokens.length - 1;
+  while (last >= 0 && suffixStopTokens.has(tokens[last] ?? "")) {
+    last -= 1;
+  }
+  if (last < 0) return "";
+  const lastToken = tokens[last] ?? "";
+  if (pointsLength(lastToken) > halfBudget) {
+    const parts = lastToken.split(/[-‑–—]/u);
+    const unit = parts.length > 1 ? (parts.at(-1) ?? lastToken) : lastToken;
+    if (pointsLength(unit) > halfBudget && pointsLength(unit) <= maxBudget) {
+      return unit;
+    }
+  }
+  const chosen: string[] = [];
+  let used = 0;
+  for (let index = last; index >= 0; index -= 1) {
+    const token = tokens[index] ?? "";
+    if (suffixStopTokens.has(token)) {
+      if (chosen.length === 0) continue;
+      break;
+    }
+    const add =
+      chosen.length === 0 ? pointsLength(token) : pointsLength(token) + 1;
+    if (used + add <= halfBudget) {
+      chosen.unshift(token);
+      used += add;
+      continue;
+    }
+    if (chosen.length === 0 && halfBudget > 0) {
+      const tail = token.split(/[-‑–—]/u).at(-1) ?? token;
+      chosen.unshift(
+        pointsLength(tail) <= halfBudget ? tail : takeEnd(token, halfBudget),
+      );
+    }
+    break;
+  }
+  return chosen.join(" ");
+}
+
+/**
+ * Серединная обрезка подписи кнопки списка сходок (С-1А): начало и конец
+ * названия остаются видны, город в конце названия не теряется. Предел —
+ * знаки, а не единицы UTF-16; срез идёт по целым графемам, чтобы не разрезать
+ * эмодзи организатора.
+ */
+function truncateMiddle(value: string, limit: number): string {
+  const normalized = value.replace(/\s+/gu, " ").trim();
+  if (pointsLength(normalized) <= limit) return normalized;
+  if (limit <= 1) return listEllipsis;
+  const tokens = normalized.split(" ").filter((token) => token !== "");
+  if (tokens.length === 0) return listEllipsis;
+  const budget = limit - 1;
+  const halfBudget = Math.ceil(budget / 2);
+  const maxSuffixBudget = Math.max(halfBudget, budget - minimumSuffixStart);
+  const suffix = fitSuffix(tokens, halfBudget, maxSuffixBudget);
+  const prefix = fitPrefix(tokens, budget - pointsLength(suffix));
+  if (prefix !== "") return `${prefix}${listEllipsis}${suffix}`;
+  return `${takeStart(normalized, budget)}${listEllipsis}`;
+}
+
 function meetupButton(
   meetup: MeetupSummary,
   today: CommunityDay,
+  number?: number,
 ): [text: string, data: string] {
   const title = meetupTitleLabel(meetup.title);
-  return [
-    buttonText(
-      meetup.schedule === undefined
-        ? title
-        : `${dayLabel(meetup.schedule, today)} · ${title}`,
-    ),
-    `v1:view:${uuidToToken(meetup.id)}`,
-  ];
+  const data = `v1:view:${uuidToToken(meetup.id)}`;
+  if (number === undefined) {
+    return [
+      buttonText(
+        meetup.schedule === undefined
+          ? title
+          : `${dayLabel(meetup.schedule, today)} · ${title}`,
+      ),
+      data,
+    ];
+  }
+  const prefix =
+    meetup.schedule === undefined
+      ? `${number}${listSeparator}`
+      : `${number}${listSeparator}${shortDayLabel(meetup.schedule, today)}${listSeparator}`;
+  const titleLimit = Math.max(1, listButtonLimit - pointsLength(prefix));
+  return [buttonText(`${prefix}${truncateMiddle(title, titleLimit)}`), data];
 }
 
 function listLine(
   meetup: MeetupSummary,
   today: CommunityDay,
   marks?: string | readonly string[],
+  number?: number,
 ): string {
   const title = titleHtml(meetup);
   const list =
     marks === undefined ? [] : typeof marks === "string" ? [marks] : marks;
   const tail = list.length === 0 ? "" : ` (${list.join(", ")})`;
+  const marker = number === undefined ? "•" : `${number}.`;
   return meetup.schedule === undefined
-    ? `• ${title}${tail}`
-    : `• ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
+    ? `${marker} ${title}${tail}`
+    : `${marker} ${readableDay(meetup.schedule, today)} — ${title}${tail}`;
 }
 
 function listRows(
   page: Page<MeetupSummary>,
   today: CommunityDay,
   keyboard = new InlineKeyboard(),
+  numbered = false,
 ): InlineKeyboard {
-  for (const meetup of page.items) {
-    keyboard.text(...meetupButton(meetup, today)).row();
+  const first = page.page * pageSize + 1;
+  for (const [index, meetup] of page.items.entries()) {
+    keyboard
+      .text(
+        ...meetupButton(meetup, today, numbered ? first + index : undefined),
+      )
+      .row();
   }
   return keyboard;
 }
@@ -170,8 +355,16 @@ function listKeyboard(
   today: CommunityDay,
   pager: (page: number) => string,
   parent: Parent,
+  numbered = false,
 ): InlineKeyboard {
-  return withNav(withPager(listRows(page, today), page, pager), parent);
+  return withNav(
+    withPager(
+      listRows(page, today, new InlineKeyboard(), numbered),
+      page,
+      pager,
+    ),
+    parent,
+  );
 }
 
 /**
@@ -211,11 +404,16 @@ export function meetupsScreen(
   // (ADR-022, ADR-076, п. 9); без пометки она читалась бы в общем списке как
   // опубликованная. Пометка «Без даты» отличает сходки без даты внутри
   // единого списка (PER-957).
-  const lines = page.items.map((meetup) =>
-    listLine(meetup, today, [
-      ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
-      ...(meetup.schedule === undefined ? ["Без даты"] : []),
-    ]),
+  const lines = page.items.map((meetup, index) =>
+    listLine(
+      meetup,
+      today,
+      [
+        ...(meetup.visibility === "hidden" ? ["скрыта"] : []),
+        ...(meetup.schedule === undefined ? ["Без даты"] : []),
+      ],
+      page.page * pageSize + index + 1,
+    ),
   );
   return {
     id: "meetups",
@@ -235,6 +433,7 @@ export function meetupsScreen(
           page,
           today,
           sectionActions(new InlineKeyboard(), newMeetupToken),
+          true,
         ),
         page,
         (to) => `v1:nav:hub:${to}`,
@@ -288,8 +487,13 @@ export function archiveScreen(
         : screenText(
             pagedTitle(title, page),
             page.items
-              .map((meetup) =>
-                listLine(meetup, today, archiveStatusLabels[meetup.status]),
+              .map((meetup, index) =>
+                listLine(
+                  meetup,
+                  today,
+                  archiveStatusLabels[meetup.status],
+                  page.page * pageSize + index + 1,
+                ),
               )
               .join("\n"),
           ),
@@ -298,6 +502,7 @@ export function archiveScreen(
       today,
       (to) => `v1:nav:archive:${to}`,
       toMeetups,
+      true,
     ),
     format: "HTML",
   };
@@ -799,28 +1004,229 @@ function cardText(parts: {
   return hint === undefined ? card : `${card}\n\n${escapeHtml(hint)}`;
 }
 
+// Компактная шапка «Управления» и черновика (PER-971): одна строка людей —
+// организаторы, автор и счётчик пришедших, — а не отдельные абзацы карточки.
+function compactPeopleLine(
+  people: MeetupPeople | undefined,
+  attendeesCount?: number,
+): string | undefined {
+  const parts: string[] = [];
+  if (people !== undefined) {
+    const names = people.organizers.map((contact) =>
+      contact.kind === "self" ? "ты" : contactName(contact),
+    );
+    if (names.length > 0) {
+      parts.push(
+        `${names.length === 1 ? "Организатор" : "Организаторы"}: ${names.join(", ")}`,
+      );
+    }
+    if (people.author !== undefined) {
+      parts.push(
+        `Автор: ${people.author.kind === "self" ? "ты" : contactName(people.author)}`,
+      );
+    }
+  }
+  if (attendeesCount !== undefined) parts.push(`Были: ${attendeesCount}`);
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
+/** Видимая длина HTML для предела Telegram: без тегов, сущности — один знак. */
+function visibleHtmlLength(html: string): number {
+  return html
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:#\d+|#x[0-9a-fA-F]+|[a-zA-Z]+);/g, "x").length;
+}
+
+// В rich-сообщении буквальный перевод строки внутри поля не рисуется:
+// пользовательский текст с переносами после `escapeHtml` становится `<br>`.
+function richLineBreaks(escaped: string): string {
+  return escaped.replace(/\r?\n/g, "<br>");
+}
+
+function compactHeaderLines(view: {
+  meetup: MeetupSnapshot;
+  today: CommunityDay;
+  people?: MeetupPeople | undefined;
+  auction?: AuctionSummaryView | undefined;
+  timeZone?: string | undefined;
+  attendeesCount?: number | undefined;
+  draft?: boolean;
+  rich?: boolean;
+}): string[] {
+  const { meetup, today } = view;
+  const state =
+    view.draft === true && meetup.lifecycle === "planned"
+      ? "Черновик · скрыта"
+      : manageStateLine(meetup);
+  const lines = [state];
+  if (meetup.publishAt !== undefined) {
+    lines.push(
+      marked(
+        pictogram.postpone,
+        `Публикация: ${readableMoment(meetup.publishAt, today)}`,
+      ),
+    );
+  }
+  lines.push(
+    marked(
+      pictogram.when,
+      `Когда: ${meetup.schedule === undefined ? "дата не задана" : readableMoment(meetup.schedule, today)}`,
+    ),
+  );
+  const venue = meetup.venue === "" ? "не указано" : escapeHtml(meetup.venue);
+  lines.push(
+    marked(
+      pictogram.where,
+      `Где: ${view.rich === true ? richLineBreaks(venue) : venue}`,
+    ),
+  );
+  const people = compactPeopleLine(view.people, view.attendeesCount);
+  if (people !== undefined) lines.push(people);
+  if (view.draft !== true) lines.push(...auctionLines(view));
+  return lines;
+}
+
+// Тело полного описания для rich-блока: `richDescription` рассчитан на
+// вставку внутрь `<p>` и сам закрывает/открывает абзац вокруг блоков.
+function richDescriptionBody(meetup: MeetupSnapshot): string {
+  return `<p>${richDescription(descriptionMessage(meetup))}</p>`.replaceAll(
+    "<p></p>",
+    "",
+  );
+}
+
+function richDescriptionSection(meetup: MeetupSnapshot): string {
+  return `<details><summary>${marked(pictogram.description, "Описание (развернуть)")}</summary>${richDescriptionBody(meetup)}</details>`;
+}
+
+// Строка списка материалов «Управления» и черновика: полное название без
+// обрезки до 80 знаков и знак вида материала (PER-971). `(фото)`/`(файл)` из
+// карточки здесь не нужны: вид уже назван знаком. В rich переводы строк
+// названия рисуются `<br>`, в plain остаются переносами.
+function summaryMaterialLine(
+  material: MeetupMaterial,
+  index: number,
+  rich: boolean,
+): string {
+  const escaped = escapeHtml(materialTitle(material, index));
+  const label = rich ? richLineBreaks(escaped) : escaped;
+  const sign = materialKindSign(material);
+  return material.source.kind === "message-link"
+    ? `${index}. ${sign} <a href="${escapeHtml(material.source.url)}">${label}</a>`
+    : `${index}. ${sign} ${label}`;
+}
+
+function summaryMaterialTail(hidden: number): string {
+  return `…и ещё ${hidden}. Открой раздел «Материалы».`;
+}
+
+// Список материалов обычного сообщения (plain fallback): полные названия,
+// режется только по остатку видимого текста Telegram 4096 с отсылкой в
+// «Материалы». Сначала проверяется весь список целиком, без хвоста.
+function summaryMaterialLines(
+  meetup: MeetupSnapshot,
+  budget: number,
+): string[] {
+  if (meetup.materials.length === 0) return [];
+  const header = `${marked(pictogram.materials, `Материалы (${meetup.materials.length})`)}:`;
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, false),
+  );
+  const full = [header, ...allLines];
+  if (Number.isFinite(budget) && visibleHtmlLength(full.join("\n")) <= budget) {
+    return full;
+  }
+  if (!Number.isFinite(budget)) return full;
+  const lines: string[] = [];
+  let blockLength = visibleHtmlLength(header);
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLength = blockLength + 1 + visibleHtmlLength(line);
+    const remaining = allLines.length - index - 1;
+    const reserve =
+      remaining > 0 ? 1 + visibleHtmlLength(summaryMaterialTail(remaining)) : 0;
+    if (candidateLength + reserve > budget) break;
+    lines.push(line);
+    blockLength = candidateLength;
+  }
+  const hidden = allLines.length - lines.length;
+  const tail = summaryMaterialTail(hidden);
+  const withTail = [header, ...lines, tail];
+  return visibleHtmlLength(withTail.join("\n")) <= budget ? withTail : [];
+}
+
+// Секция материалов rich-сообщения: сворачиваемый `<details>` с полными
+// названиями; сначала берётся весь список целиком, а при реальном превышении
+// предела rich-текста 32768 он режется с фактическим хвостом; полный список
+// остаётся в разделе «Материалы» карточки или черновика.
+function richSummaryMaterialSection(
+  meetup: MeetupSnapshot,
+  budget: number,
+): string {
+  if (meetup.materials.length === 0) return "";
+  const summary = marked(
+    pictogram.materials,
+    `Материалы (${meetup.materials.length})`,
+  );
+  const open = `<details><summary>${summary}</summary><p>`;
+  const close = "</p></details>";
+  const sectionOf = (lines: readonly string[]) =>
+    `${open}${lines.join("<br>")}${close}`;
+  const allLines = meetup.materials.map((material, index) =>
+    summaryMaterialLine(material, index + 1, true),
+  );
+  const full = sectionOf(allLines);
+  if (full.length <= budget) return full;
+  const lines: string[] = [];
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+    if (line === undefined) break;
+    const candidateLines = [...lines, line];
+    const remaining = allLines.length - index - 1;
+    const candidate = sectionOf(
+      remaining > 0
+        ? [...candidateLines, summaryMaterialTail(remaining)]
+        : candidateLines,
+    );
+    if (candidate.length > budget) break;
+    lines.push(line);
+  }
+  const hidden = allLines.length - lines.length;
+  if (hidden === 0) return sectionOf(lines);
+  const withTail = sectionOf([...lines, summaryMaterialTail(hidden)]);
+  return withTail.length <= budget ? withTail : "";
+}
+
 /**
- * Черновик формы создания: та же карточка, а под ней — поля и публикация.
- * Заполненное видно всё время, порядок полей человек выбирает сам; выйти можно
- * в любой момент — черновик остаётся в «Скрытых» администратора, а у
- * организатора — в «Сходках» с пометкой «скрыта».
+ * Черновик формы создания (PER-937, PER-971): компактная шапка наверху,
+ * полное описание и материалы в сворачиваемых секциях rich-сообщения или их
+ * полным текстом в plain-режиме. Под ней — поля парами с едиными
+ * пиктограммами, материалы и публикация. Выйти можно в любой момент:
+ * черновик остаётся в «Скрытых» администратора, а у организатора — в
+ * «Сходках» с пометкой «скрыта».
  */
 export function draftScreen(view: {
   meetup: MeetupSnapshot;
   presentation: "rich" | "plain";
   today: CommunityDay;
+  people?: MeetupPeople | undefined;
   administrator?: boolean;
 }): ShownScreen {
   const { meetup, presentation, today } = view;
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard()
-    // Пары полей — решение владельца 09.12.2026 (PER-937): заполненное видно
-    // всё время, и пары держат черновик в пяти рядах.
-    .text("Название", `v1:manage:draft:${token}:title`)
-    .text("Описание", `v1:manage:draft:${token}:description`)
+    .text(marked(pictogram.title, "Название"), `v1:manage:draft:${token}:title`)
+    .text(
+      marked(pictogram.description, "Описание"),
+      `v1:manage:draft:${token}:description`,
+    )
     .row()
-    .text("Дата и время", `v1:manage:draft:${token}:schedule`)
-    .text("Место", `v1:manage:draft:${token}:venue`)
+    .text(
+      marked(pictogram.when, "Дата и время"),
+      `v1:manage:draft:${token}:schedule`,
+    )
+    .text(marked(pictogram.where, "Место"), `v1:manage:draft:${token}:venue`)
     .row()
     // Материалы прикрепляются до публикации тем же шагом, что с карточки
     // (PER-913). Возврат с их экрана — «‹ Черновик», поэтому домен `md`.
@@ -831,35 +1237,64 @@ export function draftScreen(view: {
     .row()
     // `d` — источник выбора: «Отмена» под ним вернёт на черновик. При
     // назначенном моменте пара называет перенос, а не отложенную публикацию.
-    .text("Опубликовать", `v1:manage:republish:${token}:d`)
     .text(
-      meetup.publishAt === undefined ? "Отложить" : "Перенести",
+      marked(pictogram.publish, "Опубликовать"),
+      `v1:manage:republish:${token}:d`,
+    )
+    .text(
+      marked(
+        pictogram.postpone,
+        meetup.publishAt === undefined ? "Отложить" : "Перенести",
+      ),
       // `d` — источник вопроса: «Отмена» под ним вернёт на черновик.
       `v1:manage:publish-later:${token}:d`,
     );
   const title = titleHtml(meetup);
-  const facts = cardLines(meetup, undefined, today, true, presentation);
-  // Список материалов — в тексте черновика, но не за пределом сообщения:
-  // описание до 3000 знаков и длинные названия материалов не должны ронять
-  // открытие черновика (PER-937, находка внешнего ревью).
-  const baseLength = cardText({
-    title,
-    body: facts,
-    presentation,
-  }).length;
+  const headerLines = compactHeaderLines({
+    meetup,
+    today,
+    people: view.people,
+    draft: true,
+    rich: presentation === "rich",
+  });
+  if (presentation === "rich") {
+    const parts = [`<h1>${title}</h1>`, `<p>${headerLines.join("<br>")}</p>`];
+    parts.push(
+      meetup.description === ""
+        ? `<p><em>${emptyDescription}</em></p>`
+        : richDescriptionSection(meetup),
+    );
+    if (meetup.materials.length > 0) {
+      const section = richSummaryMaterialSection(
+        meetup,
+        richTextLimit - parts.join("").length,
+      );
+      if (section !== "") parts.push(section);
+    }
+    return {
+      id: "draft",
+      text: parts.join(""),
+      keyboard: withNav(
+        keyboard,
+        hiddenParent(true, view.administrator ?? true),
+      ),
+      format: "rich",
+    };
+  }
+  const base = [
+    `<b>${title}</b>`,
+    headerLines.join("\n"),
+    meetup.description === "" ? emptyDescription : descriptionMessage(meetup),
+  ].join("\n\n");
+  const materials = summaryMaterialLines(
+    meetup,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
+  );
   return {
     id: "draft",
-    text: cardText({
-      title,
-      // Черновик видит только организатор.
-      body: [
-        ...facts,
-        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 1),
-      ],
-      presentation,
-    }),
+    text: materials.length === 0 ? base : `${base}\n\n${materials.join("\n")}`,
     keyboard: withNav(keyboard, hiddenParent(true, view.administrator ?? true)),
-    format: presentation === "rich" ? "rich" : "HTML",
+    format: "HTML",
   };
 }
 
@@ -876,14 +1311,16 @@ function manageStateLine(
 }
 
 /**
- * «Управление» сходкой (PER-910, PER-937): единственный вход её управления.
- * Экран показывает полный текст карточки без постеров — люди, когда и где,
- * строку аукциона, полное описание и материалы, — а действия стоят рядом:
- * «Редактировать» (подэкран с четырьмя полями), «Статус и публикация»
- * (обратимая публикация сверху, необратимые завершение и отмена снизу),
- * «Анонсы» с рассылкой и состав. У отменённой сходки остаются «Анонсы» и
- * рассылка с составом, у скрытой нет создания нового анонса. За «Анонсами» —
- * список постов сходки и правка их текста (PER-940).
+ * «Управление» сходкой (PER-910, PER-937, PER-971): единственный вход её
+ * управления. Компактная шапка наверху — статус, публикация, дата, место,
+ * люди, «Были: N» и строка аукциона; полное описание и материалы — в
+ * сворачиваемых секциях rich-сообщения или полным текстом в plain-режиме.
+ * Действия не зависят от раскрытия секций: «Редактировать» (подэкран с
+ * четырьмя полями), «Статус и публикация» (обратимая публикация сверху,
+ * необратимые завершение и отмена снизу), «Анонсы» с рассылкой и состав.
+ * У отменённой сходки остаются «Анонсы» и рассылка с составом, у скрытой нет
+ * ни анонсов, ни рассылки. За «Анонсами» — список постов сходки и правка их
+ * текста (PER-940).
  */
 export type ManageView = {
   meetup: MeetupSnapshot;
@@ -894,12 +1331,15 @@ export type ManageView = {
   timeZone?: string | undefined;
   /** Чат сообщества задан: вход «Анонсы» есть у опубликованной и отменённой. */
   announce: boolean;
-  /** Сводка состава пришедших для строки «Были: N» в теле управления (D-4). */
+  /** Сводка состава пришедших для строки «Были: N» в шапке (D-4). */
   attendees?: MeetupAttendeesSummary;
+  /** Режим представления процесса: rich со сворачиваемыми секциями или plain. */
+  presentation?: "rich" | "plain" | undefined;
 };
 
 export function meetupManageScreen(view: ManageView): ShownScreen {
   const { meetup, today, announce } = view;
+  const presentation = view.presentation ?? "plain";
   const token = uuidToToken(meetup.id);
   const keyboard = new InlineKeyboard();
   // У отменённой сходки полей, публикации и завершения нет: Meetups их и не
@@ -935,46 +1375,59 @@ export function meetupManageScreen(view: ManageView): ShownScreen {
   keyboard.text(organizersLabel, organizersData(token)).row();
   // Правка состава пришедших (ADR-088, п. 2; PER-962): доступна организатору и
   // администратору на Planned, Held, скрытой и Cancelled (на отменённой —
-  // удаление строк без добавления).
-  keyboard.text("Пришедшие", attendeesManageData(token)).row();
-  const state = [
-    manageStateLine(meetup),
-    ...(meetup.publishAt === undefined
-      ? []
-      : [`Публикация назначена на ${readableMoment(meetup.publishAt, today)}`]),
-  ].join("\n");
-  // Тело карточки без статуса и без постеров: статус уже строкой подменю.
-  const facts = cardLines(
+  // удаление строк без добавления). Счётчик — по макету PER-971.
+  const attendeesLabel =
+    view.attendees !== undefined && view.attendees.count > 0
+      ? `Пришедшие (${view.attendees.count})`
+      : "Пришедшие";
+  keyboard.text(attendeesLabel, attendeesManageData(token)).row();
+  const headerLines = compactHeaderLines({
     meetup,
-    view.people,
     today,
-    true,
-    "plain",
-    auctionLines(view),
-    false,
-    view.attendees?.count,
-  );
-  while (facts[0] === "") facts.shift();
-  // «Управление» показывает полное описание и материалы, но не выходит за
-  // предел сообщения: длинный список режется по остатку бюджета, полный
-  // открывается в «Материалах» (PER-937, находка внешнего ревью).
-  const baseLength = submenuText(
+    people: view.people,
+    auction: view.auction,
+    timeZone: view.timeZone,
+    attendeesCount: view.attendees?.count,
+    rich: presentation === "rich",
+  });
+  if (presentation === "rich") {
+    const parts = [
+      "<h1>Управление</h1>",
+      `<p><i>${titleHtml(meetup)}</i></p>`,
+      `<p>${headerLines.join("<br>")}</p>`,
+    ];
+    parts.push(
+      meetup.description === ""
+        ? `<p><em>${emptyDescription}</em></p>`
+        : richDescriptionSection(meetup),
+    );
+    if (meetup.materials.length > 0) {
+      const section = richSummaryMaterialSection(
+        meetup,
+        richTextLimit - parts.join("").length,
+      );
+      if (section !== "") parts.push(section);
+    }
+    return {
+      id: "meetup-manage",
+      text: parts.join(""),
+      keyboard: withNav(keyboard, toCard(token)),
+      format: "rich",
+    };
+  }
+  const base = submenuText(
     "Управление",
     meetup,
-    state,
-    facts.join("\n"),
-  ).length;
+    headerLines.join("\n"),
+    meetup.description === "" ? emptyDescription : descriptionMessage(meetup),
+  );
+  const materials = summaryMaterialLines(
+    meetup,
+    telegramTextLimit - visibleHtmlLength(base) - 2,
+  );
   return {
     id: "meetup-manage",
-    text: submenuText(
-      "Управление",
-      meetup,
-      state,
-      [
-        ...facts,
-        ...materialLines(meetup, new Set(), telegramTextLimit - baseLength - 2),
-      ].join("\n"),
-    ),
+    text: materials.length === 0 ? base : `${base}\n\n${materials.join("\n")}`,
     keyboard: withNav(keyboard, toCard(token)),
     format: "HTML",
   };
@@ -1187,11 +1640,23 @@ export function meetupEditScreen(meetup: MeetupSnapshot): ShownScreen {
     ),
     keyboard: withNav(
       new InlineKeyboard()
-        .text("Название", `v1:manage:field:${token}:title`)
-        .text("Описание", `v1:manage:field:${token}:description`)
+        .text(
+          marked(pictogram.title, "Название"),
+          `v1:manage:field:${token}:title`,
+        )
+        .text(
+          marked(pictogram.description, "Описание"),
+          `v1:manage:field:${token}:description`,
+        )
         .row()
-        .text("Дата и время", `v1:manage:field:${token}:schedule`)
-        .text("Место", `v1:manage:field:${token}:venue`)
+        .text(
+          marked(pictogram.when, "Дата и время"),
+          `v1:manage:field:${token}:schedule`,
+        )
+        .text(
+          marked(pictogram.where, "Место"),
+          `v1:manage:field:${token}:venue`,
+        )
         .row(),
       toMeetupManage(token),
     ),
@@ -1427,6 +1892,33 @@ function materialKindSign(material: MeetupMaterial): string {
     : pictogram.file;
 }
 
+/** Подпись полноширинной кнопки открытия: «№ · значок Название…» (PER-972). */
+function materialOpenLabel(material: MeetupMaterial, number: number): string {
+  return buttonText(
+    `${number} · ${materialKindSign(material)} ${materialTitle(material, number)}`,
+  );
+}
+
+function materialsBody(
+  meetup: MeetupSnapshot,
+  page: Page<MeetupMaterial>,
+  first: number,
+): string {
+  if (meetup.materials.length === 0) return "Пока ничего не прикреплено.";
+  return page.items
+    .map(
+      (material, index) =>
+        `${first + index + 1}. ${materialKindSign(material)} ${escapeHtml(materialTitle(material, first + index + 1))}`,
+    )
+    .join("\n");
+}
+
+/**
+ * Просмотр материалов (PER-972, С-4А): полноширинные кнопки открытия
+ * `№ · значок Название` и пара действий организатора под списком
+ * `[📎 Прикрепить] [↕️ Порядок]` (только при >= 1 материале; у участника и на
+ * отменённой сходке пары нет).
+ */
 export function materialsScreen(
   meetup: MeetupSnapshot,
   canManage: boolean,
@@ -1437,21 +1929,84 @@ export function materialsScreen(
   const page = paginate(meetup.materials, requestedPage);
   const first = page.page * pageSize;
   const keyboard = new InlineKeyboard();
-  // На отменённой сходке менять материалы нельзя: скрываем неработающие
-  // стрелки, удаление и прикрепление (PER-939).
+  // На отменённой сходке менять материалы нельзя: скрываем управляющие
+  // кнопки (PER-939, PER-972).
   const canEdit = canManage && meetup.lifecycle !== "cancelled";
-  const canReorder = canEdit && /^[1-9]\d{0,8}$/.test(String(meetup.version));
   for (const [index, material] of page.items.entries()) {
     const number = first + index + 1;
     const materialToken = uuidToToken(material.id);
-    const openLabel = canEdit
-      ? String(number)
-      : buttonText(displayMaterialTitle(material, number));
+    const openLabel = materialOpenLabel(material, number);
     if (material.source.kind === "message-link") {
       // С PER-940 правки текста поста здесь нет: она переехала в «Анонсы».
       keyboard.url(openLabel, material.source.url);
     } else {
       keyboard.text(openLabel, materialsFileData(origin, token, materialToken));
+    }
+    keyboard.row();
+  }
+  withPager(keyboard, page, (to) => materialsListData(origin, token, to));
+  if (canEdit) {
+    nextRow(keyboard);
+    keyboard.text(
+      marked(pictogram.materials, "Прикрепить"),
+      materialsAddData(origin, token),
+    );
+    if (meetup.materials.length > 0) {
+      keyboard.text(
+        marked(pictogram.order, "Порядок"),
+        materialsOrderData(
+          origin,
+          token,
+          page.page > 0 ? page.page : undefined,
+        ),
+      );
+    }
+  }
+  return {
+    id: "materials",
+    text: submenuText(
+      pagedTitle("Материалы", page),
+      meetup,
+      materialsBody(meetup, page, first),
+    ),
+    keyboard: withNav(
+      keyboard,
+      origin === "draft"
+        ? { name: "Черновик", data: `v1:manage:draft:${token}` }
+        : toCard(token),
+    ),
+    format: "HTML",
+  };
+}
+
+/**
+ * Режим порядка и удаления «Материалы · порядок» (PER-972, С-4А): плотные
+ * ряды `[N] [↑] [↓] [🗑]`, крайние стрелки остаются на месте, возврат —
+ * канонический «‹ Материалы» в тот же источник и ту же страницу.
+ */
+export function materialsOrderScreen(
+  meetup: MeetupSnapshot,
+  canManage: boolean,
+  requestedPage: number,
+  origin: MaterialsOrigin,
+): ShownScreen {
+  const token = uuidToToken(meetup.id);
+  const page = paginate(meetup.materials, requestedPage);
+  const first = page.page * pageSize;
+  const keyboard = new InlineKeyboard();
+  const canEdit = canManage && meetup.lifecycle !== "cancelled";
+  const canReorder = canEdit && /^[1-9]\d{0,8}$/.test(String(meetup.version));
+  const pageNumber = page.page > 0 ? page.page : undefined;
+  for (const [index, material] of page.items.entries()) {
+    const number = first + index + 1;
+    const materialToken = uuidToToken(material.id);
+    if (material.source.kind === "message-link") {
+      keyboard.url(String(number), material.source.url);
+    } else {
+      keyboard.text(
+        String(number),
+        materialsFileData(origin, token, materialToken),
+      );
     }
     if (canReorder) {
       keyboard.text(
@@ -1482,38 +2037,23 @@ export function materialsScreen(
     if (canEdit) {
       keyboard.text(
         pictogram.remove,
-        materialsRemoveData(origin, token, materialToken),
+        materialsRemoveData(origin, token, materialToken, pageNumber),
       );
     }
     keyboard.row();
   }
-  withPager(keyboard, page, (to) => materialsListData(origin, token, to));
-  if (canEdit) {
-    nextRow(keyboard).text(
-      "Прикрепить материал",
-      materialsAddData(origin, token),
-    );
-  }
+  withPager(keyboard, page, (to) => materialsOrderData(origin, token, to));
   return {
-    id: "materials",
+    id: "material-order",
     text: submenuText(
-      pagedTitle("Материалы", page),
+      pagedTitle("Материалы · порядок", page),
       meetup,
-      meetup.materials.length === 0
-        ? "Пока ничего не прикреплено."
-        : page.items
-            .map(
-              (material, index) =>
-                `${first + index + 1}. ${materialKindSign(material)} ${escapeHtml(materialTitle(material, first + index + 1))}`,
-            )
-            .join("\n"),
+      materialsBody(meetup, page, first),
     ),
-    keyboard: withNav(
-      keyboard,
-      origin === "draft"
-        ? { name: "Черновик", data: `v1:manage:draft:${token}` }
-        : toCard(token),
-    ),
+    keyboard: withNav(keyboard, {
+      name: "Материалы",
+      data: materialsListData(origin, token, pageNumber),
+    }),
     format: "HTML",
   };
 }

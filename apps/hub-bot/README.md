@@ -4,6 +4,8 @@
 
 Пакет двух ботов — бота хаба и бота аукциона ([ADR-064](../../docs/decisions/ADR-064-two-bots-by-audience-circle-and-rights.md), п. 18): процесс выбирает поверхность переменной `BOT_SURFACE` — `hub` или `auction`, без умолчания. Ниже — поверхность хаба; поверхность аукциона описана в [`src/surfaces/auction/AGENTS.md`](src/surfaces/auction/AGENTS.md). Переменные `BOT_*` у поверхностей общие.
 
+Тот же образ несёт HTTP-границу Mini App Rewind 2026 ([ADR-090](../../docs/decisions/ADR-090-mini-app-architecture-and-shared-public-entry.md), [PER-976](https://linear.app/anticnvm/issue/per-976)): отдельный процесс `node dist/src/mini-app/main.js` без long polling, grammY и NATS, в чарте — workload `mini-app`. Он читает `MINI_APP_SERVICE_TOKEN`, `IDENTITY_GRPC_URL`, `REWIND_SNAPSHOT_PATH`, `REWIND_SNAPSHOT_REVISION`, `REWIND_INIT_DATA_KEY` (производный HMAC-ключ проверки `initData`, не сырой `BOT_TOKEN`), `MINI_APP_PORT` и `MINI_APP_LOG_LEVEL`; сырого `BOT_TOKEN` не получает. Локальная синтетическая фикстура снимка — `fixtures/rewind/snapshot.synthetic.json`, правила и предпосылки stage — [бриф Mini App](../../docs/services/mini-app.md) и [stage.md](../../docs/development/stage.md#mini-app-rewind-2026).
+
 Первый TypeScript-компонент платформы. Принимает `/start` в личном чате, разрешает личность через Identity, показывает полученный из Meetups список видимых сходок и карточку сходки, включая переход по deep link `m_<токен>`, и ведёт форму создания сходки, сохраняя каждый шаг в Meetups. Карточка показывает материалы в порядке Meetups: ссылки открываются по названию, файлы отправляются отдельной кнопкой. Администратор может привязать пересланное сообщение или Telegram-файл и удалить привязку после явного подтверждения. Список разделяет сходки с датой и без неё; пустой ответ и недоступность Meetups показаны разными экранами.
 
 Сгенерированный контракт Identity лежит в `gen/` и в Git не хранится. Команда сборки сначала вызывает `buf generate`.
@@ -67,6 +69,7 @@ gh attestation verify oci://ghcr.io/solguficky/hub-bot@sha256:<digest> --repo So
 
 - `src/main.ts` — выбор поверхности по `BOT_SURFACE`.
 - `src/core/` — общий процесс обеих поверхностей: конфигурация, логи, метрики и трейсы, остановка, оболочка grammY, механика доставки уведомлений и перевод ответов Auction.
+- `src/mini-app/` — отдельный процесс HTTP-границы Mini App (без long polling): сервер, проверка `initData`, снимок, клиент `CheckHubAccess`, статика оболочки.
 - `src/auction-ui/` — аукционное дерево, общее у поверхностей.
 - `src/surfaces/hub/` — поверхность хаба: `presentation/` — grammY, разбор update, Zod-схемы недоверенного ввода; `application/` — диспетчер и юзкейсы, сюда не импортируют `grammy`; `identity/`, `meetups/`, `notifications/`, `auction/` — клиенты сервисов через Connect gRPC.
 - `src/surfaces/auction/` — поверхность аукциона.

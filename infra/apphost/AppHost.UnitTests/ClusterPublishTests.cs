@@ -43,7 +43,7 @@ public class ClusterPublishTests
         builder.Resources.OfType<IComputeResource>()
             .Select(resource => resource.Name)
             .Order(StringComparer.Ordinal)
-            .ShouldBe([R.Achievements, R.Auction, R.AuctionBot, R.Cloudflared, R.HubBot, R.Identity, NatsSetup.TopologyJobName, R.Meetups, R.Notifications, R.SupportBot]);
+            .ShouldBe([R.Achievements, R.Auction, R.AuctionBot, R.Cloudflared, R.HubBot, R.Identity, NatsSetup.TopologyJobName, R.Meetups, R.MiniApp, R.Notifications, R.SupportBot]);
     }
 
     /// <summary>
@@ -103,6 +103,7 @@ public class ClusterPublishTests
     [Theory]
     [InlineData(R.AuctionBot)]
     [InlineData(R.SupportBot)]
+    [InlineData(R.MiniApp)]
     public async Task Publish_SurfaceBot_HasNoBuildOfItsOwn(string name)
     {
         var builder = await PublishModelAsync();
@@ -153,6 +154,7 @@ public class ClusterPublishTests
     [Theory]
     [InlineData(R.AuctionBot)]
     [InlineData(R.SupportBot)]
+    [InlineData(R.MiniApp)]
     public async Task Publish_SurfaceBot_HasNoOtlpEndpoint(string name)
     {
         var builder = await PublishModelAsync();
@@ -250,9 +252,10 @@ public class ClusterPublishTests
     /// локального профиля. Stage поднимает хаб с аукционом и три бота
     /// (дополнения к ADR-055); локальный <c>hub</c> JVM не тянет. Achievements
     /// в обоих составах: оба бота ждут его в графе, а чарт везёт его выключенным
-    /// до решения о выкатке (ADR-077, дополнение 2026-10-26). Расхождение одно —
-    /// туннель публичного входа: локально экран открывается по адресу, который
-    /// публикует Aspire (ADR-071).
+    /// до решения о выкатке (ADR-077, дополнение 2026-10-26). Расхождения два —
+    /// туннель публичного входа и Mini App: локально экран открывается по адресу,
+    /// который публикует Aspire (ADR-071), а Mini App живёт в отдельном профиле
+    /// <c>mini-app</c> и в локальный стенд ботов не входит (ADR-090).
     /// </summary>
     [Fact]
     public void PublishProfile_IsHubAuctionCompositionWithTunnel()
@@ -269,7 +272,8 @@ public class ClusterPublishTests
             .Build());
 
         cluster.Name.ShouldBe("cluster");
-        cluster.Services.Order().ShouldBe(local.Services.Append(R.Cloudflared).Order());
+        cluster.Services.Order().ShouldBe(
+            local.Services.Append(R.MiniApp).Append(R.Cloudflared).Order());
         cluster.Infrastructure.Order().ShouldBe(local.Infrastructure.Order());
     }
 }

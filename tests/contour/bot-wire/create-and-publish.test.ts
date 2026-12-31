@@ -41,15 +41,15 @@ describe("провод бота", () => {
     await organizer.says("Настолки в контуре");
     // Дата открывается экраном заготовок без режима ответа; дату, которой
     // среди них нет, пишут текстом через «Ввести дату».
-    await organizer.presses("Дата и время");
+    await organizer.presses("📅 Дата и время");
     expect(organizer.buttons()).toContain("Ввести дату");
     await organizer.presses("Ввести дату");
     await organizer.says(`12.06.${year} 19:00`);
-    await organizer.presses("Место");
+    await organizer.presses("📍 Место");
     await organizer.says("Циферблат");
-    await organizer.presses("Описание");
+    await organizer.presses("📝 Описание");
     await organizer.says("Берём свои игры");
-    await organizer.presses("Опубликовать");
+    await organizer.presses("🌐 Опубликовать");
     await organizer.presses("Опубликовать и оповестить");
 
     expect(organizer.sees()).toContain("Сходка опубликована");

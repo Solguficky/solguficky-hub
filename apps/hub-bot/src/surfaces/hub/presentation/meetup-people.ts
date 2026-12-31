@@ -22,6 +22,9 @@ const cardKinds = [
   "published",
   "publication-scheduled",
   "meetup-state-changed",
+  // Черновик тоже несёт компактную шапку с автором и организаторами (PER-971):
+  // себя смотрящий видит без вызова Identity, как и на карточке.
+  "draft",
 ] as const;
 
 type CardResult = Extract<ExecuteResult, { kind: (typeof cardKinds)[number] }>;
@@ -77,15 +80,6 @@ export function withMeetupPeople(
     async execute(request: ExecuteRequest) {
       const result = await dispatcher.execute(request);
       if (request.intent === "start") return result;
-      // Черновик формы строк людей не несёт, и Identity ради него не
-      // спрашивают, но возврат с него зависит от отношения: «Скрытые» или
-      // «Сходки».
-      if (result.kind === "draft") {
-        return {
-          ...result,
-          viewer: meetupViewer(request.identity, result.meetup),
-        };
-      }
       if (!isCardResult(result)) return result;
       const people = await namePeople(
         organizers,

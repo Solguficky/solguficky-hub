@@ -25,6 +25,7 @@ type KeyboardButton = {
   text: string;
   callback_data?: string;
   url?: string;
+  web_app?: { url: string };
   style?: ButtonStyle;
 };
 
@@ -463,7 +464,7 @@ function viewOf(screen: Screen): ScreenView {
       row.map((button) => ({
         text: button.text,
         kind: button.callback_data === undefined ? "url" : "callback",
-        target: button.callback_data ?? button.url ?? "",
+        target: button.callback_data ?? button.url ?? button.web_app?.url ?? "",
         ...(button.style === undefined ? {} : { style: button.style }),
       })),
     ),

@@ -292,6 +292,109 @@
   .pro-con .p::before { content: "+"; position: absolute; left: 2px; color: var(--g600); font-weight: 700; }
   .pro-con .c::before { content: "-"; position: absolute; left: 2px; color: var(--accent); font-weight: 700; }
 
+  /* ---------- редизайн меню и сходок (PER-968, PER-967) ---------- */
+
+  .callout-banner {
+    background: var(--g100); border: 2px solid var(--accent-2); border-radius: var(--radius-lg);
+    padding: 16px 20px; margin-bottom: 32px; box-shadow: var(--shadow-sm);
+  }
+  .callout-banner h2 { font-size: 20px; color: var(--g800); margin-bottom: 6px; }
+  .callout-banner p { margin: 4px 0 10px; font-size: 14px; }
+  .callout-links { display: flex; flex-wrap: wrap; gap: 10px; }
+  .callout-links a {
+    display: inline-flex; align-items: center; gap: 6px; padding: 6px 14px;
+    border-radius: 999px; background: var(--n100); color: var(--g800);
+    font: 600 13px/1.3 var(--font-body); text-decoration: none; border: 1px solid var(--g300);
+  }
+  .callout-links a:hover { background: var(--g200); }
+
+  .subsec { margin: 28px 0 34px; }
+  .subsec > h3 { font-size: 22px; margin-bottom: 6px; }
+  .subsec > p { max-width: 86ch; opacity: .84; margin-top: 0; }
+
+  .compare-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 18px; margin: 16px 0; }
+  .compare-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 18px; margin: 16px 0; }
+  .compare-card {
+    background: var(--surface); border-radius: var(--radius-lg); box-shadow: var(--shadow-sm);
+    padding: 16px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .compare-card.rec { outline: 2px solid var(--accent-2); box-shadow: var(--shadow-md); }
+  .compare-card.current { background: var(--n200); }
+  .compare-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .compare-card h4 { font-size: 17px; }
+  .compare-card .sub { font-size: 12px; opacity: .72; margin-top: 2px; }
+  .compare-card .phone { max-width: 300px; }
+  .compare-card .phone.wide { max-width: 440px; }
+
+  /* Имитация узкого телефона (300px): обрезка длинных подписей парных кнопок как в Telegram Mobile */
+  .phone.narrow { max-width: 300px; }
+  .phone.narrow .key { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 6px 5px; font-size: 11px; }
+  .phone.narrow .key.clipped { color: #f6b29a; }
+  .phone.wide { max-width: 440px; }
+  .phone.wide .key { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* Rich Message блоки и нативные <details> (без JS) */
+  .bubble.rich { padding: 9px 11px 7px; }
+  .rich-h1 { display: block; font-size: 14.5px; font-weight: 700; margin-bottom: 6px; color: #fff; }
+  .rich-sec {
+    display: block; font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+    color: var(--tg-ink-2); margin: 8px 0 3px;
+  }
+  .rich-hr { border: 0; border-top: 1px solid var(--tg-line); margin: 7px 0; }
+  .rich-pill {
+    display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 10.5px; font-weight: 600;
+    background: rgba(98, 188, 249, .16); color: #8ad0ff; margin-bottom: 4px;
+  }
+  .rich-pill.festive { background: rgba(246, 160, 107, .22); color: #ffc6a5; }
+  .rich-pill.warn { background: rgba(224, 91, 75, .2); color: #f6a094; }
+
+  details.tg-details {
+    margin: 6px 0; border-radius: 8px; background: rgba(255, 255, 255, .045);
+    border: 1px solid var(--tg-line); padding: 5px 8px; white-space: normal;
+  }
+  details.tg-details summary {
+    cursor: pointer; font-weight: 600; font-size: 12px; color: var(--tg-link); list-style: none;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  details.tg-details summary::-webkit-details-marker { display: none; }
+  details.tg-details summary::after { content: "▸"; font-size: 11px; color: var(--tg-ink-2); }
+  details.tg-details[open] summary::after { content: "▾"; }
+  details.tg-details .tg-details-body { margin-top: 6px; font-size: 12px; color: var(--tg-ink); white-space: pre-line; }
+
+  .tg-quote {
+    display: block; border-left: 3px solid var(--tg-link); background: rgba(98, 188, 249, .08);
+    padding: 4px 8px; border-radius: 0 6px 6px 0; margin: 5px 0; font-size: 11.5px; color: #d4e6f5;
+  }
+  .tg-code {
+    display: block; font-family: var(--mono); font-size: 10.5px; background: rgba(0, 0, 0, .32);
+    border: 1px solid var(--tg-line); border-radius: 6px; padding: 5px 7px; margin: 5px 0;
+    color: #cfe4f7; white-space: pre-wrap;
+  }
+
+  .key.primary { background: #2b6cb0; color: #fff; font-weight: 600; }
+  .key.webapp { background: linear-gradient(135deg, #2d5f8a, #3c4d7a); color: #fff; font-weight: 600; }
+  .key.webapp::after { content: " ↗"; font-size: 10px; opacity: .85; }
+  .key.narrow-num { flex: 0 0 44px; }
+
+  .proto-box {
+    background: var(--n100); border: 2px dashed var(--accent); border-radius: var(--radius-lg);
+    padding: 18px 20px; margin: 22px 0;
+  }
+  .proto-box .proto-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .proto-box h3 { font-size: 20px; color: var(--a800); }
+
+  .metrics-pill {
+    display: inline-flex; flex-wrap: wrap; gap: 6px; font-size: 11.5px;
+    background: var(--n100); border-radius: var(--radius-sm); padding: 6px 10px; color: var(--n800);
+  }
+  .metrics-pill b { color: var(--ink); }
+
+  .fork-box {
+    background: var(--n100); border-left: 4px solid var(--accent); border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    padding: 12px 16px; margin: 14px 0; font-size: 13.5px;
+  }
+  .fork-box h4 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--a800); margin-bottom: 4px; }
+
   /* ---------- карта переходов ---------- */
 
   .map { background: var(--surface); border-radius: var(--radius-lg); padding: 20px; box-shadow: var(--shadow-sm); overflow-x: auto; }
@@ -326,6 +429,7 @@
     <span class="chip ok">Навигация: корневое «Меню» и команды разделов — решено 12 октября 2026 (PER-592)</span>
     <span class="chip new">Учтён Bot API 10.2 от 14 июля 2026</span>
     <span class="chip ok">Дизайн-код экранов: принят, навигация и клавиатуры кадров по решениям 10 октября 2026 и прогона 12 октября 2026 (PER-592)</span>
+    <span class="chip ok">Согласовано 23 декабря 2026 (PER-968, PER-967): HTML-меню + R-1 Rewind + выборочные пиктограммы; С-1А, С-2А, С-3А (столбик), С-4А (пара)</span>
     <span class="chip out">PNG-экспорты: не создаются в этой итерации</span>
   </div>
 </header>
@@ -343,11 +447,30 @@
     <li><a href="#track-e">Трек 3: ошибки и служебные состояния</a></li>
     <li><a href="#track-l">Трек 4: бот аукциона</a></li>
     <li><a href="#track-s">Трек 5: бот поддержки</a></li>
+    <li><a href="#redesign-menu">Согласовано · PER-968: обычное и праздничное меню хаба</a></li>
+    <li><a href="#redesign-meetups">Согласовано · PER-967: компактные экраны сходок</a></li>
     <li><a href="#map">Карта переходов</a></li>
     <li><a href="#open">Сводка открытых вопросов</a></li>
     <li><a href="#next">Что дальше</a></li>
   </ol>
 </nav>
+
+<div class="callout-banner">
+  <h2>Согласованный декабрьский редизайн (выбор владельца 23.12.2026, эпик PER-966)</h2>
+  <p>
+    Владелец утвердил все 7 развилок к выпуску 26 декабря 2026 года:
+    <b>PER-968</b> — <b>M-1 (HTML-сводка)</b>, <b>R-1 (верхний акцент Rewind)</b> и <b>выборочные пиктограммы</b> (<code>✨</code> для Rewind с оговоркой о повторном использовании, финал — в PER-951);
+    <b>PER-967</b> — <b>С-1А</b> (номер + <code>начало…конец</code>), <b>С-2А</b> (шапка наверху + <code>&lt;details&gt;</code> в Rich с полным <code>plain</code> fallback по ADR-034 + пиктограммы полей),
+    <b>С-3А столбиком</b> (отдельный выбор для удаления, 4 ряда без листания / 5 с листанием) и <b>С-4А с парой</b> (<code>[📎 Прикрепить] [↕️ Порядок]</code> + отдельный режим сортировки/удаления с <code>‹ Материалы</code>).
+    Альтернативы ниже сохранены в сравнении с пометкой «отвергнуто»; раскрываемые секции <code>&lt;details&gt;</code> работают в браузере нативно (без JavaScript).
+  </p>
+  <div class="callout-links">
+    <a href="#redesign-menu">PER-968 · Обычное и праздничное меню хаба</a>
+    <a href="#redesign-menu-proto">Прототип PER-671 (вне 26.12)</a>
+    <a href="#redesign-meetups">PER-967 · Компактные экраны сходок (4 группы)</a>
+    <a href="#redesign-design-code">Утверждённый план изменений к design-code.md</a>
+  </div>
+</div>
 
 <section id="read">
   <div class="sec-head">
@@ -4260,6 +4383,1766 @@
     </div>
   </article>
 
+  </div>
+</section>
+
+
+<section id="redesign-menu">
+  <div class="sec-head">
+    <h2>PER-968: обычное и праздничное меню хаба</h2>
+    <p>
+      Сравнение текущего экрана <code>menuScreen</code> (<code>apps/hub-bot/src/surfaces/hub/presentation/screens/menu.ts</code>)
+      с вариантами обычной сводки (<a href="https://linear.app/anticnvm/issue/per-970">PER-970</a>) и праздничного входа в Rewind
+      (<a href="https://linear.app/anticnvm/issue/per-952">PER-952</a>, рабочая подпись «Итоги года 2026» заменяется после
+      <a href="https://linear.app/anticnvm/issue/per-951">PER-951</a>).
+      Отдельно ниже показан визуальный прототип будущей персонализации для RFC
+      <a href="https://linear.app/anticnvm/issue/per-671">PER-671</a> — он не входит в выпуск 26 декабря и не блокирует меню.
+    </p>
+  </div>
+
+  <div class="note">
+    <b>Единые тестовые данные для всех кадров меню (дата «сегодня» — 23 декабря 2026, ср):</b>
+    ближайшая опубликованная встреча по правилу <code>/next</code> — <b>Новогодняя встреча сообщества солегуфиков 2026 — Москва</b> (<code>26 декабря, сб, 21:00</code>);
+    скрытая встреча (не раскрывается в сводке меню даже администратору!) — <i>Репетиция финала 2026</i> (<code>24 декабря, чт, 19:00</code>);
+    встречи без дат — 2 опубликованные сходки;
+    идущее событие расширения — аукцион в онлайн-торгах до <code>26 декабря, сб, 17:00</code> со строкой состояния
+    <code>день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</code>.
+  </div>
+
+  <div class="subsec" id="redesign-menu-core">
+    <h3>1. Как сейчас vs обычная сводка (HTML и Rich Messages)</h3>
+    <p>
+      Знакомые входы в разделы сохраняются: <code>[Сходки] [Ближайшая]</code>, опционально <code>[События]</code>,
+      <code>[Настройки] [Помощь]</code> и <code>[🛠 Управление]</code> для держателя права управления.
+      Ближайшая встреча берётся из того же списка видимых сходок, что <code>/next</code>, без дополнительных запросов за деталями.
+      В варианте Rich Messages действует тогл процесса <code>BOT_PRESENTATION=rich|plain</code> (<a href="../../decisions/ADR-034-telegram-bot-rich-presentation.md">ADR-034</a>):
+      при откате в <code>plain</code> меню рендерится как вариант M-1.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card current">
+        <div class="compare-card-head">
+          <div>
+            <h4>Как сейчас (код develop)</h4>
+            <div class="sub">HTML · ближайшая встреча не видна</div>
+          </div>
+          <span class="chip out">текущий</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · участник</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+Разделы бота. Те же разделы — в кнопке меню рядом с полем ввода.
+
+Идут события:
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 3 (4 у админа) · <b>Запрос:</b> только Auction</div>
+        <div class="pro-con">
+          <div class="p">Минимальный текст, работает без чтения списка сходок</div>
+          <div class="c">Кнопка «Ближайшая» вслепую: непонятно, какая сходка и когда</div>
+          <div class="c">Без событий меню пустое — одна служебная строка «Разделы бота»</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>M-1. Обычная сводка (HTML)</h4>
+            <div class="sub">Доступно к 26.12 · PER-970 · выбранный формат</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · участник</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 3 (4 у админа) · <b>Формат:</b> HTML (<code>sendMessage</code>)</div>
+        <div class="pro-con">
+          <div class="p">Сразу видно, что откроет «Ближайшая» и что идёт прямо сейчас</div>
+          <div class="p">Один рендерер HTML — без второго рендерера на горячем пути <code>/start</code> и «‹ Меню»</div>
+          <div class="p">Убирает служебную строку «Разделы бота…» — экономит высоту</div>
+          <div class="c">Иерархия держится только жирным и пустыми строками</div>
+        </div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>M-2. Обычная сводка (Rich Messages)</h4>
+            <div class="sub">Доступно к 26.12 · ADR-034 + plain тогл</div>
+          </div>
+          <span class="chip out">отвергнуто 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · участник</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Меню</span><span class="rich-sec">Ближайшая сходка</span><b>Новогодняя встреча сообщества солегуфиков 2026 — Москва</b>
+📅 26 декабря, сб, 21:00<hr class="rich-hr"><span class="rich-sec">Идут события</span>🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+<em>день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</em></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 3 (4 у админа) · <b>Формат:</b> Rich + plain fallback</div>
+        <div class="pro-con">
+          <div class="p">Чистая визуальная иерархия: заголовок, подсекции и разделитель</div>
+          <div class="p">Естественно принимает сезонный блок Rewind и будущий блок PER-671</div>
+          <div class="c">Два рендерера по ADR-034 (Rich + <code>plain</code> = M-1) и проверка правки rich ↔ HTML на каждом возврате «‹ Меню»</div>
+        </div>
+      </article>
+
+    </div>
+  </div>
+
+  <div class="subsec" id="redesign-menu-festive">
+    <h3>2. Праздничный режим Rewind (PER-952), роли и чистое отключение</h3>
+    <p>
+      К запуску 26 декабря Rewind добавляет сезонный блок и кнопку открытия Mini App (рабочая подпись — «✨ Итоги года 2026»,
+      уточняется в <a href="https://linear.app/anticnvm/issue/per-951">PER-951</a>). Оба варианта ниже показаны в выбранном
+      <b>HTML-формате (М-1)</b> на <b>одинаковых полных данных</b> (со строкой состояния аукциона и сроком розыгрыша).
+      Вход виден только держателям <code>access_hub</code>. При выключенном Rewind (пустой URL в конфиге) исчезают
+      <b>и кнопка, и сезонный текст</b> — меню возвращается к обычной сводке без правок кода.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>R-1. Праздничный · верхний акцент (участник, HTML)</h4>
+            <div class="sub">Кнопка Rewind первым рядом + сезонный блок сверху</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · HTML · участник</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 4 · <b>Админ-кнопок:</b> нет · <b>Полные данные:</b> сохранены</div>
+        <div class="pro-con">
+          <div class="p">Сезонный повод выделяется с первого взгляда; кнопка-ряд не спорит с парами</div>
+          <div class="p">Полная строка состояния аукциона со сроком розыгрыша сохранена на 300px</div>
+          <div class="p">Обычные входы ниже в привычном порядке</div>
+          <div class="c">На время праздников «Сходки» сдвигаются на 1 ряд ниже</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>R-1. Праздничный · администратор (HTML)</h4>
+            <div class="sub">Ряд <code>🛠 Управление</code> внизу; скрытая 24.12 не показана</div>
+          </div>
+          <span class="chip ok">выбрано · админ</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · HTML · администратор</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+                <div class="kb-row"><div class="key">🛠 Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 5 · <b>Скрытая 24.12:</b> не показана (правило /next)</div>
+        <div class="pro-con">
+          <div class="p">«🛠 Управление» не делит ряд с кнопкой участника и стоит строго внизу</div>
+          <div class="p">Скрытая встреча 24.12 не подменяет ближайшую 26.12 даже у админа</div>
+        </div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>R-2. Праздничный · сдержанный (HTML)</h4>
+            <div class="sub">Кнопка Rewind после разделов, над «Настройками»</div>
+          </div>
+          <span class="chip out">отвергнуто 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · HTML · участник</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12
+
+✨ Открыты итоги года 2026 — загляни по кнопке ниже.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 4 · <b>Привычный верх:</b> не сдвигается</div>
+        <div class="pro-con">
+          <div class="p">Мышечная память верхнего ряда <code>[Сходки] [Ближайшая]</code> не меняется</div>
+          <div class="c">Праздничный вход заметно тише — легче пропустить при беглом взгляде</div>
+        </div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>После праздников: Rewind выключен</h4>
+            <div class="sub">Пустой URL в конфиге → исчезают и кнопка, и текст</div>
+          </div>
+          <span class="chip ok">критерий приёмки</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · январь 2027</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 16 января, сб, 19:00 — Зимние настолки на Китай-городе</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 2 (3 у админа) · <b>Сезонных хвостов:</b> 0</div>
+        <div class="pro-con">
+          <div class="p">Никакого упоминания Rewind ни в тексте, ни в клавиатуре; <code>/rewind</code> даёт безопасную подсказку</div>
+          <div class="p">Обычная сводка остаётся полезной весь год</div>
+        </div>
+      </article>
+
+    </div>
+  </div>
+
+  <div class="subsec" id="redesign-menu-states">
+    <h3>3. Состояния данных к выпуску 26 декабря (PER-970)</h3>
+    <p>
+      Все пять обязательных состояний на доступных данных: ближайшая встреча, неделя без событий, только встречи без дат,
+      несколько событий и сбой одного источника. При таймауте одного источника меню не ждёт второй срок, сохраняет доступные данные
+      и навигацию, не выдаёт сбой за подтверждённое отсутствие встреч и не раскрывает скрытые встречи.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Ближайшая встреча (без событий)</h4>
+          <span class="chip ok">состояние 1</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>обычная неделя</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Событий нет → нет ни заголовка «Идут события», ни кнопки «События».</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Неделя без событий и сходок</h4>
+          <span class="chip ok">состояние 2</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>тихая неделя</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+Ближайших сходок и активных событий сейчас нет.
+
+Разделы бота — ниже и в кнопке меню рядом с полем ввода.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Нет пустых заголовков и выдуманных дат; «Сходки» и «Ближайшая» остаются рабочими.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Только встречи без дат</h4>
+          <span class="chip ok">состояние 3</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>2 сходки без даты</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+Сходок с датой пока нет — в списке 2 сходки без даты.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Встреча без даты не становится «ближайшей»; нажатие «Ближайшая» открывает «Сходки» по правилу <code>/next</code>.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Несколько событий</h4>
+          <span class="chip ok">состояние 4</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>встреча + 2 события</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12
+🏷️ Аукцион: скоро старт</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Кнопка «События» ведёт в список всех идущих событий; меню остаётся в 3 рядах.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Сбой одного источника: Meetups недоступен</h4>
+          <span class="chip hyp">состояние 5а</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Auction жив, Meetups таймаут</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<em>Ближайшую сходку сейчас не удалось загрузить — проверь позже. События, настройки и помощь доступны.</em>
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Сбой Meetups НЕ выдаётся за «сходок нет» и НЕ обещает, что зависящие от Meetups «Сходки» откроются прямо сейчас; события и остальные разделы доступны.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Сбой одного источника: Auction недоступен</h4>
+          <span class="chip hyp">состояние 5б</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Meetups жив, Auction таймаут</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<em>Текущие события сейчас не загрузились — проверь раздел <code>/events</code> позже.</em></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Сбой Auction не держит меню и не прячет ближайшую сходку; скрытые встречи не раскрываются.</div>
+      </article>
+
+    </div>
+  </div>
+
+  <div class="subsec" id="redesign-menu-icons">
+    <h3>4. Пиктограммы и ширина экрана: узкий телефон (300px) vs широкий Desktop (440px)</h3>
+    <p>
+      По <a href="design-code.md#клавиатура">дизайн-коду</a> подпись в ряду из двух кнопок не должна превышать <b>15 знаков</b>
+      (эмодзи считается за 1 знак). Ниже проверены оба стиля пиктограмм на узком и широком макетах:
+      <b>выборочные пиктограммы</b> (только смысловые акценты: Rewind, события, <code>🛠 Управление</code>) и
+      <b>значки на всех действиях</b> (потребует расширения закрытого словаря <code>pictograms.ts</code>).
+    </p>
+
+    <div class="compare-2">
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>Выборочные пиктограммы · узкий (300px)</h4>
+            <div class="sub">Словарь почти не растёт; акценты на Rewind и 🛠 Управление</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · узкий экран</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+                <div class="kb-row"><div class="key">🛠 Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Длины пар: «Сходки» (6) / «Ближайшая» (9), «Настройки» (9) / «Помощь» (6) — запас 6–9 знаков до лимита 15. Оговорка: <code>✨</code> разделяется с «✨ Создать», финальная подпись и значок Rewind уточняются в PER-951.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Значки на всех действиях · узкий (300px)</h4>
+            <div class="sub">Визуальные якоря у каждого раздела</div>
+          </div>
+          <span class="chip out">отвергнуто 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · узкий экран</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">📅 Сходки</div><div class="key">⏭ Ближайшая</div></div>
+                <div class="kb-row"><div class="key">🏷️ События</div></div>
+                <div class="kb-row"><div class="key">⚙️ Настройки</div><div class="key">❓ Помощь</div></div>
+                <div class="kb-row"><div class="key">🛠 Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Длины пар: «📅 Сходки» (8) / «⏭ Ближайшая» (11), «⚙️ Настройки» (11) / «❓ Помощь» (8) — влезают в 15 знаков, но требуют 3 новых знака в словаре (и спорят с <code>🏷️</code>, закреплённым за аукционом).</div>
+      </article>
+
+    </div>
+
+    <div class="compare-2">
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>Широкий макет (Desktop 440px) · выборочные (HTML)</h4>
+            <div class="sub">Выбранный вид М-1 + R-1 + выборочные пиктограммы</div>
+          </div>
+          <span class="chip ok">440px · выбрано</span>
+        </div>
+        <div class="phone wide">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Telegram Desktop · 440px</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+                <div class="kb-row"><div class="key">🛠 Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Широкий макет (Desktop 440px) · значки везде (HTML)</h4>
+            <div class="sub">Сравнение в том же HTML-формате</div>
+          </div>
+          <span class="chip out">440px · отвергнуто</span>
+        </div>
+        <div class="phone wide">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Telegram Desktop · 440px</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+день 5 из 7 · 🔥 Счастливые часы до 22:00 · розыгрыш: регистрация до 25.12</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">📅 Сходки</div><div class="key">⏭ Ближайшая</div></div>
+                <div class="kb-row"><div class="key">🏷️ События</div></div>
+                <div class="kb-row"><div class="key">⚙️ Настройки</div><div class="key">❓ Помощь</div></div>
+                <div class="kb-row"><div class="key">🛠 Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </article>
+    </div>
+  </div>
+
+  <div class="proto-box" id="redesign-menu-proto">
+    <div class="proto-head">
+      <span class="chip open">Прототип PER-671 · ВНЕ выпуска 26.12</span>
+      <h3>5. Будущий персональный дашборд в том же HTML-каркасе меню (аукцион и книжный клуб)</h3>
+    </div>
+    <p>
+      Этот блок <b>не реализуется</b> в <a href="https://linear.app/anticnvm/issue/per-970">PER-970</a> и
+      <a href="https://linear.app/anticnvm/issue/per-952">PER-952</a>. Он проверяет визуальную совместимость выбранного
+      HTML-меню (<b>M-1 + R-1</b>) с будущим RFC <a href="https://linear.app/anticnvm/issue/per-671">PER-671</a>
+      («модель сходка — расширение — процесс»), в том числе по высоте с праздничным блоком Rewind, чтобы после принятия RFC
+      не переделывать структуру меню и кнопок. Выпуск меню 26 декабря идёт независимо от решения по персонализации.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Прототип (HTML): аукцион + сбор книг</h4>
+            <div class="sub">Контракт процесса PER-671 в обычном HTML-меню</div>
+          </div>
+          <span class="chip hyp">прототип PER-671</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>HTML · будущее PER-671</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Твоё участие</b>
+• <b>🏷️ Аукцион</b> · до 26 дек, 17:00 — лидируешь в 2 лотах, перебили 1
+• <b>📚 Сбор книг</b> (Зимние настолки) · до 28 дек, 20:00 — книга ещё не предложена</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События (2)</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Слот «Твоё участие» встаёт точно на место сегодняшнего блока «Идут события»; кнопка «События (2)» ведёт к выбору процесса.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Прототип (HTML): оба процесса + праздничный Rewind</h4>
+            <div class="sub">Проверка вёрстки при ширине 300 px и максимальной загрузке экрана</div>
+          </div>
+          <span class="chip hyp">высота · PER-671 + R-1</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · HTML · максимум</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>✨ Итоги года 2026</b>
+Собрали главное за 2026 год сообщества: твои сходки, аукцион и рекорды.
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Твоё участие</b>
+• <b>🏷️ Аукцион</b> · до 26 дек, 17:00 — лидируешь в 2 лотах, перебили 1
+• <b>📚 Сбор книг</b> (Зимние настолки) · до 28 дек, 20:00 — книга ещё не предложена</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key webapp">✨ Итоги года 2026</div></div>
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События (2)</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">CSS задаёт только ширину фрейма (300 px), высота идёт по содержимому: в Edge весь блок занимает ~515 px и укладывается в мобильный экран 390 × 844 px без обрезки клавиатуры (4 ряда у участника, 5 у админа).</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Прототип (HTML): нет участия + сбой книжного клуба</h4>
+            <div class="sub">Краевые случаи из PER-671: тишина, деградация, скрытая сходка</div>
+          </div>
+          <span class="chip hyp">прототип PER-671</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>HTML · деградация PER-671</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Меню</b>
+
+<b>Ближайшая сходка</b>
+📅 26 декабря, сб, 21:00 — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+
+<b>Идут события</b>
+• <b>🏷️ Аукцион</b> · до 26 дек, 17:00 — ты пока не участвуешь
+<em>Часть расширений (сбор книг) временно не ответила.</em></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Сходки</div><div class="key">Ближайшая</div></div>
+                <div class="kb-row"><div class="key">События</div></div>
+                <div class="kb-row"><div class="key">Настройки</div><div class="key">Помощь</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Скрытая сходка в строке процесса не называется (ADR-064); недоступный плагин даёт одну спокойную строку деградации.</div>
+      </article>
+
+    </div>
+
+    <table>
+      <tr><th>Поле процесса (PER-671)</th><th>Доступно к 26.12 (PER-970)</th><th>Пример: Аукцион (PER-671)</th><th>Пример: Сбор книг (PER-671)</th></tr>
+      <tr><td>Название процесса</td><td>Из <code>eventLines</code> («🏷️ Аукцион»)</td><td>«🏷️ Аукцион»</td><td>«📚 Сбор книг»</td></tr>
+      <tr><td>Сходка</td><td>Не показывается (Auction не отдаёт)</td><td>Скрытая сходка не раскрывается (ADR-064)</td><td>«Зимние настолки» (если сходка видима)</td></tr>
+      <tr><td>Дедлайн</td><td>Срок онлайн-торгов из сводки Auction</td><td>«до 26 дек, 17:00»</td><td>«до 28 дек, 20:00»</td></tr>
+      <tr><td>Статус человека</td><td><b>Нет в 26.12</b> (только общая строка)</td><td>«лидируешь в 2 лотах, перебили 1» / «не участвуешь»</td><td>«книга ещё не предложена» / «предложил книгу»</td></tr>
+      <tr><td>Вход</td><td>Общая кнопка <code>[События]</code> → раздел «События»</td><td colspan="2">Общая кнопка <code>[События (2)]</code> ведёт в раздел «События» к выбору конкретного процесса (не напрямую в оба сразу), а уже из «Событий» открывается корень аукциона или экран сбора книг</td></tr>
+    </table>
+  </div>
+
+  <div class="fork-box">
+    <h4>Зафиксированный выбор владельца по PER-968 (23.12.2026)</h4>
+    <table>
+      <tr><th>Развилка</th><th>Утверждённый выбор</th><th>Основание и оговорки</th></tr>
+      <tr><td><b>М-1. Формат обычного меню</b></td><td><b>M-1 (HTML-сводка)</b></td><td>Один рендерер <code>sendMessage</code> без второго рендерера на горячем пути <code>/start</code> и «‹ Меню» (<a href="https://linear.app/anticnvm/issue/per-970">PER-970</a>)</td></tr>
+      <tr><td><b>М-2. Праздничный Rewind</b></td><td><b>R-1 (верхний акцент)</b></td><td>Сезонное событие должно выделяться: сезонный блок и кнопка Mini App первым рядом над <code>[Сходки] [Ближайшая]</code>; при выключении конфигом исчезают и кнопка, и сезонный блок (<a href="https://linear.app/anticnvm/issue/per-952">PER-952</a>)</td></tr>
+      <tr><td><b>М-3. Пиктограммы меню</b></td><td><b>Выборочные пиктограммы</b></td><td><code>🏷️</code> остаётся аукциону, <code>🛠</code> — управлению; <code>✨</code> для Rewind закрепляется с явной оговоркой о повторном использовании вместе с «✨ Создать» (финальная подпись и значок Rewind уточняются в <a href="https://linear.app/anticnvm/issue/per-951">PER-951</a>)</td></tr>
+    </table>
+  </div>
+</section>
+
+
+<section id="redesign-meetups">
+  <div class="sec-head">
+    <h2>PER-967: компактные экраны сходок для участника и организатора</h2>
+    <p>
+      Сравнение текущих экранов сходок (<code>meetup.ts</code>, <code>meetup-attendees.ts</code>) с компактными вариантами
+      на одинаковых тестовых данных из прогона на stage (<a href="https://linear.app/anticnvm/issue/per-965#comment-ab064dfd">PER-965</a>).
+      Четыре группы экранов закрывают <a href="https://linear.app/anticnvm/issue/per-969">PER-969</a>,
+      <a href="https://linear.app/anticnvm/issue/per-971">PER-971</a>,
+      <a href="https://linear.app/anticnvm/issue/per-972">PER-972</a> и
+      <a href="https://linear.app/anticnvm/issue/per-973">PER-973</a>.
+    </p>
+  </div>
+
+  <div class="note">
+    <b>Единые тестовые данные для всех 4 групп:</b>
+    сходки с одинаковым началом — <b>Новогодняя встреча сообщества солегуфиков 2026 — Москва</b> (<code>26 декабря, сб, 21:00</code>)
+    и <b>Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург</b> (<code>27 декабря, вс, 19:00</code>), плюс скрытая без даты;
+    длинное описание с цитатой, блоком кода, ссылкой и эмодзи; <b>4 материала</b> (ссылка анонса, 2 фото, 1 PDF-документ);
+    <b>8 пришедших</b> (<code>ты</code>, 4 привязанных с ником, 1 привязанный без ника, 2 непривязанных <code>· не в боте</code>).
+  </div>
+
+  <!-- ========== Группа (а): Список и архив ========== -->
+  <div class="subsec" id="redesign-meetups-list">
+    <h3>Группа (а). Список сходок и архив (PER-969)</h3>
+    <p>
+      На узком телефоне текущая подпись кнопки <code>26 декабря · Новогодняя встреча сообще…</code> обрезает город в конце —
+      Москва и Петербург выглядят одинаково. Ниже сравнение текущего вида с двумя вариантами нумерации и проверка краевых состояний
+      (архив, пустой список, вторая страница). В <code>callback_data</code> по-прежнему едет <code>uuidToToken</code> сходки,
+      а не номер строки, поэтому старая кнопка на 2-й странице или после смены порядка не откроет чужую сходку.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card current">
+        <div class="compare-card-head">
+          <div>
+            <h4>Как сейчас (узкий 300px)</h4>
+            <div class="sub">Обрезка справа → города неразличимы</div>
+          </div>
+          <span class="chip out">проблема PER-965</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · узкий экран</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Сходки</b>
+
+• 26 декабря, сб — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+• 27 декабря, вс — Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург
+• Зимние настолки и обмен книгами в центре (скрыта, Без даты)</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✨ Создать</div><div class="key">🗂 Архив</div></div>
+                <div class="kb-row"><div class="key clipped">26 декабря · Новогодняя встреча сообщества солегуфиков 2026 — Москва</div></div>
+                <div class="kb-row"><div class="key clipped">27 декабря · Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург</div></div>
+                <div class="kb-row"><div class="key">Зимние настолки и обмен книгами в центре</div></div>
+                <div class="kb-row"><div class="key muted">‹ Меню</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 5 (3 сходки) · <b>Различимость на 300px:</b> нет</div>
+        <div class="pro-con">
+          <div class="c">Кнопки Москвы и Петербурга на 300px обрезаются в одинаковое начало без города</div>
+          <div class="c">Без номеров сложнее соотнести длинный список в тексте с кнопками</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-1А. Номер + серединная обрезка «начало…конец»</h4>
+            <div class="sub">Полное название в тексте, на кнопке № · дата · начало…конец</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · узкий экран</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Сходки</b>
+
+1. 26 декабря, сб — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+2. 27 декабря, вс — Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург
+3. Зимние настолки и обмен книгами в центре (скрыта, Без даты)</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✨ Создать</div><div class="key">🗂 Архив</div></div>
+                <div class="kb-row"><div class="key">1 · 26 дек · Новогодняя…Москва</div></div>
+                <div class="kb-row"><div class="key">2 · 27 дек · Новогодняя…Петербург</div></div>
+                <div class="kb-row"><div class="key">3 · Зимние настолки…в центре</div></div>
+                <div class="kb-row"><div class="key muted">‹ Меню</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 5 (до 11 при 8 сходках + листание) · <b>Различимость:</b> и город, и номер</div>
+        <div class="pro-con">
+          <div class="p">На 300px сразу видны «Москва» и «Петербург» (подпись ~30–33 знака)</div>
+          <div class="p">При 100% одинаковых названиях номер <code>1</code> / <code>2</code> однозначно связывает строку и кнопку</div>
+          <div class="p">Кнопка на всю ширину — удобно нажимать одной рукой</div>
+        </div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-1Б. Номер в тексте + короткие кнопки номеров</h4>
+            <div class="sub">Как в шёпоте <code>/attach</code>: кнопки <code>[1] [2] [3]</code> в ряд</div>
+          </div>
+          <span class="chip out">отвергнуто 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · узкий экран</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Сходки</b>
+
+1. 26 декабря, сб — Новогодняя встреча сообщества солегуфиков 2026 — Москва
+2. 27 декабря, вс — Новогодняя встреча сообщества солегуфиков 2026 — Санкт-Петербург
+3. Зимние настолки и обмен книгами в центре (скрыта, Без даты)</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✨ Создать</div><div class="key">🗂 Архив</div></div>
+                <div class="kb-row"><div class="key">1</div><div class="key">2</div><div class="key">3</div></div>
+                <div class="kb-row"><div class="key muted">‹ Меню</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 3 (до 5 при 8 сходках) · <b>Компактность:</b> макс.</div>
+        <div class="pro-con">
+          <div class="p">Экономит до 6 рядов на полной странице из 8 сходок</div>
+          <div class="c">Кнопка сама по себе не называет сходку: нужно переводить взгляд с текста на цифру</div>
+          <div class="c">Узкие зоны нажатия при 4–5 кнопках в ряду на телефоне</div>
+        </div>
+      </article>
+
+    </div>
+
+    <div class="compare-grid">
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Архив (вариант С-1А · 300px)</h4>
+          <span class="chip info">архив</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Архив · 300px</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Архив</b>
+
+1. 12 декабря, сб — Осенний аукцион и встреча сообщества — Москва (состоялась)
+2. 12 декабря, сб — Осенний аукцион и встреча сообщества — Санкт-Петербург (отменена)
+3. 5 декабря, сб — Прогулка по парку (прошла)</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">1 · 12 дек · Осенний…Москва</div></div>
+                <div class="kb-row"><div class="key">2 · 12 дек · Осенний…Петербург</div></div>
+                <div class="kb-row"><div class="key">3 · 5 дек · Прогулка по парку</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходки</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Статусы архива сохранены в тексте; Москва и Петербург различимы на кнопках.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Вторая страница (Сходки · 2 из 2)</h4>
+          <span class="chip info">листание</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>стр. 2 из 2 · сквозные №9–10</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Сходки · 2 из 2</b>
+
+9. 14 февраля, вс — Зимний киноклуб сообщества — Москва
+10. 21 февраля, вс — Зимний киноклуб сообщества — Санкт-Петербург</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✨ Создать</div><div class="key">🗂 Архив</div></div>
+                <div class="kb-row"><div class="key">9 · 14 фев · Зимний…Москва</div></div>
+                <div class="kb-row"><div class="key">10 · 21 фев · Зимний…Петербург</div></div>
+                <div class="kb-row"><div class="key">←</div></div>
+                <div class="kb-row"><div class="key muted">‹ Меню</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Сквозная нумерация 9–10 совпадает с позицией в списке; <code>callback_data</code> несёт UUID сходки.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Пустой список (участник без права создания)</h4>
+          <span class="chip info">пустое состояние</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>участник без права</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Сходки</b>
+
+Пока ни одной запланированной сходки нет.
+
+Когда организатор создаст новую, она появится здесь.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🗂 Архив</div></div>
+                <div class="kb-row"><div class="key muted">‹ Меню</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Без права создания в ряду действий виден только «🗂 Архив»; лишних кнопок нет.</div>
+      </article>
+    </div>
+  </div>
+
+  <!-- ========== Группа (б): Управление и черновик ========== -->
+  <div class="subsec" id="redesign-meetups-manage">
+    <h3>Группа (б). Управление сходкой и черновик (PER-971)</h3>
+    <p>
+      Сейчас «Управление» и «Черновик» выводят длинное описание (до 3000 знаков) и список материалов сплошным текстом,
+      из-за чего на телефоне статус и кнопки уезжают за пределы экрана. Ниже сравнение:
+      <b>С-2А</b> выносит статус, публикацию, дату и место наверх и прячет описание и материалы в сворачиваемые секции
+      <code>&lt;details&gt;</code> в Rich Messages (с полным текстом в <code>plain</code> по
+      <a href="../../decisions/ADR-034-telegram-bot-rich-presentation.md">ADR-034</a> — раскрытие не меняет набор кнопок!);
+      <b>С-2Б</b> выносит шапку наверх без <code>&lt;details&gt;</code>, оставляя полный текст в обоих форматах.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card current">
+        <div class="compare-card-head">
+          <div>
+            <h4>Как сейчас: «Управление» (HTML)</h4>
+            <div class="sub">Полное описание и 4 материала раздувают экран</div>
+          </div>
+          <span class="chip out">текущий</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>300px · длинное описание</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Управление</b>
+<i>Новогодняя встреча сообщества солегуфиков 2026 — Москва</i>
+
+Запланирована · видна в списке
+
+Ты организатор этой сходки
+Ты автор этой сходки
+Были: 8
+
+📅 Когда: 26 декабря, сб, 21:00
+📍 Где: Лофт на Бауманской, зал 3
+
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+
+Собираемся на главную встречу года! Приносите настолки, тёплые носки и хорошее настроение.
+<span class="tg-quote">Вход со двора, код домофона пришлём за час до старта в рассылке.</span><span class="tg-code">18:30 — сбор и чай
+19:00 — финал аукциона
+21:00 — настолки и общение</span>
+Ещё два абзаца подробностей про парковку, еду и сменку: чай и печеньки будут на месте, просьба взять сменную обувь.
+
+📎 Материалы:
+1. <span class="link">Анонс от 21 декабря · «Собираемся на новогоднюю встречу»</span>
+2. Афиша встречи (Москва) (фото)
+3. Схема прохода от метро (фото)
+4. Программа и правила настолок.pdf (файл)</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✏️ Изменить</div><div class="key">📌 Статус</div></div>
+                <div class="kb-row"><div class="key">📣 Анонсы</div><div class="key">✉️ Рассылка</div></div>
+                <div class="kb-row"><div class="key">👥 Организаторы</div></div>
+                <div class="kb-row"><div class="key">Пришедшие</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">При описании на 1500–3000 знаков статус уходит за верхний край экрана, а кнопки — за нижний.</div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-2А. Шапка наверху + &lt;details&gt; (Rich Messages)</h4>
+            <div class="sub">Кликни секции ниже — кнопки не меняются (ADR-034, 2a)</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Rich · sendRichMessage</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Управление</span><i>Новогодняя встреча сообщества солегуфиков 2026 — Москва</i>
+
+<span class="rich-pill">Запланирована · видна в списке</span>
+📅 Когда: 26 декабря, сб, 21:00
+📍 Где: Лофт на Бауманской, зал 3
+Организатор: ты · Автор: ты · Были: 8
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+<details class="tg-details">
+  <summary>📝 Описание (развернуть)</summary>
+  <div class="tg-details-body">Собираемся на главную встречу года! Приносите настолки, тёплые носки и хорошее настроение.
+<span class="tg-quote">Вход со двора, код домофона пришлём за час до старта в рассылке.</span><span class="tg-code">18:30 — сбор и чай
+19:00 — финал аукциона
+21:00 — настолки и общение</span>
+Ещё два абзаца подробностей про парковку, еду и сменку: чай и печеньки будут на месте, просьба взять сменную обувь.</div>
+</details>
+<details class="tg-details">
+  <summary>📎 Материалы (4)</summary>
+  <div class="tg-details-body">1. 🔗 <span class="link">Анонс от 21 декабря · «Собираемся на новогоднюю встречу»</span>
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+</details></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✏️ Изменить</div><div class="key">📌 Статус</div></div>
+                <div class="kb-row"><div class="key">📣 Анонсы</div><div class="key">✉️ Рассылка</div></div>
+                <div class="kb-row"><div class="key">👥 Организаторы</div></div>
+                <div class="kb-row"><div class="key">Пришедшие (8)</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Высота свёрнутого:</b> ~1 экран телефона · <b>Набор кнопок:</b> неизменен</div>
+        <div class="pro-con">
+          <div class="p">Статус, дата, место, организатор, автор и все 5 рядов действий видны сразу без прокрутки</div>
+          <div class="p">Полное описание (с цитатой, кодом, эмодзи) и все 4 полных названия материалов раскрываются в 1 клик на месте</div>
+          <div class="c">Нужен второй рендерер <code>plain</code> для «Управления» по ADR-034 (показан справа)</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-2А (fallback <code>plain</code> по ADR-034)</h4>
+            <div class="sub">Одинаковый полный текст и все 4 материала без <code>&lt;details&gt;</code></div>
+          </div>
+          <span class="chip ok">plain fallback · ADR-034</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>HTML · BOT_PRESENTATION=plain</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Управление</b>
+<i>Новогодняя встреча сообщества солегуфиков 2026 — Москва</i>
+
+Запланирована · видна в списке
+📅 Когда: 26 декабря, сб, 21:00
+📍 Где: Лофт на Бауманской, зал 3
+Организатор: ты · Автор: ты · Были: 8
+🏷️ Аукцион: идут онлайн-торги до 26 декабря, сб, 17:00
+
+Собираемся на главную встречу года! Приносите настолки, тёплые носки и хорошее настроение.
+<span class="tg-quote">Вход со двора, код домофона пришлём за час до старта в рассылке.</span><span class="tg-code">18:30 — сбор и чай
+19:00 — финал аукциона
+21:00 — настолки и общение</span>
+Ещё два абзаца подробностей про парковку, еду и сменку: чай и печеньки будут на месте, просьба взять сменную обувь.
+
+📎 Материалы (4):
+1. 🔗 <span class="link">Анонс от 21 декабря · «Собираемся на новогоднюю встречу»</span>
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✏️ Изменить</div><div class="key">📌 Статус</div></div>
+                <div class="kb-row"><div class="key">📣 Анонсы</div><div class="key">✉️ Рассылка</div></div>
+                <div class="kb-row"><div class="key">👥 Организаторы</div></div>
+                <div class="kb-row"><div class="key">Пришедшие (8)</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Точно те же данные, автор, полное расписание и 4 полных названия материалов без сокращений (список режется только по бюджету Telegram 4096 с отсылкой в «Материалы»). Вариант С-2Б (только HTML без Rich) отвергнут 23.12.</div>
+      </article>
+
+    </div>
+
+    <div class="compare-grid">
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <h4>Черновик (С-2А · Rich · админ)</h4>
+          <span class="chip ok">Rich · ‹ Скрытые</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Черновик · администратор</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Новогодняя встреча сообщества солегуфиков 2026 — Москва</span><span class="rich-pill">Черновик · скрыта</span>
+⏰ Публикация: 24 декабря, чт, 18:00
+📅 Когда: 26 декабря, сб, 21:00
+📍 Где: Лофт на Бауманской, зал 3
+Автор: ты
+<details class="tg-details">
+  <summary>📝 Описание (развернуть)</summary>
+  <div class="tg-details-body">Собираемся на главную встречу года! Приносите настолки, тёплые носки и хорошее настроение.
+<span class="tg-quote">Вход со двора, код домофона пришлём за час до старта в рассылке.</span><span class="tg-code">18:30 — сбор и чай
+19:00 — финал аукциона
+21:00 — настолки и общение</span>
+Ещё два абзаца подробностей про парковку, еду и сменку: чай и печеньки будут на месте, просьба взять сменную обувь.</div>
+</details>
+<details class="tg-details">
+  <summary>📎 Материалы (4)</summary>
+  <div class="tg-details-body">1. 🔗 <span class="link">Анонс от 21 декабря · «Собираемся на новогоднюю встречу»</span>
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+</details></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🔖 Название</div><div class="key">📝 Описание</div></div>
+                <div class="kb-row"><div class="key">📅 Дата и время</div><div class="key">📍 Место</div></div>
+                <div class="kb-row"><div class="key">📎 Материалы (4)</div></div>
+                <div class="kb-row"><div class="key">🌐 Опубликовать</div><div class="key">⏰ Перенести</div></div>
+                <div class="kb-row"><div class="key muted">‹ Скрытые</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">У администратора (<code>manage_meetups</code>) возврат ведёт в <code>[‹ Скрытые]</code> (<a href="design-code.md#карточка-сходки">design-code.md</a>). В раскрытии — полные тексты без обрыва.</div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <h4>Черновик (С-2А · <code>plain</code> · организатор)</h4>
+          <span class="chip ok">plain · ‹ Сходки</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>Черновик · организатор</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Новогодняя встреча сообщества солегуфиков 2026 — Москва</b>
+
+Черновик · скрыта
+⏰ Публикация: 24 декабря, чт, 18:00
+📅 Когда: 26 декабря, сб, 21:00
+📍 Где: Лофт на Бауманской, зал 3
+Автор: ты
+
+Собираемся на главную встречу года! Приносите настолки, тёплые носки и хорошее настроение.
+<span class="tg-quote">Вход со двора, код домофона пришлём за час до старта в рассылке.</span><span class="tg-code">18:30 — сбор и чай
+19:00 — финал аукциона
+21:00 — настолки и общение</span>
+Ещё два абзаца подробностей про парковку, еду и сменку: чай и печеньки будут на месте, просьба взять сменную обувь.
+
+📎 Материалы (4):
+1. 🔗 <span class="link">Анонс от 21 декабря · «Собираемся на новогоднюю встречу»</span>
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🔖 Название</div><div class="key">📝 Описание</div></div>
+                <div class="kb-row"><div class="key">📅 Дата и время</div><div class="key">📍 Место</div></div>
+                <div class="kb-row"><div class="key">📎 Материалы (4)</div></div>
+                <div class="kb-row"><div class="key">🌐 Опубликовать</div><div class="key">⏰ Перенести</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходки</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note"><code>plain</code>-режим черновика с полным текстом и всеми 4 материалами; у организатора без <code>manage_meetups</code> возврат — <code>[‹ Сходки]</code> (<a href="design-code.md#форма-создания">design-code.md</a>).</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Редактировать (подэкран полей «Управления»)</h4>
+          <span class="chip ok">единые пиктограммы</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>meetup-edit · 300px</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Редактировать</b>
+<i>Новогодняя встреча сообщества солегуфиков 2026 — Москва</i>
+
+Выбери поле: бот покажет текущее значение и спросит новое.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🔖 Название</div><div class="key">📝 Описание</div></div>
+                <div class="kb-row"><div class="key">📅 Дата и время</div><div class="key">📍 Место</div></div>
+                <div class="kb-row"><div class="key muted">‹ Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Те же пиктограммы и пары, что в черновике: <code>🔖 Название</code> (10), <code>📝 Описание</code> (10), <code>📅 Дата и время</code> (14), <code>📍 Место</code> (7) — все ≤ 15 знаков.</div>
+      </article>
+    </div>
+
+    <div class="compare-grid">
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Пустой черновик (сразу после названия)</h4>
+          <span class="chip info">пустой черновик</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>новый черновик · админ</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Зимние настолки</span><span class="rich-pill">Черновик · скрыта</span>
+📅 Когда: дата не задана
+📍 Где: не указано
+Автор: ты
+
+<em>Описание пока не добавлено.</em></div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🔖 Название</div><div class="key">📝 Описание</div></div>
+                <div class="kb-row"><div class="key">📅 Дата и время</div><div class="key">📍 Место</div></div>
+                <div class="kb-row"><div class="key">📎 Материалы (0)</div></div>
+                <div class="kb-row"><div class="key">🌐 Опубликовать</div><div class="key">⏰ Отложить</div></div>
+                <div class="kb-row"><div class="key muted">‹ Скрытые</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Пустых сворачиваемых секций нет; кнопка «⏰ Отложить» (время публикации не задано). У организатора без <code>manage_meetups</code> возврат — <code>[‹ Сходки]</code>.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Скрытая сходка в «Управлении»</h4>
+          <span class="chip info">скрыта · PER-954</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>скрытая сходка</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Управление</span><i>Репетиция финала 2026</i>
+
+<span class="rich-pill">Запланирована · скрыта</span>
+📅 Когда: 24 декабря, чт, 19:00
+📍 Где: Лофт на Бауманской, зал 3
+Организатор: ты · Автор: ты · Были: 0</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">✏️ Изменить</div><div class="key">📌 Статус</div></div>
+                <div class="kb-row"><div class="key">👥 Организаторы</div></div>
+                <div class="kb-row"><div class="key">Пришедшие</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">У скрытой сходки нет ни <code>[📣 Анонсы]</code>, ни <code>[✉️ Рассылка]</code> (<a href="design-code.md#управление-сходкой">PER-954</a>).</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Отменённая сходка в «Управлении»</h4>
+          <span class="chip info">отменена</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>отменённая</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble rich"><span class="rich-h1">Управление</span><i>Осенний аукцион — Санкт-Петербург</i>
+
+<span class="rich-pill warn">Отменена</span>
+📅 Когда: 12 декабря, сб, 18:00
+📍 Где: Циферблат
+Организатор: ты · Автор: @lesha · Были: 2</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">📣 Анонсы</div><div class="key">✉️ Рассылка</div></div>
+                <div class="kb-row"><div class="key">👥 Организаторы</div></div>
+                <div class="kb-row"><div class="key">Пришедшие (2)</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Недоступные «Изменить» и «Статус» скрыты; остаются анонсы (без нового), рассылка и чистка составов.</div>
+      </article>
+    </div>
+  </div>
+
+  <!-- ========== Группа (в): Состав пришедших ========== -->
+  <div class="subsec" id="redesign-meetups-attendees">
+    <h3>Группа (в). Состав пришедших (PER-973)</h3>
+    <p>
+      При ретро-заполнении 2026 года организатор вводит людей по одному подряд. Сейчас на 8 пришедших экран правки
+      занимает <b>11 рядов</b> (8 кнопок удаления + 2 добавления + возврат; с листанием 12 — потолок дизайн-кода),
+      а кнопки добавления уезжают вниз. Кроме того, повтор ника сейчас отвечает «Человек добавлен по нику» без счётчика.
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card current">
+        <div class="compare-card-head">
+          <div>
+            <h4>Как сейчас: удаление в каждой строке (8 чел.)</h4>
+            <div class="sub">11 рядов (12 с листанием) · добавление в самом низу</div>
+          </div>
+          <span class="chip out">текущий</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>8 пришедших · 11 рядов</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Пришедшие</b>
+<i>Новогодняя встреча — Москва</i>
+
+• ты
+• @anya_owl
+• @boris_dev
+• @dima_k
+• @lena_art
+• участник №1, без ника
+• @max_retro · не в боте
+• @olga_spb · не в боте</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🗑 Убрать себя</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @anya_owl</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @boris_dev</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @dima_k</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @lena_art</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать №1</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @max_retro</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @olga_spb</div></div>
+                <div class="kb-row"><div class="key">Найти участника</div></div>
+                <div class="kb-row"><div class="key">Добавить по нику</div></div>
+                <div class="kb-row"><div class="key muted">‹ Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов (8 чел.):</b> 11 (12 со стр.) · <b>Добавить:</b> 1 нажатие (внизу) · <b>Удалить:</b> 1 нажатие</div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-3А. Компактный экран + выбор для удаления (столбик)</h4>
+            <div class="sub">4 ряда без листания / 5 с листанием (от 9 пришедших) · добавление сразу</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>8 пришедших · 4 ряда</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Пришедшие (8)</b>
+<i>Новогодняя встреча — Москва</i>
+
+• ты
+• @anya_owl
+• @boris_dev
+• @dima_k
+• @lena_art
+• участник №1, без ника
+• @max_retro · не в боте
+• @olga_spb · не в боте</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Найти участника</div></div>
+                <div class="kb-row"><div class="key press">Добавить по нику</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать из состава</div></div>
+                <div class="kb-row"><div class="key muted">‹ Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов (8 чел.):</b> 4 без листания / 5 с листанием (от 9 чел.) · <b>Добавить:</b> 1 нажатие · <b>Удалить:</b> 2 нажатия</div>
+        <div class="pro-con">
+          <div class="p">В 2,7 раза меньше рядов (4 вместо 11): список и действия помещаются на 1 экран телефона</div>
+          <div class="p">Риск случайно удалить человека при прокрутке сведён к нулю; при пустом составе кнопка удаления скрывается</div>
+          <div class="p">Привычные полные подписи «Найти участника» и «Добавить по нику» не обрезаются</div>
+          <div class="c">Удаление стоит +1 нажатие (<code>🗑 Убрать из состава</code> → человек)</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-3А: подэкран «Убрать из состава»</h4>
+            <div class="sub">Сопоставление со списком и страницей · безопасная подпись без ника</div>
+          </div>
+          <span class="chip ok">выбрано · шаг удаления</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>выбор для удаления · стр. 1</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Убрать из состава</b>
+<i>Новогодняя встреча — Москва</i>
+
+Выбери, кого убрать из списка (8). При нескольких страницах открывается текущая страница списка.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🗑 Убрать себя</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @anya_owl</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @boris_dev</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @dima_k</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @lena_art</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать участника №1 (без ника)</div></div>
+                <div class="kb-row"><div class="key press">🗑 Убрать @max_retro</div></div>
+                <div class="kb-row"><div class="key">🗑 Убрать @olga_spb</div></div>
+                <div class="kb-row"><div class="key muted">‹ Пришедшие</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 9 (10 со стр.) · <b>Отмена:</b> «‹ Пришедшие» на ту же страницу без изменений</div>
+        <div class="stage-note">У людей без ника вместо голого «Убрать №1» — явное «🗑 Убрать участника №1 (без ника)», совпадающее со строкой списка (при 2+ страницах заголовок несёт «· 1 из 2» и листание <code>←</code>/<code>→</code>).</div>
+      </article>
+
+    </div>
+
+    <div class="compare-grid">
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Пустой состав (0 пришедших)</h4>
+          <span class="chip ok">кнопка удаления скрыта</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>0 пришедших · 3 ряда</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Пришедшие (0)</b>
+<i>Зимние настолки</i>
+
+Пока никого не отметили. Найди участников бота или добавь человека по нику.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Найти участника</div></div>
+                <div class="kb-row"><div class="key">Добавить по нику</div></div>
+                <div class="kb-row"><div class="key muted">‹ Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">При пустом составе <code>[🗑 Убрать из состава]</code> скрыта (на отменённой с пустым составом остаётся только <code>[‹ Управление]</code>).</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Исход: новый ник и следующий ввод</h4>
+          <span class="chip ok">PER-973 · счётчик</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>последовательный ввод</span></div></div>
+          <div class="tg-chat">
+            <div class="row user"><div class="bubble">@ivan_new</div></div>
+            <div class="row bot"><div class="bubble"><b>Ник в списке</b>
+
+<b>@ivan_new</b>
+
+Всего в составе: 9.
+Когда человек откроет бот сообщества, строка привяжется к его профилю.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key press">Добавить ещё по нику</div></div>
+                <div class="kb-row"><div class="key muted">‹ Пришедшие</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">«Добавить ещё по нику» — 1 нажатие до следующего вопроса; счётчик берётся напрямую из ответа Meetups.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Исход: повтор ника (другой регистр)</h4>
+          <span class="chip ok">PER-973 · идемпотентность</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>повтор @MAX_RETRO</span></div></div>
+          <div class="tg-chat">
+            <div class="row user"><div class="bubble">@MAX_RETRO</div></div>
+            <div class="row bot"><div class="bubble"><b>Ник в списке</b>
+
+<b>@max_retro</b>
+
+Всего в составе: 8.
+Если человек уже был в списке, дубль не создаётся.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">Добавить ещё по нику</div></div>
+                <div class="kb-row"><div class="key muted">‹ Пришедшие</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Нейтральное «Ник в списке» не обещает создания новой строки; счётчик честный (остался 8), без лишнего чтения.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <h4>Отменённая встреча (добавление закрыто)</h4>
+          <span class="chip info">отменена</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>отменённая сходка</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Пришедшие (2)</b>
+<i>Осенний аукцион — Санкт-Петербург</i>
+
+• @anya_owl
+• @max_retro · не в боте
+
+Сходка отменена: добавлять новых нельзя, но можно убрать лишние строки.</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key">🗑 Убрать из состава</div></div>
+                <div class="kb-row"><div class="key muted">‹ Управление</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Кнопки поиска и добавления по нику скрыты; чистка состава остаётся доступной (при 0 строках скрыта и кнопка удаления).</div>
+      </article>
+    </div>
+
+    <table>
+      <tr><th>Метрика (для 8 пришедших)</th><th>Как сейчас (удаление в строках)</th><th>С-3А (отдельный выбор, столбик)</th><th>С-3А (отдельный выбор, пара)</th></tr>
+      <tr><td>Рядов без листания (до 8 чел.)</td><td><b>11</b> (8 удалений + 2 добавления + возврат)</td><td><b>4</b> (2 добавления + удаление + возврат)</td><td><b>3</b> (пара добавления + удаление + возврат)</td></tr>
+      <tr><td>Рядов с листанием (от 9 чел., на любой стр.)</td><td><b>12</b> (потолок дизайн-кода)</td><td><b>5</b></td><td><b>4</b></td></tr>
+      <tr><td>Нажатий до добавления (первый ник)</td><td><b>1</b> (но кнопка под 8 рядами)</td><td><b>1</b> (сразу под списком)</td><td><b>1</b> (сразу под списком)</td></tr>
+      <tr><td>Нажатий до следующего ника подряд</td><td><b>1</b> («Добавить ещё по нику»)</td><td><b>1</b> («Добавить ещё по нику»)</td><td><b>1</b> («Добавить ещё по нику»)</td></tr>
+      <tr><td>Нажатий до удаления человека</td><td><b>1</b> (сразу на главном экране)</td><td><b>2</b> (<code>Убрать из состава</code> → человек)</td><td><b>2</b> (<code>Убрать из состава</code> → человек)</td></tr>
+      <tr><td>Отменённая встреча (2 чел.)</td><td>3 ряда (2 удаления + возврат; добавления нет)</td><td>2 ряда (<code>Убрать из состава</code> + возврат; добавления нет)</td><td>2 ряда (добавления нет)</td></tr>
+    </table>
+  </div>
+
+  <!-- ========== Группа (г): Материалы ========== -->
+  <div class="subsec" id="redesign-meetups-materials">
+    <h3>Группа (г). Материалы сходки (PER-972)</h3>
+    <p>
+      Сейчас организатор открывает фото, ссылки и документы той же плотной сеткой <code>[1] [↑] [↓] [🗑]</code>,
+      которой меняет порядок и удаляет. На узком телефоне легко промахнуться мимо <code>[1]</code> в <code>↑</code> или <code>🗑</code>,
+      а сама кнопка не показывает названия. Ниже сравнение для <b>4 материалов</b> (ссылка, 2 фото, PDF-документ).
+    </p>
+
+    <div class="compare-grid">
+
+      <article class="compare-card current">
+        <div class="compare-card-head">
+          <div>
+            <h4>Как сейчас: постоянные стрелки (4 мат.)</h4>
+            <div class="sub">6 рядов · узкая кнопка <code>[1]</code> рядом с <code>↑ ↓ 🗑</code></div>
+          </div>
+          <span class="chip out">текущий</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>4 материала · организатор</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Материалы</b>
+<i>Новогодняя встреча — Москва</i>
+
+1. 🔗 Анонс от 21 декабря · «Собираемся на новогоднюю встречу…»
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key url">1</div><div class="key muted">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">2</div><div class="key">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">3</div><div class="key">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">4</div><div class="key">↑</div><div class="key muted">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">Прикрепить материал</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 6 · <b>Открыть:</b> 1 · <b>Сдвинуть:</b> 1 · <b>Удалить:</b> 2 (с подтвержд.)</div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-4А. Просмотр по умолчанию + режим сортировки (пара)</h4>
+            <div class="sub">Полноширинные кнопки для открытия, отдельный «↕️ Порядок»</div>
+          </div>
+          <span class="chip ok">выбрано 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>4 материала · просмотр</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Материалы</b>
+<i>Новогодняя встреча — Москва</i>
+
+1. 🔗 Анонс от 21 декабря · «Собираемся на новогоднюю встречу»
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key url">1 · 🔗 Анонс от 21 декабря…</div></div>
+                <div class="kb-row"><div class="key">2 · 🖼 Афиша встречи (Москва)</div></div>
+                <div class="kb-row"><div class="key">3 · 🖼 Схема прохода от метро</div></div>
+                <div class="kb-row"><div class="key">4 · 📄 Программа и правила…</div></div>
+                <div class="kb-row"><div class="key">📎 Прикрепить</div><div class="key press">↕️ Порядок</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 6 · <b>Открыть:</b> 1 · <b>Вход в прикрепление:</b> 1 · <b>Сдвинуть:</b> 2 (далее 1) · <b>Удалить:</b> 3</div>
+        <div class="pro-con">
+          <div class="p">Открытие материала — читаемая кнопка на всю ширину, ноль риска задеть <code>🗑</code></div>
+          <div class="p">Пара <code>[📎 Прикрепить] [↕️ Порядок]</code> (12 и 10 зн., явное исключение без <code>🛠</code> на общем экране) держит 6 рядов; кнопка <code>↕️ Порядок</code> доступна уже при 1 материале (для удаления единственного материала; скрывается только при 0)</div>
+          <div class="p">Экран просмотра одинаков по виду у участника и организатора: материалы сверху (как и текущая кнопка «Прикрепить материал» в <code>meetup.ts</code>), пара действий организатора под ними — явное исключение к правилу «действия над содержимым»</div>
+          <div class="c">Первый сдвиг и удаление требуют входа в режим (+1 нажатие)</div>
+        </div>
+      </article>
+
+      <article class="compare-card rec">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-4А: режим «Порядок и удаление»</h4>
+            <div class="sub">Стрелки и <code>🗑</code> без риска открыть файл · канонический <code>‹ Материалы</code></div>
+          </div>
+          <span class="chip ok">выбрано · режим правки</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>4 материала · правка</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Материалы · порядок</b>
+<i>Новогодняя встреча — Москва</i>
+
+1. 🔗 Анонс от 21 декабря · «Собираемся на новогоднюю встречу»
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key narrow-num muted">1</div><div class="key muted">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key narrow-num muted">2</div><div class="key press">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key narrow-num muted">3</div><div class="key">↑</div><div class="key">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key narrow-num muted">4</div><div class="key">↑</div><div class="key muted">↓</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key muted">‹ Материалы</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="metrics-pill"><b>Рядов:</b> 5 · <b>Подряд сдвигов:</b> по 1 нажатию · <b>Выход:</b> канонический <code>‹ Материалы</code></div>
+        <div class="stage-note">Канонический возврат <code>[‹ Материалы]</code> без новых слов в словаре; при 1 материале режим тоже открыт, чтобы удалить единственный материал (стрелки крайние с тостом «Уже край.»).</div>
+      </article>
+
+    </div>
+
+    <div class="compare-2">
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>С-4Б. Просмотр с «🗑» в строке, стрелки отдельно</h4>
+            <div class="sub">Удаление за 2 нажатия, но Telegram делит 2-кнопочный ряд 50/50</div>
+          </div>
+          <span class="chip out">отвергнуто 23.12</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>4 материала · 50/50 в ряду</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Материалы</b>
+<i>Новогодняя встреча — Москва</i>
+
+1. 🔗 Анонс от 21 декабря · «Собираемся на новогоднюю встречу»
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key url">1 · 🔗 Анонс…</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">2 · 🖼 Афиша…</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">3 · 🖼 Схема…</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">4 · 📄 Програм…</div><div class="key">🗑</div></div>
+                <div class="kb-row"><div class="key">📎 Прикрепить</div><div class="key">↕️ Порядок</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">Telegram делит 2-кнопочный ряд ровно 50/50: кнопка <code>🗑</code> занимает половину экрана, а подпись материала режется до ≤ 15 знаков (<code>4 · 📄 Програм…</code>, 14 зн.) и оставляет риск промаха.</div>
+      </article>
+
+      <article class="compare-card">
+        <div class="compare-card-head">
+          <div>
+            <h4>Участник без прав / отменённая сходка</h4>
+            <div class="sub">Только просмотр и возврат, никаких кнопок правки</div>
+          </div>
+          <span class="chip ok">критерий приёмки</span>
+        </div>
+        <div class="phone narrow">
+          <div class="tg-head"><div class="ava">SH</div><div class="who"><b>Solguficky Hub</b><span>участник / отменённая</span></div></div>
+          <div class="tg-chat">
+            <div class="row bot"><div class="bubble"><b>Материалы</b>
+<i>Новогодняя встреча — Москва</i>
+
+1. 🔗 Анонс от 21 декабря · «Собираемся на новогоднюю встречу»
+2. 🖼 Афиша встречи (Москва)
+3. 🖼 Схема прохода от метро
+4. 📄 Программа и правила настолок.pdf</div>
+              <div class="kb">
+                <div class="kb-row"><div class="key url">1 · 🔗 Анонс от 21 декабря…</div></div>
+                <div class="kb-row"><div class="key">2 · 🖼 Афиша встречи (Москва)</div></div>
+                <div class="kb-row"><div class="key">3 · 🖼 Схема прохода от метро</div></div>
+                <div class="kb-row"><div class="key">4 · 📄 Программа и правила…</div></div>
+                <div class="kb-row"><div class="key muted">‹ Сходка</div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="stage-note">У участника без права и на отменённой сходке ровно 5 рядов; устаревшие кнопки сортировки/удаления после отзыва права отклоняются сервером.</div>
+      </article>
+    </div>
+
+    <table>
+      <tr><th>Метрика (для 4 материалов)</th><th>Как сейчас (постоянные стрелки)</th><th>С-4А (выбрано: режим сортировки и 🗑)</th><th>С-4Б (отвергнуто: 🗑 в строке)</th></tr>
+      <tr><td>Рядов (просмотр / режим правки)</td><td><b>6</b> (1 режим)</td><td><b>6</b> (пара действий) / <b>5</b> в режиме</td><td><b>6</b> / <b>5</b> в режиме</td></tr>
+      <tr><td>Нажатий: открыть материал</td><td><b>1</b> (кнопка <code>[1]</code> — 25% ширины)</td><td><b>1</b> (полная ширина с названием)</td><td><b>1</b> (50% ширины — Telegram делит ряд поровну)</td></tr>
+      <tr><td>Нажатий: вход в прикрепление материала*</td><td><b>1</b></td><td><b>1</b></td><td><b>1</b></td></tr>
+      <tr><td>Нажатий: сдвинуть материал</td><td><b>1</b></td><td><b>2</b> первый шаг, далее по <b>1</b> в режиме</td><td><b>2</b> первый шаг, далее по <b>1</b></td></tr>
+      <tr><td>Нажатий: удалить материал (с подтвержд.)</td><td><b>2</b> (<code>🗑</code> → <code>✔️ Да</code>)</td><td><b>3</b> (<code>↕️ Порядок</code> → <code>🗑</code> → <code>✔️ Да</code>); доступно и при 1 материале</td><td><b>2</b> (<code>🗑</code> → <code>✔️ Да</code>)</td></tr>
+      <tr><td>Риск промаха в <code>🗑</code> / <code>↑↓</code> при просмотре</td><td>Высокий</td><td><b>Нулевой</b></td><td>Средний</td></tr>
+    </table>
+    <p style="font-size: 12.5px; opacity: .8; margin-top: 6px;">
+      * 1 нажатие — вход в вопрос «Прикрепить материал»; само сохранение материала требует отправки файла/ссылки и подтверждения
+      (<code>[✔️ Да, прикрепить] [✖️ Нет]</code> по <a href="design-code.md#подтверждение">design-code.md</a>).
+    </p>
+  </div>
+
+  <div class="fork-box">
+    <h4>Зафиксированный выбор владельца по PER-967 (23.12.2026)</h4>
+    <table>
+      <tr><th>Группа экранов</th><th>Утверждённый выбор</th><th>Ключевые параметры</th></tr>
+      <tr><td><b>(а) Список и архив (<a href="https://linear.app/anticnvm/issue/per-969">PER-969</a>)</b></td><td><b>С-1А</b></td><td>Полные пронумерованные названия в теле; кнопка <code>№ · дата · начало…конец</code>; UUID в <code>callback_data</code>; сквозная нумерация на 2-й странице</td></tr>
+      <tr><td><b>(б) Управление и черновик (<a href="https://linear.app/anticnvm/issue/per-971">PER-971</a>)</b></td><td><b>С-2А</b></td><td>Компактная шапка (статус, публикация, дата, место, организатор, автор, Были, аукцион) наверху; сворачиваемые <code>&lt;details&gt;</code> в Rich + полный <code>plain</code> fallback по ADR-034 без смены действий; единые пиктограммы полей черновика/редактора; возврат черновика <code>‹ Скрытые</code> (админ) / <code>‹ Сходки</code> (организатор без <code>manage_meetups</code>)</td></tr>
+      <tr><td><b>(в) Состав пришедших (<a href="https://linear.app/anticnvm/issue/per-973">PER-973</a>)</b></td><td><b>С-3А столбиком</b></td><td>4 ряда без листания / 5 с листанием (от 9 пришедших); отдельный подэкран «Убрать из состава» с явными подписями для людей без ника и сохранением страницы; кнопка удаления скрывается при 0 пришедших; нейтральный исход «Ник в списке» со счётчиком и «Добавить ещё по нику»</td></tr>
+      <tr><td><b>(г) Материалы (<a href="https://linear.app/anticnvm/issue/per-972">PER-972</a>)</b></td><td><b>С-4А с парой</b></td><td>Просмотр с полноширинными кнопками <code>№ · значок Название</code> и парой <code>[📎 Прикрепить] [↕️ Порядок]</code> (6 рядов на 4 материалах, исключение без <code>🛠</code>); режим «Материалы · порядок» (5 рядов) с каноническим возвратом <code>‹ Материалы</code>; доступ к удалению при ≥ 1 материале</td></tr>
+    </table>
+  </div>
+
+  <!-- ========== Утверждённый план изменений к design-code.md ========== -->
+  <div class="subsec" id="redesign-design-code">
+    <h3>Утверждённый план изменений к <code>docs/design/bot/design-code.md</code> (выбор владельца 23.12.2026)</h3>
+    <p>
+      Ниже зафиксированы конкретные правки <a href="design-code.md">дизайн-кода</a>, словаря <code>pictograms.ts</code> и линтера
+      <code>screen-lint.ts</code>, которые реализуют листья <a href="https://linear.app/anticnvm/issue/per-969">PER-969</a>,
+      <a href="https://linear.app/anticnvm/issue/per-970">PER-970</a>,
+      <a href="https://linear.app/anticnvm/issue/per-971">PER-971</a>,
+      <a href="https://linear.app/anticnvm/issue/per-972">PER-972</a>,
+      <a href="https://linear.app/anticnvm/issue/per-973">PER-973</a> и
+      <a href="https://linear.app/anticnvm/issue/per-952">PER-952</a>.
+    </p>
+    <table>
+      <tr><th>Раздел <code>design-code.md</code></th><th>Утверждённое изменение (решение владельца 23.12.2026)</th></tr>
+      <tr><td><a href="design-code.md#команды-и-разделы">Команды и разделы</a></td><td>Обычное «Меню» остаётся в <b>HTML (М-1)</b> и несёт сводку: ближайшая опубликованная сходка с датой (правило <code>/next</code>, скрытые не раскрываются) + идущие события, независимая деградация источников без ложного обещания работы отказавшего сервиса. Сезонный блок и кнопка Mini App Rewind идут верхним акцентом <b>R-1</b> над <code>[Сходки] [Ближайшая]</code>, управляются конфигом; при выключенном Rewind исчезают и кнопка, и сезонный текст; <code>/rewind</code> только при <code>access_hub</code>.</td></tr>
+      <tr><td><a href="design-code.md#формат">Формат (словарь пиктограмм)</a></td><td><b>Выборочные пиктограммы (М-3):</b> <code>🏷️</code> остаётся аукциону, <code>🛠</code> — управлению; <code>✨</code> для сезонного входа Rewind закрепляется с явной оговоркой о повторном использовании вместе с «✨ Создать» (финальная подпись/значок уточняются в PER-951). Добавляется <code>↕️</code> для «Порядка» (С-4А); существующие <code>🔖 📝 📅 📍 🌐 ⏰</code> переиспользуются на кнопках черновика и «Редактировать».</td></tr>
+      <tr><td><a href="design-code.md#списки-сходок">Списки сходок</a></td><td><b>С-1А:</b> нумерованный список полных названий в теле (<code>1. дата — полное название</code>) вместо <code>•</code> и кнопка <code>№ · короткая дата · начало…конец</code> со сквозной нумерацией на 2-й странице; <code>callback_data</code> несёт UUID-токен сходки.</td></tr>
+      <tr><td><a href="design-code.md#управление-сходкой">Управление сходкой</a> и <a href="design-code.md#форма-создания">Форма создания</a></td><td><b>С-2А:</b> вынос статуса, публикации, даты, места, организатора, автора, «Были: N» и строки аукциона в компактную шапку наверху; расширение области Rich Messages по ADR-034 на «Управление» и сворачиваемые <code>&lt;details&gt;</code> для «Описания» и «Материалов» с полным <code>plain</code> fallback без сокращений и без смены набора кнопок; скрытая сходка в «Управлении» не показывает «Анонсы» и «Рассылку»; <code>Пришедшие (N)</code>; единые пиктограммы полей в черновике и «Редактировать»; возврат черновика — <code>‹ Скрытые</code> у администратора (<code>manage_meetups</code>) и <code>‹ Сходки</code> у организатора без него.</td></tr>
+      <tr><td><a href="design-code.md#пришедшие-на-сходку">Пришедшие на сходку</a></td><td><b>С-3А (столбик):</b> компактный экран <code>Пришедшие (N)</code> (4 ряда без листания / 5 с листанием от 9 пришедших) с кнопками <code>[Найти участника]</code>, <code>[Добавить по нику]</code>, <code>[🗑 Убрать из состава]</code> (скрыта при 0 пришедших) и <code>[‹ Управление]</code>; дочерний экран «Убрать из состава» с явными подписями для людей без ника (<code>🗑 Убрать участника №1 (без ника)</code>) и сохранением текущей страницы списка; нейтральный исход <code>Ник в списке</code> с точным счётчиком из ответа Meetups и кнопкой <code>Добавить ещё по нику</code>.</td></tr>
+      <tr><td><a href="design-code.md#клавиатура">Клавиатура</a> (материалы)</td><td><b>С-4А (пара):</b> просмотр «Материалов» с полноширинными кнопками <code>№ · значок Название</code> и парой организатора <code>[📎 Прикрепить] [↕️ Порядок]</code> под материалами — два явных исключения к общему правилу (<a href="design-code.md#клавиатура">design-code.md</a>): без <code>🛠</code> на общем экране (не делит ряд с кнопками участника, регистрируется в <code>hubNamedPairs</code>) и сохранение ряда действий под списком материалов (как существующая «Прикрепить материал» в <code>meetup.ts</code>), чтобы кнопки открытия материалов оставались сверху на одном месте у участника и организатора; кнопка <code>↕️ Порядок</code> доступна при ≥ 1 материале (для удаления единственного) и открывает подэкран <code>Материалы · порядок</code> со стрелками <code>↑/↓</code>, <code>🗑</code> и каноническим возвратом <code>‹ Материалы</code>.</td></tr>
+    </table>
   </div>
 </section>
 

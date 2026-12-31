@@ -42,6 +42,7 @@ public class GraphSnapshotTests
         "--HubBot:CommunityChatId=-4012345678",
         "--HallLinks:ScreenUrl=https://hall.example.org/screen",
         "--HallLinks:StreamUrl=https://stream.example.org/live",
+        "--Rewind:Url=https://app.example.org/app/rewind/",
     ];
 
     /// <summary>

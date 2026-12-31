@@ -2563,6 +2563,7 @@ export type ExecuteResult =
       kind: "draft";
       meetup: MeetupSnapshot;
       auction?: MeetupAuctionView;
+      people?: MeetupPeople;
       viewer?: MeetupViewer;
     }
   // Введённая дата раньше сегодняшнего дня сообщества: сходка с ней сразу

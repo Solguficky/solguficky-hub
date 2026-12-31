@@ -15,12 +15,20 @@ export const pictogram = {
   on: "🔔",
   /** Выключенный переключатель уведомлений. */
   off: "🔕",
-  /** Поле «Когда:» карточки сходки. */
+  /**
+   * Поле «Когда:» карточки сходки и дата ближайшей сходки в сводке меню
+   * (PER-970).
+   */
   when: "📅",
   /** Поле «Где:» карточки сходки. */
   where: "📍",
   /** Заголовок списка материалов на карточке сходки. */
   materials: "📎",
+  /**
+   * Вход в «Материалы · порядок» из списка материалов (PER-972): пара
+   * организатора `[📎 Прикрепить] [↕️ Порядок]` под списком.
+   */
+  order: "↕️",
   /** Вход в расширения: на карточке сходки и в «Настройках» (PER-605). */
   extensions: "🧩",
   /**
@@ -99,6 +107,12 @@ export const pictogram = {
    * управления сходкой есть (PER-957).
    */
   create: "✨",
+  /**
+   * Сезонный вход в Mini App Rewind 2026 (PER-950, PER-952): сезонный блок и
+   * кнопка «🎁 Распаковка 2026» в меню хаба, экран команды `/rewind` и название
+   * входа. Стоит только перед своим словом «Распаковка».
+   */
+  gift: "🎁",
   /** Промо-видео аукциона в корне аукциона обоих ботов (PER-774). */
   promo: "🎬",
   /**
@@ -128,9 +142,10 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   // состояние, на подписке сходки — действие (PER-644).
   [pictogram.on]: ["Вкл · ", "Подписаться"],
   [pictogram.off]: ["Выкл · ", "Отписаться"],
-  [pictogram.when]: ["Когда: "],
-  [pictogram.where]: ["Где: "],
-  [pictogram.materials]: ["Материалы"],
+  [pictogram.when]: ["Когда: ", "Дата и время"],
+  [pictogram.where]: ["Где: ", "Место"],
+  [pictogram.materials]: ["Материалы", "Прикрепить"],
+  [pictogram.order]: ["Порядок"],
   [pictogram.extensions]: ["Расширения"],
   [pictogram.auction]: ["Аукцион", "Лоты"],
   [pictogram.admin]: [
@@ -156,7 +171,7 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   [pictogram.mailing]: ["Рассылка"],
   [pictogram.organizers]: ["Организаторы"],
   [pictogram.publish]: ["Опубликовать"],
-  [pictogram.postpone]: ["Отложить", "Перенести"],
+  [pictogram.postpone]: ["Отложить", "Перенести", "Публикация:"],
   [pictogram.hide]: ["Скрыть"],
   [pictogram.cancel]: ["Отменить"],
   [pictogram.refresh]: ["Обновить"],
@@ -181,6 +196,7 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   [pictogram.photo]: ["Фото"],
   [pictogram.history]: ["Архив", "Прошедшие"],
   [pictogram.create]: ["Создать"],
+  [pictogram.gift]: ["Распаковка"],
   [pictogram.promo]: ["Промо"],
   // Знак группы лота стоит перед названием лота организатора, а не перед
   // словом бота: слов у него нет.
@@ -192,6 +208,18 @@ export const pictogramWords: Readonly<Record<Pictogram, readonly string[]>> = {
   // линтер их не читает, но берутся они из словаря (PER-957).
   [pictogram.file]: [],
   [pictogram.link]: [],
+};
+
+/**
+ * Начала строк со знаком, у которых слово не стоит впереди: дата ближайшей
+ * сходки в сводке меню — «📅 26 декабря, сб — Название» по форме `readableDay`
+ * с необязательным годом и разделителем перед названием (PER-970).
+ * Разрешены только в строках тела меню: не в кнопках и не на других экранах.
+ */
+export const pictogramPatterns: Readonly<Record<string, readonly RegExp[]>> = {
+  [pictogram.when]: [
+    /^(?:[1-9]|[12]\d|3[01])\s(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?:\s\d{4})?,\s(?:пн|вт|ср|чт|пт|сб|вс)\s—\s/,
+  ],
 };
 
 /** Знаки групп лотов: линтер пропускает их перед любым названием лота. */

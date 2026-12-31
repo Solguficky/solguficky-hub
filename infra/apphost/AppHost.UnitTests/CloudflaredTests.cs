@@ -14,10 +14,10 @@ using R = AppHost.Configuration.AppHostNames.Resources;
 namespace AppHost.UnitTests;
 
 /// <summary>
-/// Туннель публичного входа (ADR-071): наружу — только маршруты экрана зала,
-/// узел живёт только в чарте, токен — секрет среды. Число реплик по ключу values
-/// и отрисованные правила держит проверка чарта (tools/apphost/check-chart.py):
-/// модель их не показывает.
+/// Туннель публичного входа (ADR-090, заменяет ADR-071): наружу — только
+/// точные пары host + path экрана зала и Mini App, узел живёт только в чарте,
+/// токен — секрет среды. Число реплик по ключу values и отрендеренные правила
+/// держит проверка чарта (tools/apphost/check-chart.py).
 /// </summary>
 [Collection(RealAppHostCollection.Name)]
 public class CloudflaredTests
@@ -38,38 +38,114 @@ public class CloudflaredTests
     public void Ingress_ScreenRoutes_PassThroughToAuction(string path) =>
         Regex.IsMatch(path, TunnelIngress.ScreenPath).ShouldBeTrue();
 
+    [Theory]
+    [InlineData("/app/rewind/")]
+    [InlineData("/app/rewind")]
+    [InlineData("/app/rewind/app.js")]
+    [InlineData("/app/rewind/style.css")]
+    [InlineData("/app/api/rewind/2026")]
+    public void Ingress_AppRoutes_PassThroughToMiniApp(string path) =>
+        Regex.IsMatch(path, TunnelIngress.AppPath).ShouldBeTrue();
+
     /// <summary>
     /// cloudflared ищет совпадение пути без неявного якоря, поэтому
     /// <c>/x/screen/y</c> ловит правило без <c>^</c>. Шаблон — литерал с якорем, и
-    /// .NET Regex судит о нём так же, как RE2 cloudflared.
+    /// .NET Regex судит о нём так же, как RE2 cloudflared. Маршруты одного
+    /// origin не подходят под путь другого, health и gRPC не открыты.
     /// </summary>
     [Theory]
     [InlineData("/health")]
+    [InlineData("/healthz")]
     [InlineData("/")]
     [InlineData("/screen")]
+    [InlineData("/app")]
     [InlineData("/Screen/assets/screen.js")]
     [InlineData("/x/screen/y")]
+    [InlineData("/x/app/rewind/")]
     [InlineData("/auction.v1.AuctionService/GetLot")]
     [InlineData("/grpc.health.v1.Health/Check")]
-    public void Ingress_OtherPaths_FallToNotFound(string path) =>
+    public void Ingress_OtherPaths_FallOutsideBothPairs(string path)
+    {
         Regex.IsMatch(path, TunnelIngress.ScreenPath).ShouldBeFalse();
+        Regex.IsMatch(path, TunnelIngress.AppPath).ShouldBeFalse();
+    }
 
     [Fact]
-    public void Ingress_EndsWithNotFoundAndHasNoHostname()
+    public void Ingress_HasExactHostAndPathPairsForBothServices()
     {
-        var rules = TunnelIngress.Config.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        var config = TunnelIngress.Config;
+        var screenRule =
+            $"  - hostname: {TunnelIngress.ScreenHostnameValue}\n"
+            + $"    path: {TunnelIngress.ScreenPath}\n"
+            + "    service: http://auction-service:8080\n";
+        var appRule =
+            $"  - hostname: {TunnelIngress.AppHostnameValue}\n"
+            + $"    path: {TunnelIngress.AppPath}\n"
+            + "    service: http://mini-app-service:8080\n";
 
-        rules[^1].Trim().ShouldBe("- service: http_status:404");
-        TunnelIngress.Config.ShouldNotContain("hostname");
+        config.ShouldStartWith(
+            "ingress:\n{{ if eq (toString (dig `enabled` `cloudflared` false .Values.AsMap)) `true` }}"
+        );
+        config.ShouldContain(TunnelIngress.HostnameGuards);
+        config.ShouldContain(screenRule);
+        config.ShouldContain(appRule);
+        config.ShouldContain(
+            "  - service: http_status:404\n{{ else }}  - service: http_status:404\n{{ end }}"
+        );
+        config.ShouldEndWith("  - service: http_status:404\n{{ end }}");
+        config.ShouldNotContain("http://mini-app-service:8081");
+        config.ShouldNotContain("http://auction-service:8081");
+    }
+
+    /// <summary>
+    /// Выключатель app условный: без <c>enabled.mini_app: true</c> остаётся
+    /// маршрут экрана зала с его SSE, а правило app и перекрёстные пары уходят в
+    /// 404. Порядок правила — хост и путь вместе до общего 404.
+    /// </summary>
+    [Fact]
+    public void Ingress_AppRouteIsConditionalAndScreenStaysIndependent()
+    {
+        var config = TunnelIngress.Config;
+        var screenAt = config.IndexOf(TunnelIngress.ScreenPath, StringComparison.Ordinal);
+        var conditionalAt = config.IndexOf(TunnelIngress.AppEnabledStart, screenAt, StringComparison.Ordinal);
+        var appAt = config.IndexOf(TunnelIngress.AppPath, conditionalAt, StringComparison.Ordinal);
+        var endAt = config.IndexOf(TunnelIngress.AppEnabledEnd, appAt, StringComparison.Ordinal);
+        var notFoundAt = config.IndexOf("http_status:404", endAt, StringComparison.Ordinal);
+
+        screenAt.ShouldBeGreaterThanOrEqualTo(0);
+        conditionalAt.ShouldBeGreaterThan(screenAt);
+        appAt.ShouldBeGreaterThan(conditionalAt);
+        endAt.ShouldBeGreaterThan(appAt);
+        notFoundAt.ShouldBeGreaterThan(endAt);
+        TunnelIngress.AppEnabledStart.ShouldContain("enabled");
+        TunnelIngress.AppEnabledStart.ShouldContain("mini_app");
+    }
+
+    [Fact]
+    public void Ingress_ChecksumUsesRenderedConfigMapRules()
+    {
+        CloudflaredSetup.IngressChecksumAnnotation.ShouldBe("checksum/ingress");
+        CloudflaredSetup.IngressChecksumExpression.ShouldContain(
+            "include (print $.Template.BasePath `/cloudflared/ingress.yaml`) . | sha256sum");
+        CloudflaredSetup.IngressChecksumExpression.ShouldNotContain("TunnelIngress");
+    }
+
+    [Fact]
+    public void Ingress_OriginsPointToBothRenderedServices()
+    {
         TunnelIngress.Origin.ShouldBe("http://auction-service:8080");
+        TunnelIngress.MiniAppOrigin.ShouldBe("http://mini-app-service:8080");
+        TunnelIngress.Config.ShouldContain(TunnelIngress.Origin);
+        TunnelIngress.Config.ShouldContain(TunnelIngress.MiniAppOrigin);
     }
 
     /// <summary>
     /// Токен — только переменной окружения из секретного параметра: в аргументах
-    /// он попал бы в спецификацию пода открытым текстом.
+    /// он попал бы в спецификацию пода открытым текстом. Имена хостов — свои
+    /// несекретные параметры чарта, а не константы.
     /// </summary>
     [Fact]
-    public async Task Publish_Tunnel_ReadsTokenFromSecretAndPullsByDigest()
+    public async Task Publish_Tunnel_ReadsTokenFromSecretAndHostnamesFromValues()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
         var builder = await DistributedApplicationTestingBuilder.CreateAsync<Projects.AppHost>(
@@ -90,6 +166,12 @@ public class CloudflaredTests
 
         var token = environment["TUNNEL_TOKEN"].ShouldBeOfType<ParameterResource>();
         token.Secret.ShouldBeTrue();
+        var screenHost = environment["CLOUDFLARED_SCREEN_HOSTNAME"].ShouldBeOfType<ParameterResource>();
+        screenHost.Name.ShouldBe("screen-hostname");
+        screenHost.Secret.ShouldBeFalse();
+        var appHost = environment["CLOUDFLARED_APP_HOSTNAME"].ShouldBeOfType<ParameterResource>();
+        appHost.Name.ShouldBe("app-hostname");
+        appHost.Secret.ShouldBeFalse();
 
         var args = new List<object>();
         foreach (var callback in tunnel.Annotations.OfType<CommandLineArgsCallbackAnnotation>())

@@ -96,7 +96,11 @@ import {
   questionData,
   traceCallback,
 } from "./parse-callback.js";
-import { attendeesManageData, attendeesViewData } from "./screens/kit.js";
+import {
+  attendeesManageData,
+  attendeesRemoveData,
+  attendeesViewData,
+} from "./screens/kit.js";
 import {
   addAttendeeBoundData,
   askAttendeeSearchData,
@@ -437,6 +441,8 @@ describe("callback parser", () => {
     const material = "AZnA3gAAAAAAAABfP4Lqmw";
     const cases = [
       [`v1:mm:list:${meetup}`, "manage-materials"],
+      [`v1:mm:ord:${meetup}`, "manage-material-order"],
+      [`v1:mm:ord:${meetup}:3`, "manage-material-order"],
       [`v1:mm:add:${meetup}`, "begin-attach-material"],
       [`v1:mm:e:${meetup}`, "material-edge"],
       [`v1:mm:ca:${meetup}:${material}:999999999`, "confirm-attach-material"],
@@ -566,6 +572,35 @@ describe("callback parser", () => {
       token,
       origin: "draft",
       page: 3,
+    });
+  });
+
+  it("parses the material order screen and removal page", () => {
+    const token = "AZLzpLXGfY6fChssPU5fYA";
+    const material = "AZnA3gAAAAAAAABfP4Lqmw";
+    expect(parseCallback(`v1:mm:ord:${token}`)).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "card",
+    });
+    expect(parseCallback(`v1:md:ord:${token}:3`)).toEqual({
+      kind: "manage-material-order",
+      token,
+      origin: "draft",
+      page: 3,
+    });
+    expect(parseCallback(`v1:mm:ord:${token}:x`)).toEqual({
+      kind: "malformed",
+    });
+    expect(parseCallback(`v1:mm:rm:${token}:${material}:2`)).toEqual({
+      kind: "remove-material",
+      token,
+      origin: "card",
+      materialToken: material,
+      page: 2,
+    });
+    expect(parseCallback(`v1:mm:rm:${token}:${material}:x`)).toEqual({
+      kind: "malformed",
     });
   });
 
@@ -2611,6 +2646,14 @@ describe("meetup attendees callbacks", () => {
         attendeesManageData(token, 3),
         { kind: "meetup-attendees-manage", token, page: 3 },
       ],
+      [
+        attendeesRemoveData(token),
+        { kind: "meetup-attendees-remove", token, page: 0 },
+      ],
+      [
+        attendeesRemoveData(token, 2),
+        { kind: "meetup-attendees-remove", token, page: 2 },
+      ],
       [askAttendeeSearchData(token), { kind: "ask-attendee-search", token }],
       [
         askAttendeeUsernameData(token),
@@ -2625,8 +2668,44 @@ describe("meetup attendees callbacks", () => {
         { kind: "remove-attendee-bound", token, person: personToken },
       ],
       [
+        removeAttendeeBoundData(token, personToken, 2),
+        {
+          kind: "remove-attendee-bound",
+          token,
+          person: personToken,
+          page: 2,
+        },
+      ],
+      [
         removeAttendeeUnboundData(token, maxUsername),
         { kind: "remove-attendee-unbound", token, username: maxUsername },
+      ],
+      [
+        removeAttendeeUnboundData(token, maxUsername, 2),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: maxUsername,
+          page: 2,
+        },
+      ],
+      [
+        removeAttendeeUnboundData(token, "alice_1", 27),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: "alice_1",
+          page: 27,
+        },
+      ],
+      [
+        removeAttendeeUnboundData(token, "alice_1", 9999),
+        {
+          kind: "remove-attendee-unbound",
+          token,
+          username: "alice_1",
+          page: 9999,
+        },
       ],
     ];
 
@@ -2658,8 +2737,14 @@ describe("meetup attendees callbacks", () => {
       `v1:at:r:short`,
       `v1:at:ab:${token}:short`,
       `v1:at:rb:${token}`,
+      `v1:at:rb:${token}:${personToken}:abc`,
       `v1:at:u:${token}:UpperCase`,
       `v1:at:u:${token}:${"a".repeat(33)}`,
+      `v1:at:u:${token}:aliceA1`,
+      `v1:at:u:${token}:aliceNTP`,
+      `v1:at:u:${token}:aliceZZZ`,
+      `v1:at:rm:short`,
+      `v1:at:rm:${token}:abc`,
       `v1:at:x:${token}`,
     ]) {
       expect(parseCallback(broken)).toEqual({ kind: "malformed" });

@@ -18,6 +18,13 @@ import {
 // маленький: правило проверяется само по себе, а не состоянием перевёрстки.
 
 const catalog: Record<string, ScreenEntry> = {
+  menu: {
+    class: "screen",
+    nav: "root",
+    title: "Меню",
+    backName: "Меню",
+    maxRows: 5,
+  },
   meetups: {
     class: "screen",
     nav: "root",
@@ -89,6 +96,7 @@ type Key = {
   text: string;
   callback_data?: string;
   url?: string;
+  web_app?: { url: string };
   style?: string;
 };
 
@@ -189,6 +197,95 @@ describe("inspectCall", () => {
     ).toEqual(["nav"]);
   });
 
+  // PER-970, F-1: «📅» перед датой разрешён только в строках тела меню
+  // (форма readableDay с необязательным годом и названием), не в кнопках и не
+  // на других экранах; «📅 99 билетов» и «📅 завтра» — нарушения.
+  it("allows the calendar sign only before a menu date and refuses it elsewhere", () => {
+    const menuLine = (line: string) =>
+      rulesOf(
+        "sendMessage",
+        screen("menu", `<b>Меню</b>\n\n${line}`, [
+          [key("Сходки"), key("Ближайшая")],
+        ]),
+      );
+    const menu = (line: string) =>
+      screen("menu", `<b>Меню</b>\n\n${line}`, [
+        [key("Сходки"), key("Ближайшая")],
+      ]);
+    expect(menuLine("📅 26 декабря, сб — Название")).toEqual([]);
+    expect(menuLine("📅 26 декабря 2027, сб — Название")).toEqual([]);
+    expect(menuLine("📅 99 билетов")).toEqual(["emoji"]);
+    expect(menuLine("📅 завтра — Название")).toEqual(["emoji"]);
+    const detail = inspectCall(
+      "hub",
+      "sendMessage",
+      menu("📅 завтра — Название"),
+      catalog,
+    )
+      .map(({ detail: text }) => text)
+      .join(" ");
+    expect(detail).toContain("датой ближайшей сходки");
+    expect(
+      rulesOf(
+        "editMessageText",
+        screen("archive", "<b>Архив</b>\n\n📅 26 декабря, сб — Название", [
+          [key("‹ Сходки")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\nБлижайшая", [
+          [key("📅 26 декабря, сб — Название")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\nГости", [[key("📅 7 гостей")]]),
+      ),
+    ).toEqual(["emoji"]);
+  });
+
+  // PER-952: «🎁» перед «Распаковка» — словарь Rewind; знак вне словаря и
+  // подпись Mini App-кнопки с `web_app` проходят линтер экрана меню.
+  it("allows the gift sign and a web_app button for the Rewind entry in the menu", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const rows = [
+      [{ text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } }],
+      [key("Сходки"), key("Ближайшая")],
+      [key("События")],
+      [key("Настройки"), key("Помощь")],
+      [key("🛠 Управление")],
+    ];
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen(
+          "menu",
+          "<b>Меню</b>\n\n<b>🎁 Распаковка 2026</b>\nИтоги года: собрали главное.",
+          rows,
+        ),
+      ),
+    ).toEqual([]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("menu", "<b>Меню</b>\n\n🎁 Итоги года", [
+          [key("Сходки"), key("Ближайшая")],
+        ]),
+      ),
+    ).toEqual(["emoji"]);
+    expect(
+      rulesOf(
+        "sendMessage",
+        screen("archive", "<b>Архив</b>\n\n🎁 Другое", [[key("‹ Сходки")]]),
+      ),
+    ).toEqual(["emoji"]);
+  });
+
   it("requires the parent's name alone in the navigation row", () => {
     const nav = (row: Key[]) =>
       rulesOf("editMessageText", screen("status", "<b>Статус</b>", [row]));
@@ -256,6 +353,60 @@ describe("inspectCall", () => {
     ]);
   });
 
+  it("allows primary only for the seasonal Rewind web_app button in the menu", () => {
+    const rewindUrl = "https://app.example.org/app/rewind/";
+    const menu = (firstRow: Key[]) =>
+      rulesOf(
+        "sendMessage",
+        screen(
+          "menu",
+          "<b>Меню</b>\n\n<b>🎁 Распаковка 2026</b>\nИтоги года.",
+          [
+            firstRow,
+            [key("Сходки"), key("Ближайшая")],
+            [key("События")],
+            [key("Настройки"), key("Помощь")],
+          ],
+        ),
+      );
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "primary",
+        },
+      ]),
+    ).toEqual([]);
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "danger",
+        },
+      ]),
+    ).toEqual(["style"]);
+    expect(
+      menu([
+        {
+          text: "Другое приложение",
+          web_app: { url: "https://app.example.org/app/other/" },
+          style: "primary",
+        },
+      ]),
+    ).toEqual(["style"]);
+    expect(
+      menu([
+        {
+          text: "🎁 Распаковка 2026",
+          callback_data: "v1:nav:rewind",
+          style: "primary",
+        },
+      ]),
+    ).toContain("style");
+  });
+
   // Решение владельца 10 октября 2026 года: красное — только «Да»
   // необратимого подтверждения, и там оно обязательно.
   it("colours only the irreversible confirmation, and only its answer as danger", () => {
@@ -298,7 +449,11 @@ describe("inspectCall", () => {
       });
 
     expect(tree([[key("Место"), key("Описание")]])).toEqual(["rows"]);
-    expect(tree([[key("Название"), key("Описание")]])).toEqual([]);
+    expect(tree([[key("Название"), key("Описание")]])).toEqual(["rows"]);
+    // PER-971: поля черновика и редактора стоят парами со своими пиктограммами.
+    expect(tree([[key("🔖 Название"), key("📝 Описание")]])).toEqual([]);
+    expect(tree([[key("📅 Дата и время"), key("📍 Место")]])).toEqual([]);
+    expect(tree([[key("🌐 Опубликовать"), key("⏰ Перенести")]])).toEqual([]);
     // Кнопка управления не делит ряд с кнопкой участника (PER-669), даже в
     // паре, которую дизайн-код называет.
     expect(tree([[key("🛠 Пульт"), key("Розыгрыш")]])).toEqual(["rows", "rows"]);
@@ -575,12 +730,12 @@ describe("inspectCall", () => {
         [screenTag]: "card",
       });
 
-    expect(rows([[key("Название"), key("Описание")]])).toEqual([]);
+    expect(rows([[key("🔖 Название"), key("📝 Описание")]])).toEqual([]);
     expect(
       rows([[key("18:00"), key("19:00"), key("20:00"), key("21:00")]]),
     ).toEqual([]);
     expect(
-      rows([[key("Название"), key("Описание"), key("Материалы")]]),
+      rows([[key("🔖 Название"), key("📝 Описание"), key("Материалы")]]),
     ).toEqual(["rows"]);
     expect(
       rows([[key("1")], [key("2")], [key("3")], [key("4")], [key("5")]]),

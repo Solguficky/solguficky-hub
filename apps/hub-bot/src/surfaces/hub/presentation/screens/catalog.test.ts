@@ -52,6 +52,7 @@ describe("screen catalog", () => {
 
     expect(roots).toEqual(["menu"]);
     expect(sections).toEqual([
+      "rewind",
       "meetups",
       "settings",
       "help",

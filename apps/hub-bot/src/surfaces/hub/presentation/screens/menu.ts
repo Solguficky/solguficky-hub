@@ -10,17 +10,32 @@ import {
   supportLabel,
 } from "../../../../core/entry.js";
 import type { BotCommand } from "../../../../core/menu-commands.js";
-import { adminLabel, extensionsLabel } from "../../../../core/pictograms.js";
+import {
+  adminLabel,
+  extensionsLabel,
+  marked,
+  pictogram,
+} from "../../../../core/pictograms.js";
+import { rewindIntro, rewindLabel } from "../../../../rewind.js";
 import type { CommunityDay } from "../../community-time.js";
-import { botCommands, managerCommands } from "../commands.js";
-import { eventLines, type HubEvent } from "./events.js";
+import type { MeetupSummary } from "../../meetups/port.js";
+import { hubCommands } from "../commands.js";
+import type { CurrentEvents } from "../current-events.js";
+import { uuidToToken } from "../meetup-deep-link.js";
+import { type DatedMeetup, nextMeetupOf } from "../next-meetup.js";
+import { eventLines } from "./events.js";
 import { settingsExtensionsData } from "./extensions.js";
 import {
   bullet,
   escapeHtml,
+  heading,
   nextRow,
   type Parent,
+  plural,
+  readableDay,
   screenText,
+  titleHtml,
+  toCard,
   toEvents,
   toManage,
   toMeetups,
@@ -76,55 +91,193 @@ export function canOpenManagement(person: Viewer): boolean {
   return manageGroups(person).length > 0;
 }
 
-/** Команды кнопки меню клиента этого человека: `/manage` — праву управления. */
-export function commandsFor(person: Viewer): readonly BotCommand[] {
-  return canOpenManagement(person) ? managerCommands : botCommands;
+/** Сезонный вход в Rewind 2026 (PER-952) — только держателю права хаба. */
+export function canOpenRewind(person: Viewer): boolean {
+  return person.rights.includes("access-hub");
 }
 
-/** Идущие события для меню: время сообщества и сами события (PER-669). */
-export type MenuEvents = {
-  events: readonly HubEvent[];
+/**
+ * Команды кнопки меню клиента этого человека: `/manage` — праву управления,
+ * `/rewind` — пока адрес Mini App задан конфигурацией (PER-952).
+ */
+export function commandsFor(
+  person: Viewer,
+  rewind = false,
+): readonly BotCommand[] {
+  return hubCommands({
+    manage: canOpenManagement(person),
+    rewind: rewind && canOpenRewind(person),
+  });
+}
+
+/** Список видимых сходок для меню: отказ источника — отдельное состояние. */
+export type MenuMeetups =
+  | { kind: "ok"; meetups: readonly MeetupSummary[] }
+  | { kind: "unavailable" };
+
+/** Данные сводки меню: два независимых источника и часы сообщества. */
+export type MenuState = {
+  meetups: MenuMeetups;
+  events: CurrentEvents;
   timeZone: string;
   today: CommunityDay;
   // Часы строки состояния аукциона (PER-767). Нет — часы процесса.
   now?: Date;
+  // Полный адрес Mini App Rewind 2026 (PER-952). Нет — сезонного входа нет.
+  rewindUrl?: string;
 };
+
+const meetupsUnavailableText =
+  "Ближайшую сходку сейчас не удалось загрузить — проверь позже.";
+const meetupsUnavailableSuffix = "События, настройки и помощь доступны.";
+const eventsUnavailableText =
+  "Текущие события сейчас не загрузились — проверь раздел <code>/events</code> позже.";
+const quietMenuText = "Ближайших сходок и активных событий сейчас нет.";
+const quietMenuHint =
+  "Разделы бота — ниже и в кнопке меню рядом с полем ввода.";
 
 /**
  * Корневое меню (PER-669; решение владельца по отзыву тестовой группы
- * 19 октября 2026 года): пара `[Сходки] [Ближайшая]`, `[События]` — пока идёт
- * хотя бы одно событие, `[Настройки][Помощь]` и «🛠 Управление» своим рядом
- * держателю права управления. Без событий — ни кнопки, ни строки о них: бот не
- * шумит. Те же разделы — команды кнопки меню клиента. Возврата у корня нет.
+ * 19 октября 2026 года; сводка — решение владельца 23.12.2026, PER-968,
+ * PER-970): HTML-сводка (M-1) с ближайшей опубликованной сходкой с датой по
+ * правилу `/next` и идущими событиями. Скрытые, прошедшие и сходки без даты
+ * ближайшей не становятся даже у администратора. Источники независимы:
+ * доступный показывается, а отказ второго — строкой сбоя, не выдаваемой за
+ * подтверждённое отсутствие. Пара `[Сходки] [Ближайшая]`, `[События]` — пока
+ * идёт хотя бы одно событие, `[Настройки][Помощь]` и «🛠 Управление» своим
+ * рядом держателю права управления. Без событий — ни кнопки, ни строки о них.
+ * Те же разделы — команды кнопки меню клиента. Возврата у корня нет.
  *
  * Пара «Сходки» и «Ближайшая» — решение владельца 09.12.2026 (PER-937):
  * подпись сокращена до «Ближайшая», чтобы пара не обрезалась на телефоне;
- * прежнее «своим рядом» из PER-907 отменено.
+ * прежнее «своим рядом» из PER-907 отменено. Верхний акцент R-1 — сезонный
+ * блок и кнопка Mini App Rewind (PER-952) — стоит первым абзацем текста и
+ * первым рядом клавиатуры над этой парой, пока адрес Rewind задан
+ * конфигурацией; выключенный Rewind исчезает целиком.
  */
-export function menuScreen(person: Viewer, current?: MenuEvents): ShownScreen {
-  const keyboard = new InlineKeyboard()
+export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
+  const paragraphs: string[] = [];
+  const rewindUrl =
+    canOpenRewind(person) && current.rewindUrl !== undefined
+      ? current.rewindUrl
+      : undefined;
+  if (rewindUrl !== undefined) {
+    paragraphs.push(`${heading(rewindLabel)}\n${escapeHtml(rewindIntro)}`);
+  }
+  let hasMeetupSummary = false;
+  let visibleDateless = 0;
+  let nearest: DatedMeetup | undefined;
+  if (current.meetups.kind === "unavailable") {
+    paragraphs.push(
+      `<i>${escapeHtml(meetupsUnavailableText)}${
+        current.events.kind === "ok"
+          ? ` ${escapeHtml(meetupsUnavailableSuffix)}`
+          : ""
+      }</i>`,
+    );
+  } else {
+    nearest = nextMeetupOf(current.meetups.meetups, current.today);
+    if (nearest !== undefined) {
+      hasMeetupSummary = true;
+      paragraphs.push(
+        `${heading("Ближайшая сходка")}\n${marked(
+          pictogram.when,
+          `${readableDay(nearest.schedule, current.today)} — ${titleHtml(nearest)}`,
+        )}`,
+      );
+    } else {
+      visibleDateless = current.meetups.meetups.filter(
+        (meetup) =>
+          meetup.visibility === "visible" && meetup.schedule === undefined,
+      ).length;
+      if (visibleDateless > 0) {
+        hasMeetupSummary = true;
+        paragraphs.push(
+          `Сходок с датой пока нет — в списке ${plural(visibleDateless, [
+            "сходка",
+            "сходки",
+            "сходок",
+          ])} без даты.`,
+        );
+      }
+    }
+  }
+  const eventTexts =
+    current.events.kind === "ok"
+      ? eventLines(
+          current.events.events,
+          current.timeZone,
+          current.today,
+          current.now,
+        )
+      : [];
+  if (current.events.kind === "unavailable") {
+    paragraphs.push(`<i>${eventsUnavailableText}</i>`);
+  } else if (eventTexts.length > 0) {
+    paragraphs.push(
+      [
+        heading("Идут события"),
+        ...eventTexts.map((line) => escapeHtml(line)),
+      ].join("\n"),
+    );
+  }
+  if (
+    current.meetups.kind === "ok" &&
+    current.events.kind === "ok" &&
+    !hasMeetupSummary &&
+    eventTexts.length === 0
+  ) {
+    paragraphs.push(quietMenuText, quietMenuHint);
+  }
+
+  // Показанная встреча уже выбрана: кнопка открывает её карточку и не
+  // перечитывает список, где равные даты не упорядочены (ADR-022, F-2).
+  const nearestButton =
+    nearest === undefined
+      ? "v1:nav:next"
+      : toCard(uuidToToken(nearest.id)).data;
+  const keyboard = new InlineKeyboard();
+  if (rewindUrl !== undefined) {
+    // Решение владельца 31.12.2026: сезонная кнопка Rewind — синяя (primary).
+    nextRow(keyboard).webApp(
+      { text: rewindLabel, style: "primary" },
+      rewindUrl,
+    );
+  }
+  nextRow(keyboard)
     .text("Сходки", toMeetups.data)
-    .text("Ближайшая", "v1:nav:next");
-  const events = current?.events ?? [];
-  if (events.length > 0) nextRow(keyboard).text(toEvents.name, toEvents.data);
+    .text("Ближайшая", nearestButton);
+  if (eventTexts.length > 0) {
+    nextRow(keyboard).text(toEvents.name, toEvents.data);
+  }
   nextRow(keyboard).text("Настройки", toSettings.data).text("Помощь", helpData);
   if (canOpenManagement(person)) {
     nextRow(keyboard).text(adminLabel("Управление"), toManage.data);
   }
-  const lines =
-    current === undefined
-      ? []
-      : eventLines(events, current.timeZone, current.today, current.now);
   return {
     id: "menu",
-    text: screenText(
-      menuTitle,
-      "Разделы бота. Те же разделы — в кнопке меню рядом с полем ввода.",
-      lines.length === 0
-        ? undefined
-        : ["Идут события:", ...lines.map(escapeHtml)].join("\n"),
-    ),
+    text: screenText(menuTitle, ...paragraphs),
     keyboard,
+    format: "HTML",
+  };
+}
+
+/**
+ * Экран команды `/rewind` (PER-952): тот же сезонный блок и та же кнопка
+ * Mini App, что в меню, — Telegram не открывает Mini App из команды сам, её
+ * открывает кнопка `web_app`. Возврат — «‹ Меню».
+ */
+export function rewindScreen(rewindUrl: string): ShownScreen {
+  return {
+    id: "rewind",
+    text: screenText(rewindLabel, escapeHtml(rewindIntro)),
+    keyboard: withNav(
+      new InlineKeyboard().webApp(
+        { text: rewindLabel, style: "primary" },
+        rewindUrl,
+      ),
+      toMenu,
+    ),
     format: "HTML",
   };
 }
@@ -383,9 +536,9 @@ export function versionLine(build: BuildInfo): string {
 export function helpScreen(
   person: Viewer,
   welcome: string,
-  options: { build: BuildInfo; supportBotUsername?: string },
+  options: { build: BuildInfo; supportBotUsername?: string; rewind?: boolean },
 ): ShownScreen {
-  const { build, supportBotUsername } = options;
+  const { build, supportBotUsername, rewind } = options;
   const keyboard = new InlineKeyboard().text("Что нового", "v1:wn").row();
   if (supportBotUsername !== undefined) {
     keyboard.url(supportLabel, supportBotLink(supportBotUsername, "hub")).row();
@@ -398,7 +551,7 @@ export function helpScreen(
       escapeHtml(extensionsHelp),
       [
         "Команды — в кнопке меню рядом с полем ввода:",
-        ...commandsFor(person).map((entry) =>
+        ...commandsFor(person, rewind === true).map((entry) =>
           bullet(`/${entry.command} — ${entry.description}`),
         ),
       ].join("\n"),

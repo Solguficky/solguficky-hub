@@ -27,5 +27,10 @@
     "../../tests/contour/bot-wire/**/*.ts",
     "../../tests/telegram-live/**/*.ts"
   ],
-  "exclude": ["../../tests/contour/bot-wire/console/**"]
+  "exclude": [
+    "../../tests/contour/bot-wire/console/**",
+    "src/mini-app/client/main.ts",
+    "src/mini-app/client/renderers.ts",
+    "src/mini-app/client/share-card-ui.ts"
+  ]
 }

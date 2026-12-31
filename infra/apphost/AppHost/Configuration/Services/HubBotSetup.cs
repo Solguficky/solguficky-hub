@@ -40,6 +40,7 @@ internal static class HubBotSetup
             BotMediaChannel.Local(context.Builder.Configuration),
             BotHallLinks.Local(context.Builder.Configuration),
             HubBotCommunityChat.Local(context.Builder.Configuration),
+            HubRewind.Local(context.Builder.Configuration),
             BotBuild.Process(context.Builder, AppHostNames.Resources.HubBot));
 
     /// <summary>
@@ -55,6 +56,7 @@ internal static class HubBotSetup
                 BotMediaChannel.Published(context.Builder),
                 BotHallLinks.Published(context.Builder),
                 HubBotCommunityChat.Published(context.Builder),
+                HubRewind.Published(context.Builder),
                 context.Builder.AddDockerfile(
                     AppHostNames.Resources.HubBot,
                     RepositoryPaths.Root(context.Builder),
@@ -69,6 +71,7 @@ internal static class HubBotSetup
         BotMediaChannel? media,
         BotHallLinks? hall,
         HubBotCommunityChat? community,
+        HubRewind rewind,
         IResourceBuilder<T> bot)
         where T : IResourceWithEnvironment, IResourceWithWaitSupport
     {
@@ -96,6 +99,9 @@ internal static class HubBotSetup
 
         // Чат сообщества: допуск групп и невидимые команды (ADR-078, п. 2).
         community?.ChatId(bot);
+
+        // Вход в Mini App Rewind: сезонный блок, кнопка и `/rewind` (PER-952).
+        rewind.Url(bot);
 
         return bot
             // Один пакет на три бота (ADR-064, п. 18): поверхность — параметр
