@@ -148,6 +148,12 @@ function parseArchetypeOverrides(
       );
       continue;
     }
+    if (title.includes("@") || subtitle.includes("@")) {
+      problems.push(
+        `archetype_overrides[${identityId}]: title и subtitle без @username`,
+      );
+      continue;
+    }
     if (`${title} ${subtitle}`.toLowerCase().includes("безмолвный пациент")) {
       problems.push(
         `archetype_overrides[${identityId}]: типаж не должен ссылаться на «Безмолвного пациента»`,
@@ -169,10 +175,19 @@ function numberField(
   name: string,
   path: string,
   problems: string[],
+  integer = false,
 ): number {
   const value = raw[name];
   if (typeof value !== "number" || !Number.isFinite(value)) {
     problems.push(`${path}.${name}: нужно число`);
+    return 0;
+  }
+  if (value < 0) {
+    problems.push(`${path}.${name}: нужно неотрицательное число`);
+    return 0;
+  }
+  if (integer && !Number.isInteger(value)) {
+    problems.push(`${path}.${name}: нужно целое число`);
     return 0;
   }
   return value;
@@ -299,7 +314,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
     counters.push({
       key,
       label,
-      count: numberField(item, "count", "chat.counters", problems),
+      count: numberField(item, "count", "chat.counters", problems, true),
       note: typeof note === "string" ? note : null,
     });
   }
@@ -315,7 +330,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
     }
     topArtistsParsed.push({
       name: item["name"],
-      count: numberField(item, "count", "music.top_artists", problems),
+      count: numberField(item, "count", "music.top_artists", problems, true),
     });
   }
 
@@ -333,7 +348,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
       }
       result.push({
         label: item["label"],
-        count: numberField(item, "count", path, problems),
+        count: numberField(item, "count", path, problems, true),
         share_pct: numberField(item, "share_pct", path, problems),
       });
     }
@@ -362,6 +377,15 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
   const coverTitle = raw["cover_working_title"];
   if (coverTitle !== undefined && typeof coverTitle !== "string") {
     problems.push("curated_facts.cover_working_title: нужна строка");
+  } else if (typeof coverTitle === "string") {
+    if (coverTitle.includes("@")) {
+      problems.push("curated_facts.cover_working_title: без @username");
+    }
+    if (coverTitle.toLowerCase().includes("безмолвный пациент")) {
+      problems.push(
+        "curated_facts.cover_working_title: не должен ссылаться на «Безмолвного пациента»",
+      );
+    }
   }
   const featuredIds = raw["featured_lot_ids"];
   if (
@@ -375,10 +399,12 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
   if (
     bookMentions !== null &&
     bookMentions !== undefined &&
-    typeof bookMentions !== "number"
+    (typeof bookMentions !== "number" ||
+      !Number.isInteger(bookMentions) ||
+      bookMentions < 0)
   ) {
     problems.push(
-      "conditional_stories.oprichnik_goyda.book_mentions: число или null",
+      "conditional_stories.oprichnik_goyda.book_mentions: неотрицательное целое число или null",
     );
   }
   const awardsNote = quizzes["awards_note"];
@@ -396,6 +422,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
       "donation_goal_rub",
       "curated_facts",
       problems,
+      true,
     ),
     highlights: {
       barhopping: {
@@ -404,24 +431,28 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "events_count",
           "highlights.barhopping",
           problems,
+          true,
         ),
         bars_total: numberField(
           barhopping,
           "bars_total",
           "highlights.barhopping",
           problems,
+          true,
         ),
         bars_spring: numberField(
           barhopping,
           "bars_spring",
           "highlights.barhopping",
           problems,
+          true,
         ),
         bars_autumn: numberField(
           barhopping,
           "bars_autumn",
           "highlights.barhopping",
           problems,
+          true,
         ),
         distance_km_min: numberField(
           barhopping,
@@ -442,6 +473,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "total_films",
           "highlights.cinema",
           problems,
+          true,
         ),
         by_event: {
           cottage: numberField(
@@ -449,18 +481,21 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
             "cottage",
             "highlights.cinema.by_event",
             problems,
+            true,
           ),
           halloween: numberField(
             byEvent,
             "halloween",
             "highlights.cinema.by_event",
             problems,
+            true,
           ),
           new_year_stream: numberField(
             byEvent,
             "new_year_stream",
             "highlights.cinema.by_event",
             problems,
+            true,
           ),
         },
         roulette_titles: roulette.filter(
@@ -473,12 +508,14 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "total_tracks",
           "highlights.music",
           problems,
+          true,
         ),
         unique_tracks: numberField(
           music,
           "unique_tracks",
           "highlights.music",
           problems,
+          true,
         ),
         playlists: {
           cottage: numberField(
@@ -486,12 +523,14 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
             "cottage",
             "highlights.music.playlists",
             problems,
+            true,
           ),
           halloween: numberField(
             playlists,
             "halloween",
             "highlights.music.playlists",
             problems,
+            true,
           ),
         },
         top_artists: topArtistsParsed,
@@ -518,6 +557,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "games_count",
           "highlights.quizzes",
           problems,
+          true,
         ),
         awards_note: typeof awardsNote === "string" ? awardsNote : null,
       },
@@ -527,6 +567,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "participants_count",
           "highlights.secret_santa",
           problems,
+          true,
         ),
       },
     },
@@ -549,6 +590,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "chat_mentions",
           "conditional_stories.oprichnik_goyda",
           problems,
+          true,
         ),
         book_mentions: typeof bookMentions === "number" ? bookMentions : null,
       },
@@ -573,6 +615,7 @@ function parseFacts(raw: unknown, problems: string[]): CuratedFacts {
           "players_count",
           "conditional_stories.dnd",
           problems,
+          true,
         ),
         has_gm: dnd["has_gm"] === true,
       },

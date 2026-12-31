@@ -32,8 +32,10 @@ export type QueryExecutor = {
 };
 
 export class ReadOnlyViolationError extends Error {
-  constructor(sql: string) {
-    super(`запрос не является read-only SELECT: ${sql.slice(0, 120)}`);
+  constructor(sql: string, message?: string) {
+    super(
+      message ?? `запрос не является read-only SELECT: ${sql.slice(0, 120)}`,
+    );
     this.name = "ReadOnlyViolationError";
   }
 }
@@ -67,11 +69,27 @@ export type ReadOnlyPgConfig = {
   connectionString: string;
   applicationName?: string;
   statementTimeoutMs?: number;
+  expectedRole?: string | null;
 };
+
+export const defaultReadOnlyRole = "ops_readonly";
+
+export function verifyReadOnlyRole(
+  actualRole: string,
+  expectedRole: string | null | undefined = defaultReadOnlyRole,
+): void {
+  if (expectedRole !== null && actualRole !== expectedRole) {
+    throw new ReadOnlyViolationError(
+      "SELECT current_user AS role",
+      `роль ${actualRole || "unknown"} не совпадает с ожидаемой read-only ролью ${expectedRole}`,
+    );
+  }
+}
 
 // Соединение pg только на чтение: опция options задаёт
 // default_transaction_read_only=on ещё до первого запроса, SET повторяет это
-// для сервера без опции, а транзакция явно READ ONLY. Любой мутирующий запрос
+// для сервера без опции, а транзакция явно READ ONLY. Сразу после BEGIN
+// проверяется current_user (по умолчанию ops_readonly). Любой мутирующий запрос
 // отклонит и сервер, и assertReadOnlySql до отправки.
 export async function withReadOnlyPg<T>(
   config: ReadOnlyPgConfig,
@@ -87,6 +105,15 @@ export async function withReadOnlyPg<T>(
   try {
     await client.query("SET default_transaction_read_only = on");
     await client.query("BEGIN TRANSACTION READ ONLY");
+    const roleResult = await client.query<{ role: string }>(
+      "SELECT current_user AS role",
+    );
+    verifyReadOnlyRole(
+      roleResult.rows[0]?.role ?? "",
+      config.expectedRole === undefined
+        ? defaultReadOnlyRole
+        : config.expectedRole,
+    );
     const executor = guardReadOnlyExecutor({
       async query<T extends QueryResultRow = QueryResultRow>(
         sql: string,

@@ -23,6 +23,7 @@ const auctionWith = (
     NonNullable<NonNullable<ArchetypeContext["auction"]>["roles"]>
   >,
   creator = false,
+  isProphet = false,
 ): ArchetypeContext["auction"] => ({
   roles: {
     bidder: false,
@@ -43,7 +44,13 @@ const auctionWith = (
         lots: [],
       }
     : null,
-  predictions: null,
+  predictions: roles.predictor_winner
+    ? {
+        guessed_count: 1,
+        nominations_guessed: ["Самый дорогой лот"],
+        is_prophet: isProphet,
+      }
+    : null,
   raffle: null,
   lot_sets_collected: [],
 });
@@ -273,10 +280,30 @@ describe("гибридный конструктор типажей", () => {
       buildArchetype(
         context({
           ...base,
-          auction: auctionWith({ predictor_winner: true, bidder: true }),
+          auction: auctionWith(
+            { predictor_winner: true, bidder: true },
+            false,
+            true,
+          ),
         }),
       ).code,
     ).toBe("auction_prophet_quiz");
+    expect(
+      buildArchetype(
+        context({
+          ...base,
+          auction: auctionWith({ predictor_winner: true, bidder: true }),
+        }),
+      ).code,
+    ).toBe("auction_active_quiz");
+    expect(
+      buildArchetype(
+        context({
+          ...base,
+          auction: auctionWith({ predictor_winner: true }),
+        }),
+      ).code,
+    ).toBe("auction_active_quiz");
     expect(
       buildArchetype(
         context({
@@ -318,10 +345,17 @@ describe("гибридный конструктор типажей", () => {
     const prophet = buildArchetype(
       context({
         edgeCase: "auction_only",
-        auction: auctionWith({ predictor_winner: true }),
+        auction: auctionWith({ predictor_winner: true }, false, true),
       }),
     );
     expect(prophet.code).toBe("fallback_auction_prophet");
+    const notProphet = buildArchetype(
+      context({
+        edgeCase: "auction_only",
+        auction: auctionWith({ predictor_winner: true }, false, false),
+      }),
+    );
+    expect(notProphet.code).toBe("fallback_auction_hero");
     const override = buildArchetype(
       context({
         override: {

@@ -262,16 +262,20 @@ export function avatarDataUrl(
   return dataUrl;
 }
 
-function pickPhotoFileId(photos: TelegramPhotoSize[][]): string | null {
+export function orderedPhotoSizes(
+  photos: TelegramPhotoSize[][],
+): TelegramPhotoSize[] {
   const firstSet = photos[0];
-  if (firstSet === undefined || firstSet.length === 0) return null;
-  const sorted = [...firstSet].sort((a, b) => {
+  if (firstSet === undefined || firstSet.length === 0) return [];
+  return [...firstSet].sort((a, b) => {
     const areaA = (a.width ?? 0) * (a.height ?? 0);
     const areaB = (b.width ?? 0) * (b.height ?? 0);
     if (areaB !== areaA) return areaB - areaA;
-    return (b.file_size ?? 0) - (a.file_size ?? 0);
+    if ((b.file_size ?? 0) !== (a.file_size ?? 0)) {
+      return (b.file_size ?? 0) - (a.file_size ?? 0);
+    }
+    return a.file_id.localeCompare(b.file_id);
   });
-  return sorted[0]?.file_id ?? null;
 }
 
 export async function fetchCompanionAvatars(
@@ -293,34 +297,38 @@ export async function fetchCompanionAvatars(
       const photos = await fetcher.getUserProfilePhotos(
         identity.telegram_user_id,
       );
-      const fileId =
-        photos === null ? null : pickPhotoFileId(photos.photos ?? []);
-      if (fileId !== null) {
-        const file = await fetcher.getFile(fileId);
+      const sizes =
+        photos === null ? [] : orderedPhotoSizes(photos.photos ?? []);
+      for (const size of sizes) {
+        if (
+          options.compress === undefined &&
+          typeof size.file_size === "number"
+        ) {
+          const base64Bytes = 4 * Math.ceil(size.file_size / 3);
+          // Минимальная длина префикса data URL — 22 байта; если даже она
+          // выводит строку за лимит, этот размер заведомо не подходит.
+          if (base64Bytes + 22 > maxBytes) continue;
+        }
+        const file = await fetcher.getFile(size.file_id);
         const filePath = file?.file_path;
-        if (typeof filePath === "string" && filePath !== "") {
-          const bytes = await fetcher.downloadFile(filePath);
-          if (bytes !== null) {
-            let mime = detectImageMime(bytes);
-            let finalBytes = bytes;
-            if (mime !== null) {
-              const candidate = avatarDataUrl(finalBytes, mime, maxBytes);
-              if (candidate === null && options.compress !== undefined) {
-                const compressed = await options.compress(
-                  finalBytes,
-                  mime,
-                  maxBytes,
-                );
-                if (compressed !== null) {
-                  finalBytes = compressed.bytes;
-                  mime = compressed.mime;
-                }
-              }
-              if (mime !== null) {
-                dataUrl = avatarDataUrl(finalBytes, mime, maxBytes);
-              }
-            }
+        if (typeof filePath !== "string" || filePath === "") continue;
+        const bytes = await fetcher.downloadFile(filePath);
+        if (bytes === null) continue;
+        let mime = detectImageMime(bytes);
+        if (mime === null) continue;
+        let finalBytes = bytes;
+        let candidate = avatarDataUrl(finalBytes, mime, maxBytes);
+        if (candidate === null && options.compress !== undefined) {
+          const compressed = await options.compress(finalBytes, mime, maxBytes);
+          if (compressed !== null) {
+            finalBytes = compressed.bytes;
+            mime = compressed.mime;
+            candidate = avatarDataUrl(finalBytes, mime, maxBytes);
           }
+        }
+        if (candidate !== null) {
+          dataUrl = candidate;
+          break;
         }
       }
     } catch {

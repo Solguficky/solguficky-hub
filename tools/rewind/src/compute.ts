@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { buildArchetype } from "./archetype.js";
 import {
   KIND_CANONICAL_ORDER,
@@ -87,10 +88,9 @@ export function publicTitleOf(
   meetup: { title: string; date: string },
   annotation: MeetupAnnotation,
 ): string {
-  if (meetup.date === NO_PATIENT_DATE) {
-    return annotation.public_title_override ?? NO_PATIENT_TITLE;
-  }
-  const candidate = annotation.public_title_override ?? meetup.title;
+  const candidate =
+    annotation.public_title_override ??
+    (meetup.date === NO_PATIENT_DATE ? NO_PATIENT_TITLE : meetup.title);
   if (candidate.toLowerCase().includes("безмолвный пациент")) {
     return NO_PATIENT_TITLE;
   }
@@ -270,15 +270,13 @@ function buildCommunityAuction(
 ): CommunitySnapshot["auction"] {
   const lotsById = new Map(auction.lots.map((lot) => [lot.lot_id, lot]));
   const validInvoices = auction.invoices.filter(
-    (invoice) => invoice.status !== "Unredeemed",
+    (invoice) =>
+      invoice.status !== "Unredeemed" && lotsById.has(invoice.lot_id),
   );
   const soldInvoiceLots = new Set(
     validInvoices.map((invoice) => invoice.lot_id),
   );
-  const lotsSold =
-    soldInvoiceLots.size > 0
-      ? soldInvoiceLots.size
-      : auction.lots.filter((lot) => lot.sold).length;
+  const lotsSold = soldInvoiceLots.size;
   const revenueMinor = validInvoices.reduce(
     (sum, invoice) => sum + invoice.amount_minor,
     0,
@@ -443,23 +441,23 @@ function buildPersonalAuction(
   > | null = null;
   if (creatorLots.length > 0) {
     const creatorLotIds = new Set(creatorLots.map((lot) => lot.lot_id));
+    const invoiceByLot = new Map(
+      context.validInvoices.map((invoice) => [invoice.lot_id, invoice]),
+    );
+    let soldRevenueMinor = 0;
     const lots = creatorLots.map((lot) => {
-      const finalPriceRub =
-        lot.sold && lot.final_price_minor !== null
-          ? roundRub(lot.final_price_minor)
-          : null;
+      const invoice = invoiceByLot.get(lot.lot_id);
+      if (invoice !== undefined) soldRevenueMinor += invoice.amount_minor;
       return {
         lot_id: lot.lot_id,
         title: lot.title,
-        sold: lot.sold,
-        final_price_rub: finalPriceRub,
+        sold: invoice !== undefined,
+        final_price_rub:
+          invoice !== undefined ? roundRub(invoice.amount_minor) : null,
         image_asset: context.imageAssets[lot.lot_id] ?? null,
       };
     });
-    const soldRevenueRub = lots.reduce(
-      (sum, lot) => sum + (lot.final_price_rub ?? 0),
-      0,
-    );
+    const soldRevenueRub = roundRub(soldRevenueMinor);
     const creatorBidsCount = context.validBids.filter((bid) =>
       creatorLotIds.has(bid.lot_id),
     ).length;
@@ -515,7 +513,7 @@ function buildPersonalAuction(
     bidsCount === 0 &&
     purchases.length === 0 &&
     creator === null &&
-    !(raffle?.won ?? false) &&
+    raffle === null &&
     sets.length === 0 &&
     guessedCount === 0;
   if (onlyFailed) return null;
@@ -577,7 +575,10 @@ function auctionBadge(
   auction: NonNullable<PersonalSnapshot["auction"]>,
 ): string {
   if (auction.roles.creator) return "Креатор лотов";
-  if (auction.roles.predictor_winner) return "Пророк аукциона";
+  if (auction.predictions?.is_prophet === true) return "Пророк аукциона";
+  if (auction.roles.predictor_winner) {
+    return `Угадано прогнозов: ${auction.predictions?.guessed_count ?? 0}`;
+  }
   if (auction.roles.raffle_winner) return "Победитель розыгрыша";
   if (auction.roles.set_collector) return "Собрал сет";
   if (auction.bidding !== null && auction.bidding.bids_count > 0) {
@@ -814,7 +815,9 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
       if (byName !== 0) return byName;
       return compareText(a.identityId, b.identityId);
     });
+    const maxShared = companionCandidates[0]?.shared;
     const companions: PersonalSnapshot["companions"] = companionCandidates
+      .filter((candidate) => candidate.shared === maxShared)
       .slice(0, 3)
       .map((companion) => ({
         display_name: companion.displayName,
@@ -902,7 +905,17 @@ export function buildSnapshot(options: BuildSnapshotOptions): SnapshotV1 {
   };
 }
 
+const FALLBACK_INITIALS_ALPHABET = Array.from("АБВГДЕЖЗИКЛМНОПРСТУФХЦЧШЩЭЮЯ");
+
 export function fallbackInitials(identityId: string): string {
-  const compact = identityId.replace(/[^a-zA-Z0-9]/g, "").toUpperCase();
-  return compact.slice(0, 2) || "С";
+  const digest = createHash("sha256").update(identityId).digest();
+  const first =
+    FALLBACK_INITIALS_ALPHABET[
+      (digest[0] ?? 0) % FALLBACK_INITIALS_ALPHABET.length
+    ] ?? "А";
+  const second =
+    FALLBACK_INITIALS_ALPHABET[
+      (digest[1] ?? 0) % FALLBACK_INITIALS_ALPHABET.length
+    ] ?? "Б";
+  return `${first}${second}`;
 }

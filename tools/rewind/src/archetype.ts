@@ -190,7 +190,7 @@ function fallback(
       accent_slug: "auction",
     };
   }
-  if (auction?.roles.predictor_winner === true) {
+  if (auction?.predictions?.is_prophet === true) {
     return {
       code: "fallback_auction_prophet",
       source: "fallback",
@@ -354,7 +354,7 @@ export function buildArchetype(context: ArchetypeContext): BuiltArchetype {
       adjective: AUCTION_ADJECTIVES["auction_creator"]!,
     });
   }
-  if (context.auction?.roles.predictor_winner === true) {
+  if (context.auction?.predictions?.is_prophet === true) {
     candidates.push({
       sourceSlug: "auction_prophet",
       adjective: AUCTION_ADJECTIVES["auction_prophet"]!,
@@ -364,6 +364,7 @@ export function buildArchetype(context: ArchetypeContext): BuiltArchetype {
     context.auction !== null &&
     (context.auction.roles.bidder ||
       context.auction.roles.buyer ||
+      context.auction.roles.predictor_winner ||
       context.auction.roles.raffle_winner ||
       context.auction.roles.set_collector)
   ) {

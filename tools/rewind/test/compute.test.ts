@@ -306,24 +306,13 @@ describe("сборка снимка из синтетического среза
       murino_2026_03_01: true,
       cottage_2026_07_18: false,
     });
+    // Ничья 2/2 не попадает в companions, пока есть напарник с 6 общих сходок.
     expect(alice.companions).toEqual([
       {
         display_name: "Борис",
         initials: "Б",
         shared_meetups: 6,
         avatar_data_url: tinyPngDataUrl,
-      },
-      {
-        display_name: "Зоя",
-        initials: "З",
-        shared_meetups: 2,
-        avatar_data_url: null,
-      },
-      {
-        display_name: "Ира",
-        initials: "И",
-        shared_meetups: 2,
-        avatar_data_url: null,
       },
     ]);
 
@@ -575,17 +564,176 @@ describe("сборка снимка из синтетического среза
     ]);
   });
 
-  it("название сходки 2026-04-05 всегда нейтральное", () => {
+  it("название сходки 2026-04-05 всегда нейтральное и override с пациентом не проходит", () => {
+    const annotation = {
+      kind_slug: "book_club" as const,
+      kind_label: "Книжный клуб",
+      tags: ["books"],
+      public_title_override: null,
+    };
     expect(
       publicTitleOf(
         { title: "Книжный клуб #1: Безмолвный пациент", date: "2026-04-05" },
+        annotation,
+      ),
+    ).toBe("Книжный клуб #1");
+    expect(
+      publicTitleOf(
+        { title: "Книжный клуб #1", date: "2026-04-05" },
         {
-          kind_slug: "book_club",
-          kind_label: "Книжный клуб",
-          tags: ["books"],
-          public_title_override: null,
+          ...annotation,
+          public_title_override: "Книжный клуб #1: Безмолвный пациент",
         },
       ),
     ).toBe("Книжный клуб #1");
+    expect(
+      publicTitleOf(
+        { title: "Обычная сходка", date: "2026-05-10" },
+        {
+          ...annotation,
+          kind_slug: "quiz",
+          kind_label: "Квизы",
+          public_title_override: "Квиз: Безмолвный пациент",
+        },
+      ),
+    ).toBe("Книжный клуб #1");
+  });
+
+  it("креатор и community считают продажи и цены по действующим счетам, а не по lot_view", async () => {
+    const config = await syntheticConfig();
+    const raw = syntheticRaw();
+    const firstInvoice = raw.auction.invoices.find(
+      (invoice) => invoice.lot_id === lotIds.first,
+    )!;
+    firstInvoice.amount_minor = 5_500_000;
+    raw.auction.invoices.push({
+      lot_id: "01940000-0000-7000-8000-999999999999",
+      winner_id: identityIds.boris,
+      amount_minor: 9_999_900,
+      currency: "RUB",
+      status: "Paid",
+    });
+    const result = await generateSnapshot({
+      raw,
+      config,
+      generated_at: "2026-12-30T21:00:00Z",
+    });
+    const snapshot = result.snapshot;
+    expect(snapshot.community.auction.lots_sold).toBe(2);
+    expect(snapshot.community.auction.revenue_rub).toBe(65089);
+    const alice = byName(snapshot, "Алиса");
+    expect(alice.auction?.creator?.lots[0]).toMatchObject({
+      lot_id: lotIds.first,
+      sold: true,
+      final_price_rub: 55000,
+    });
+    expect(alice.auction?.creator?.sold_revenue_rub).toBe(65089);
+    const boris = byName(snapshot, "Борис");
+    expect(boris.auction?.bidding?.purchases[0]).toMatchObject({
+      lot_id: lotIds.first,
+      price_rub: 55000,
+    });
+    expect(boris.auction?.bidding?.total_spent_rub).toBe(55000);
+  });
+
+  it("полностью невыкупленные лоты не считаются проданными и не дают выручки", async () => {
+    const config = await syntheticConfig();
+    const raw = syntheticRaw();
+    for (const invoice of raw.auction.invoices) {
+      invoice.status = "Unredeemed";
+    }
+    const result = await generateSnapshot({
+      raw,
+      config,
+      generated_at: "2026-12-30T21:00:00Z",
+    });
+    const snapshot = result.snapshot;
+    expect(snapshot.community.auction.lots_sold).toBe(0);
+    expect(snapshot.community.auction.revenue_rub).toBe(0);
+    expect(snapshot.community.auction.donation_goal_reached).toBe(false);
+    const alice = byName(snapshot, "Алиса");
+    expect(alice.auction?.creator).toMatchObject({
+      lots_count: 2,
+      sold_revenue_rub: 0,
+    });
+    expect(alice.auction?.creator?.lots.every((lot) => !lot.sold)).toBe(true);
+    expect(
+      alice.auction?.creator?.lots.every((lot) => lot.final_price_rub === null),
+    ).toBe(true);
+    const boris = byName(snapshot, "Борис");
+    expect(boris.auction?.bidding?.purchases).toEqual([]);
+    expect(boris.auction?.bidding?.total_spent_rub).toBe(0);
+  });
+
+  it("участник только с невыигравшим билетом сохраняет личный аукцион", async () => {
+    const config = await syntheticConfig();
+    const raw = syntheticRaw();
+    const ticketOnly = "0190c0de-0000-7000-8000-000000000010";
+    const failedTicket = "0190c0de-0000-7000-8000-000000000011";
+    raw.identities.push(
+      { identity_id: ticketOnly, telegram_user_id: "1010", username: null },
+      { identity_id: failedTicket, telegram_user_id: "1011", username: null },
+    );
+    raw.auction.raffle_tickets.push(ticketOnly, failedTicket);
+    raw.auction.predictions.push({
+      participant_id: failedTicket,
+      nomination: "total_sales",
+      guessed: false,
+    });
+    const result = await generateSnapshot({
+      raw,
+      config,
+      generated_at: "2026-12-30T21:00:00Z",
+    });
+    const snapshot = result.snapshot;
+    const onlyTicket = snapshot.personal_by_identity_id[ticketOnly]!;
+    expect(onlyTicket.edge_case).toBe("auction_only");
+    expect(onlyTicket.auction).not.toBeNull();
+    expect(onlyTicket.auction?.roles.raffle_participant).toBe(true);
+    expect(onlyTicket.auction?.roles.raffle_winner).toBe(false);
+    expect(onlyTicket.auction?.predictions).toBeNull();
+    expect(onlyTicket.auction?.raffle).toEqual({
+      ticket_number: 4,
+      won: false,
+    });
+    const ticketAndFailure = snapshot.personal_by_identity_id[failedTicket]!;
+    expect(ticketAndFailure.auction).not.toBeNull();
+    expect(ticketAndFailure.auction?.predictions).toBeNull();
+    expect(ticketAndFailure.auction?.roles.raffle_participant).toBe(true);
+  });
+
+  it("не-пророк с одним попаданием не получает «Пророка аукциона»", async () => {
+    const config = await syntheticConfig();
+    const raw = syntheticRaw();
+    const oneHit = "0190c0de-0000-7000-8000-000000000012";
+    raw.identities.push({
+      identity_id: oneHit,
+      telegram_user_id: "1012",
+      username: null,
+    });
+    raw.auction.predictions.push({
+      participant_id: oneHit,
+      nomination: "most_expensive_lot",
+      guessed: true,
+    });
+    const result = await generateSnapshot({
+      raw,
+      config,
+      generated_at: "2026-12-30T21:00:00Z",
+    });
+    const snapshot = result.snapshot;
+    const personal = snapshot.personal_by_identity_id[oneHit]!;
+    expect(personal.auction?.predictions).toEqual({
+      guessed_count: 1,
+      nominations_guessed: ["Самый дорогой лот"],
+      is_prophet: false,
+    });
+    expect(
+      personal.share_card_defaults.stats.find(
+        (stat) => stat.key === "auction_badge",
+      )?.value,
+    ).toBe("Угадано прогнозов: 1");
+    expect(personal.archetype.code).toBe("fallback_auction_hero");
+    expect(personal.edge_case).toBe("auction_only");
   });
 });

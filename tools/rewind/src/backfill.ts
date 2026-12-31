@@ -19,6 +19,7 @@ export type BackfillMeetup = {
 };
 
 export type BackfillInput = {
+  performed_by?: string;
   meetups: BackfillMeetup[];
 };
 
@@ -46,7 +47,10 @@ function sqlUuid(value: string): string {
   return `${sqlString(value)}::uuid`;
 }
 
-export function parseBackfillInput(text: string): BackfillInput {
+export function parseBackfillInput(
+  text: string,
+  options: { performedBy?: string } = {},
+): BackfillInput {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -63,6 +67,27 @@ export function parseBackfillInput(text: string): BackfillInput {
     throw new BackfillInputError(["meetups: нужен массив"]);
   }
   const problems: string[] = [];
+  let performedBy: string | undefined;
+  if (options.performedBy !== undefined) {
+    if (uuidPattern.test(options.performedBy)) {
+      performedBy = options.performedBy;
+    } else {
+      problems.push("--performed-by: нужен UUID исполнителя");
+    }
+  } else {
+    const rawPerformedBy = raw["performed_by"];
+    if (rawPerformedBy !== undefined) {
+      if (
+        typeof rawPerformedBy === "string" &&
+        uuidPattern.test(rawPerformedBy)
+      ) {
+        performedBy = rawPerformedBy;
+      } else {
+        problems.push("performed_by: нужен UUID исполнителя");
+      }
+    }
+  }
+  let hasKind = false;
   const meetups: BackfillMeetup[] = [];
   const seenMeetups = new Set<string>();
   for (const [index, item] of rawMeetups.entries()) {
@@ -100,8 +125,12 @@ export function parseBackfillInput(text: string): BackfillInput {
       problems.push(`${path}.kind: нужна строка без NUL и крайних пробелов`);
       continue;
     }
+    if (typeof kind === "string") hasKind = true;
     const attendeesRaw = item["attendees"];
     const attendees: BackfillAttendee[] = [];
+    const seenIdentities = new Set<string>();
+    const seenUnboundUsernames = new Set<string>();
+    const clearedUsernames = new Set<string>();
     if (attendeesRaw !== undefined) {
       if (!Array.isArray(attendeesRaw)) {
         problems.push(`${path}.attendees: нужен массив`);
@@ -141,13 +170,36 @@ export function parseBackfillInput(text: string): BackfillInput {
               );
               continue;
             }
-            const parsed: BackfillAttendee = { identity_id: identityId };
+            const identityKey = identityId.toLowerCase();
+            if (seenIdentities.has(identityKey)) {
+              problems.push(
+                `${attendeePath}.identity_id: повтор ${identityId} в сходке ${meetupId}`,
+              );
+              continue;
+            }
             const clearNick =
               typeof clear === "string"
                 ? clear
                 : typeof username === "string"
                   ? username
                   : undefined;
+            if (clearNick !== undefined) {
+              if (clearedUsernames.has(clearNick)) {
+                problems.push(
+                  `${attendeePath}.clear_normalized_username: повтор очистки ника ${clearNick} в сходке ${meetupId}`,
+                );
+                continue;
+              }
+              if (seenUnboundUsernames.has(clearNick)) {
+                problems.push(
+                  `${attendeePath}.clear_normalized_username: ник ${clearNick} одновременно очищается и вставляется непривязанным в сходке ${meetupId}`,
+                );
+                continue;
+              }
+            }
+            seenIdentities.add(identityKey);
+            if (clearNick !== undefined) clearedUsernames.add(clearNick);
+            const parsed: BackfillAttendee = { identity_id: identityId };
             if (clearNick !== undefined) {
               parsed.clear_normalized_username = clearNick;
             }
@@ -168,6 +220,19 @@ export function parseBackfillInput(text: string): BackfillInput {
               );
               continue;
             }
+            if (seenUnboundUsernames.has(username)) {
+              problems.push(
+                `${attendeePath}.normalized_username: повтор ${username} в сходке ${meetupId}`,
+              );
+              continue;
+            }
+            if (clearedUsernames.has(username)) {
+              problems.push(
+                `${attendeePath}.normalized_username: ник ${username} одновременно очищается и вставляется непривязанным в сходке ${meetupId}`,
+              );
+              continue;
+            }
+            seenUnboundUsernames.add(username);
             attendees.push({ normalized_username: username });
           }
         }
@@ -181,6 +246,11 @@ export function parseBackfillInput(text: string): BackfillInput {
     if (attendees.length > 0) parsedMeetup.attendees = attendees;
     meetups.push(parsedMeetup);
   }
+  if (hasKind && performedBy === undefined) {
+    problems.push(
+      "performed_by: обязателен UUID исполнителя (или --performed-by), если хотя бы у одной сходки задан kind",
+    );
+  }
   if (problems.length > 0) throw new BackfillInputError(problems);
   meetups.sort((a, b) =>
     a.meetup_id.toLowerCase() < b.meetup_id.toLowerCase() ? -1 : 1,
@@ -192,7 +262,10 @@ export function parseBackfillInput(text: string): BackfillInput {
       return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
     });
   }
-  return { meetups };
+  return {
+    ...(performedBy === undefined ? {} : { performed_by: performedBy }),
+    meetups,
+  };
 }
 
 function attendeeStatements(
@@ -244,7 +317,10 @@ function attendeeStatements(
   return statements;
 }
 
-function kindStatements(meetup: BackfillMeetup): {
+function kindStatements(
+  meetup: BackfillMeetup,
+  performedBy: string,
+): {
   meetups: string[];
   notifications: string[];
 } {
@@ -302,24 +378,114 @@ function kindStatements(meetup: BackfillMeetup): {
     `    ELSE jsonb_build_object('first_published_at', to_char(u.first_published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) END\n` +
     `  || CASE WHEN u.scheduled_publish_at IS NULL THEN '{}'::jsonb\n` +
     `    ELSE jsonb_build_object('scheduled_publish_at', to_char(u.scheduled_publish_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')) END,\n` +
-    `  u.author, now(), now(), NULL, NULL, NULL\n` +
-    `FROM updated AS u;`;
+    `  ${sqlUuid(performedBy)}, now(), now(), NULL, NULL, NULL\n` +
+    `FROM updated AS u\n` +
+    `RETURNING meetup_id, version, payload->>'kind' AS kind;`;
   const notification =
     `-- Выравнивание реплики в БД notifications для ${meetup.meetup_id}\n` +
     `UPDATE meetup_replica\n` +
     `SET kind = ${kind}, version = ${newVersion}, applied_at = now()\n` +
-    `WHERE meetup_id = ${meetupId} AND version < ${newVersion};`;
+    `WHERE meetup_id = ${meetupId}\n` +
+    `  AND version = ${meetup.version}\n` +
+    `  AND lifecycle <> 'cancelled'\n` +
+    `  AND kind IS DISTINCT FROM ${kind};`;
   return { meetups: [update], notifications: [notification] };
 }
 
+function lockStatements(input: BackfillInput): string[] {
+  const subjects = new Map<string, string>();
+  const meetups = new Map<string, string>();
+  const usernames = new Map<string, { meetupId: string; username: string }>();
+  const attendances = new Map<
+    string,
+    { meetupId: string; identityId: string }
+  >();
+  for (const meetup of input.meetups) {
+    const meetupId = meetup.meetup_id.toLowerCase();
+    meetups.set(meetupId, meetupId);
+    for (const attendee of meetup.attendees ?? []) {
+      if (attendee.identity_id !== undefined) {
+        const identityId = attendee.identity_id.toLowerCase();
+        subjects.set(identityId, identityId);
+        attendances.set(`${meetupId}|${identityId}`, {
+          meetupId,
+          identityId,
+        });
+        if (attendee.clear_normalized_username !== undefined) {
+          usernames.set(`${meetupId}|${attendee.clear_normalized_username}`, {
+            meetupId,
+            username: attendee.clear_normalized_username,
+          });
+        }
+      } else if (attendee.normalized_username !== undefined) {
+        usernames.set(`${meetupId}|${attendee.normalized_username}`, {
+          meetupId,
+          username: attendee.normalized_username,
+        });
+      }
+    }
+  }
+  const statements: string[] = [];
+  const subjectKeys = [...subjects.keys()].sort();
+  if (subjectKeys.length > 0) {
+    statements.push(
+      "-- (1) Advisory-блокировки субъектов (AttendanceStore.fs:124-136)",
+    );
+    for (const identityId of subjectKeys) {
+      statements.push(
+        `SELECT pg_advisory_xact_lock_shared(hashtextextended('meetup_attendance_subject:' || ${sqlUuid(identityId)}::text, 0));`,
+      );
+    }
+  }
+  const meetupKeys = [...meetups.keys()].sort();
+  if (meetupKeys.length > 0) {
+    statements.push("-- (2) Общие блокировки сходок FOR SHARE");
+    for (const meetupId of meetupKeys) {
+      statements.push(
+        `SELECT 1 FROM meetups WHERE id = ${sqlUuid(meetupId)} FOR SHARE;`,
+      );
+    }
+  }
+  const usernameKeys = [...usernames.keys()].sort();
+  if (usernameKeys.length > 0) {
+    statements.push(
+      "-- (3) Advisory-блокировки ников (очистка и непривязанные строки)",
+    );
+    for (const key of usernameKeys) {
+      const item = usernames.get(key)!;
+      statements.push(
+        `SELECT pg_advisory_xact_lock(hashtextextended('meetup_attendance_username:' || ${sqlUuid(item.meetupId)}::text || ':' || ${sqlString(item.username)}, 0));`,
+      );
+    }
+  }
+  const attendanceKeys = [...attendances.keys()].sort();
+  if (attendanceKeys.length > 0) {
+    statements.push("-- (4) Advisory-блокировки пар (сходка, человек)");
+    for (const key of attendanceKeys) {
+      const item = attendances.get(key)!;
+      statements.push(
+        `SELECT pg_advisory_xact_lock(hashtextextended('meetup_attendance:' || ${sqlUuid(item.meetupId)}::text || ':' || ${sqlUuid(item.identityId)}::text, 0));`,
+      );
+    }
+  }
+  return statements;
+}
+
 export function generateBackfillSql(input: BackfillInput): string {
-  const meetupStatements: string[] = [];
+  const hasKind = input.meetups.some((meetup) => meetup.kind !== undefined);
+  if (hasKind && input.performed_by === undefined) {
+    throw new BackfillInputError([
+      "performed_by: обязателен UUID исполнителя, если хотя бы у одной сходки задан kind",
+    ]);
+  }
+  const performedBy = input.performed_by ?? "";
+  const meetupStatements: string[] = [...lockStatements(input)];
   const notificationStatements: string[] = [];
   for (const meetup of input.meetups) {
     for (const attendee of meetup.attendees ?? []) {
       meetupStatements.push(...attendeeStatements(meetup, attendee));
     }
-    const kind = kindStatements(meetup);
+    const kind = kindStatements(meetup, performedBy);
     meetupStatements.push(...kind.meetups);
     notificationStatements.push(...kind.notifications);
   }
@@ -346,6 +512,12 @@ export function generateBackfillSql(input: BackfillInput): string {
   lines.push("COMMIT;");
   lines.push("");
   lines.push("-- === БД notifications ===");
+  lines.push(
+    "-- Выполнять UPDATE meetup_replica только для meetup_id, вернувшихся",
+  );
+  lines.push(
+    "-- из RETURNING шага meetups (kind изменился, сходка не отменена, версия совпала).",
+  );
   lines.push("BEGIN;");
   lines.push("");
   if (notificationStatements.length === 0) {

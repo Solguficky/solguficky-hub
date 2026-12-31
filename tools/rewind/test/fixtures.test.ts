@@ -61,7 +61,27 @@ describe("синтетическая фикстура Rewind 2026", () => {
     const fullVeteran = Object.values(snapshot.personal_by_identity_id).find(
       (personal) => personal.profile.display_name === "Алиса",
     );
-    expect(fullVeteran?.companions.length).toBeGreaterThanOrEqual(2);
+    expect(fullVeteran?.companions).toHaveLength(1);
+    expect(fullVeteran?.companions[0]).toMatchObject({
+      display_name: "Борис",
+      shared_meetups: 6,
+    });
+    expect(fullVeteran?.companions[0]?.avatar_data_url).not.toBeNull();
     expect(fullVeteran?.auction?.creator?.lots_count).toBe(2);
+
+    await expect(
+      generateSnapshot({
+        raw,
+        config,
+        generated_at: "",
+      }),
+    ).rejects.toThrow(/generated_at/);
+    await expect(
+      generateSnapshot({
+        raw,
+        config,
+        generated_at: "2026-12-30 21:00:00",
+      }),
+    ).rejects.toThrow(/generated_at/);
   });
 });

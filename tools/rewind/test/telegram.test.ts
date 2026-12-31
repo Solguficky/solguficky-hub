@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { fallbackInitials } from "../src/compute.js";
 import { generateSnapshot } from "../src/generator.js";
 import { serializeSnapshot } from "../src/snapshot.js";
 import {
@@ -9,6 +10,7 @@ import {
   enforceSnapshotBudget,
   fetchCompanionAvatars,
   initialsOf,
+  orderedPhotoSizes,
   resolveDisplayNames,
   SnapshotTooLargeError,
   sanitizeDisplayName,
@@ -30,10 +32,15 @@ describe("обогащение display_name и аватаров (К-1)", () => {
     expect(sanitizeDisplayName("   ")).toBeNull();
     expect(initialsOf("Борис")).toBe("Б");
     expect(initialsOf("Алиса Иванова")).toBe("АИ");
+    expect(initialsOf("🦊 Анна")).toBe("🦊А");
     expect(deterministicInitials("Борис", "id")).toBe("Б");
+    const deterministic = fallbackInitials(
+      "0190c0de-0000-7000-8000-000000000001",
+    );
+    expect(deterministic).toMatch(/^[А-Я]{2}$/);
     expect(
       deterministicInitials(null, "0190c0de-0000-7000-8000-000000000001"),
-    ).toBe("01");
+    ).toBe(deterministic);
   });
 
   it("resolveDisplayNames: override, getChat без username, fallback на initials", async () => {
@@ -72,14 +79,21 @@ describe("обогащение display_name и аватаров (К-1)", () => {
       initials: "Б",
     });
     // Единственное имя — @handle_only, оно отвергается: детерминированный fallback.
+    const fallbackNine = fallbackInitials(
+      "0190c0de-0000-7000-8000-000000000009",
+    );
+    const fallbackSeven = fallbackInitials(
+      "0190c0de-0000-7000-8000-000000000007",
+    );
     expect(resolved.get("0190c0de-0000-7000-8000-000000000009")).toEqual({
-      display_name: "01",
-      initials: "01",
+      display_name: fallbackNine,
+      initials: fallbackNine,
     });
     expect(resolved.get("0190c0de-0000-7000-8000-000000000007")).toEqual({
-      display_name: "01",
-      initials: "01",
+      display_name: fallbackSeven,
+      initials: fallbackSeven,
     });
+    expect(fallbackNine).not.toBe(fallbackSeven);
     for (const value of resolved.values()) {
       expect(value.display_name).not.toContain("@");
       expect(value.display_name).not.toContain("ignored_nick");
@@ -96,9 +110,11 @@ describe("обогащение display_name и аватаров (К-1)", () => {
     const second = await resolveDisplayNames([
       { identity_id: identityId, telegram_user_id: "1007" },
     ]);
+    const expected = fallbackInitials(identityId);
+    expect(expected).toMatch(/^[А-Я]{2}$/);
     expect(first.get(identityId)).toEqual({
-      display_name: "01",
-      initials: "01",
+      display_name: expected,
+      initials: expected,
     });
     expect(second.get(identityId)).toEqual(first.get(identityId));
   });
@@ -174,6 +190,106 @@ describe("обогащение display_name и аватаров (К-1)", () => {
     expect(avatarDataUrl(huge, "image/png", 16 * 1024)).toBeNull();
   });
 
+  it("orderedPhotoSizes сортирует размеры по площади и file_size", () => {
+    const ordered = orderedPhotoSizes([
+      [
+        { file_id: "medium", width: 320, height: 320, file_size: 200 },
+        { file_id: "big", width: 800, height: 800, file_size: 100 },
+        { file_id: "small", width: 160, height: 160, file_size: 300 },
+      ],
+    ]);
+    expect(ordered.map((size) => size.file_id)).toEqual([
+      "big",
+      "medium",
+      "small",
+    ]);
+    expect(orderedPhotoSizes([])).toEqual([]);
+  });
+
+  it("fetchCompanionAvatars пропускает заведомо большие размеры и берёт следующий подходящий", async () => {
+    const calls: string[] = [];
+    const bigBytes = new Uint8Array(20 * 1024);
+    bigBytes.set(Buffer.from(tinyPngBase64, "base64"));
+    const withKnownBig: TelegramFetcher = {
+      async getChat() {
+        return null;
+      },
+      async getUserProfilePhotos() {
+        return {
+          photos: [
+            [
+              {
+                file_id: "big",
+                width: 800,
+                height: 800,
+                file_size: 50_000,
+              },
+              {
+                file_id: "small",
+                width: 160,
+                height: 160,
+                file_size: 100,
+              },
+            ],
+          ],
+        };
+      },
+      async getFile(fileId) {
+        calls.push(`file:${fileId}`);
+        return { file_path: fileId };
+      },
+      async downloadFile(filePath) {
+        calls.push(`dl:${filePath}`);
+        return filePath === "small"
+          ? Buffer.from(tinyPngBase64, "base64")
+          : bigBytes;
+      },
+    };
+    const first = await fetchCompanionAvatars(
+      [{ identity_id: "id", telegram_user_id: "1" }],
+      { fetcher: withKnownBig },
+    );
+    expect(first.get("id")).toBe(tinyPngDataUrl);
+    expect(calls).not.toContain("dl:big");
+    expect(calls).toContain("dl:small");
+
+    const unknownCalls: string[] = [];
+    const withUnknownBig: TelegramFetcher = {
+      ...withKnownBig,
+      async getUserProfilePhotos() {
+        return {
+          photos: [
+            [
+              { file_id: "big", width: 800, height: 800 },
+              { file_id: "small", width: 160, height: 160 },
+            ],
+          ],
+        };
+      },
+      async getFile(fileId) {
+        unknownCalls.push(`file:${fileId}`);
+        return { file_path: fileId };
+      },
+      async downloadFile(filePath) {
+        unknownCalls.push(`dl:${filePath}`);
+        return filePath === "small"
+          ? Buffer.from(tinyPngBase64, "base64")
+          : bigBytes;
+      },
+    };
+    const second = await fetchCompanionAvatars(
+      [{ identity_id: "id", telegram_user_id: "1" }],
+      { fetcher: withUnknownBig },
+    );
+    expect(second.get("id")).toBe(tinyPngDataUrl);
+    expect(unknownCalls).toEqual([
+      "file:big",
+      "dl:big",
+      "file:small",
+      "dl:small",
+    ]);
+  });
+
   it("fetchCompanionAvatars берёт самый большой размер фото и graceful null", async () => {
     const fetcher = syntheticTelegramFetcher();
     const avatars = await fetchCompanionAvatars(
@@ -239,26 +355,30 @@ describe("обогащение display_name и аватаров (К-1)", () => {
       fetcher: syntheticTelegramFetcher(),
     });
     const snapshot = result.snapshot;
-    const alice = Object.values(snapshot.personal_by_identity_id).find(
-      (personal) => personal.profile.display_name === "Алиса",
-    )!;
+    const allCompanions = Object.values(
+      snapshot.personal_by_identity_id,
+    ).flatMap((personal) => personal.companions);
+    const slots = allCompanions.filter(
+      (companion) => companion.avatar_data_url !== null,
+    );
+    expect(slots.length).toBeGreaterThanOrEqual(2);
     const small = `data:image/png;base64,${"A".repeat(100)}`;
     const large = `data:image/png;base64,${"A".repeat(300)}`;
-    alice.companions[1]!.avatar_data_url = small;
-    alice.companions[2]!.avatar_data_url = large;
+    slots[0]!.avatar_data_url = small;
+    slots[1]!.avatar_data_url = large;
     const before = Buffer.byteLength(serializeSnapshot(snapshot), "utf8");
     const evicted = enforceSnapshotBudget(snapshot, before);
     expect(evicted.evicted).toBe(1);
-    expect(alice.companions[2]!.avatar_data_url).toBeNull();
-    expect(alice.companions[1]!.avatar_data_url).toBe(small);
+    expect(slots[1]!.avatar_data_url).toBeNull();
+    expect(slots[0]!.avatar_data_url).toBe(small);
     expect(evicted.bytes).toBeLessThan(before);
 
-    const remaining = Object.values(snapshot.personal_by_identity_id)
-      .flatMap((personal) => personal.companions)
-      .filter((companion) => companion.avatar_data_url !== null).length;
+    const remaining = allCompanions.filter(
+      (companion) => companion.avatar_data_url !== null,
+    ).length;
     const all = enforceSnapshotBudget(snapshot, 10);
     expect(all.evicted).toBe(remaining);
-    for (const companion of alice.companions) {
+    for (const companion of allCompanions) {
       expect(companion.avatar_data_url).toBeNull();
     }
 

@@ -26,7 +26,11 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
       flags.set(body.slice(0, eq), body.slice(eq + 1));
       continue;
     }
-    if (body === "json" || body === "help") {
+    if (
+      body === "json" ||
+      body === "help" ||
+      body === "allow-non-readonly-role"
+    ) {
       flags.set(body, true);
       continue;
     }
@@ -61,19 +65,23 @@ function usage(): string {
     "Команды:",
     "  generate --curated <file> [--out <file>] [--generated-at <ISO UTC>]",
     "           [--meetups-db <url>] [--auction-db <url>] [--identity-db <url>]",
-    "           [--telegram-token <token>]",
+    "           [--telegram-token <token>] [--expected-db-role <role>]",
+    "           [--allow-non-readonly-role]",
     "      Читает PostgreSQL только на чтение (default_transaction_read_only=on),",
     "      собирает и валидирует JSON v1; --out не задан — пишет в stdout.",
+    "      Роль соединения по умолчанию — ops_readonly; --expected-db-role",
+    "      меняет её, --allow-non-readonly-role отключает проверку роли.",
     "      URL баз по умолчанию из REWIND_MEETUPS_DATABASE_URL,",
     "      REWIND_AUCTION_DATABASE_URL, REWIND_IDENTITY_DATABASE_URL;",
     "      токен Telegram — REWIND_TELEGRAM_BOT_TOKEN.",
     "  matrix --snapshot <file> [--json]   (алиас: diagnose)",
     "      Обезличенная локальная диагностика: распределение 0/1/2+ по сходкам и",
     "      аукциону, список веток и оценка длительности по профилям.",
-    "  backfill-sql --input <file> [--out <file>]",
+    "  backfill-sql --input <file> [--out <file>] [--performed-by <uuid>]",
     "      Чистый генератор идемпотентного SQL тихой заливки meetup_attendees,",
     "      meetups.kind + meetup_events (dispatched_at = now()) и meetup_replica.",
-    "      Не подключается ни к какой БД; пишет в stdout или --out.",
+    "      --performed-by задаёт UUID администратора для performed_by (приоритет",
+    "      над полем JSON performed_by). Не подключается ни к какой БД.",
     "  help",
   ].join("\n");
 }
@@ -83,6 +91,18 @@ export type CliIo = {
   stderr: (text: string) => void;
   env?: NodeJS.ProcessEnv;
 };
+
+export async function emitGeneratedJson(
+  json: string,
+  outPath: string | undefined,
+  io: CliIo,
+): Promise<void> {
+  if (outPath === undefined) {
+    io.stdout(json);
+    return;
+  }
+  await writeFile(outPath, json, { encoding: "utf8", mode: 0o600 });
+}
 
 async function runGenerate(parsed: ParsedArgs, io: CliIo): Promise<void> {
   const env = io.env ?? process.env;
@@ -110,17 +130,26 @@ async function runGenerate(parsed: ParsedArgs, io: CliIo): Promise<void> {
   const { loadRawRewindData, withReadOnlyPg } = await import("./reader.js");
   const { generateSnapshot } = await import("./generator.js");
   const { createTelegramBotApiFetcher } = await import("./telegram.js");
-  const raw = await withReadOnlyPg(
-    { connectionString: meetupsUrl },
-    (meetups) =>
-      withReadOnlyPg({ connectionString: auctionUrl }, (auction) =>
-        withReadOnlyPg({ connectionString: identityUrl }, (identity) =>
-          loadRawRewindData(
-            { meetups, auction, identity },
-            { year: config.year, auctionId: config.auction_id },
-          ),
+  const allowNonReadonlyRole =
+    parsed.flags.get("allow-non-readonly-role") === true;
+  if (parsed.flags.get("expected-db-role") === true) {
+    throw new Error("не задано значение --expected-db-role");
+  }
+  const configuredRole = flagValue(parsed, "expected-db-role");
+  const expectedRole = allowNonReadonlyRole ? null : configuredRole;
+  const pgConfig = (connectionString: string) => ({
+    connectionString,
+    ...(expectedRole === undefined ? {} : { expectedRole }),
+  });
+  const raw = await withReadOnlyPg(pgConfig(meetupsUrl), (meetups) =>
+    withReadOnlyPg(pgConfig(auctionUrl), (auction) =>
+      withReadOnlyPg(pgConfig(identityUrl), (identity) =>
+        loadRawRewindData(
+          { meetups, auction, identity },
+          { year: config.year, auctionId: config.auction_id },
         ),
       ),
+    ),
   );
   const fetcher = token === "" ? undefined : createTelegramBotApiFetcher(token);
   const generatedAt = flagValue(parsed, "generated-at");
@@ -131,11 +160,7 @@ async function runGenerate(parsed: ParsedArgs, io: CliIo): Promise<void> {
     ...(fetcher === undefined ? {} : { fetcher }),
   });
   const outPath = flagValue(parsed, "out");
-  if (outPath === undefined) {
-    io.stdout(`${result.json}\n`);
-  } else {
-    await writeFile(outPath, `${result.json}\n`, "utf8");
-  }
+  await emitGeneratedJson(result.json, outPath, io);
   io.stderr(
     `rewind: снимок ${result.bytes} байт, профилей ${Object.keys(result.snapshot.personal_by_identity_id).length}, вытеснено аватаров ${result.evictedAvatars}\n`,
   );
@@ -164,13 +189,20 @@ async function runBackfillSql(parsed: ParsedArgs, io: CliIo): Promise<void> {
   if (inputPath === undefined || inputPath === "") {
     throw new Error("не задан --input <file>");
   }
-  const input = parseBackfillInput(await readFile(inputPath, "utf8"));
+  if (parsed.flags.get("performed-by") === true) {
+    throw new Error("не задано значение --performed-by");
+  }
+  const performedBy = flagValue(parsed, "performed-by");
+  const input = parseBackfillInput(
+    await readFile(inputPath, "utf8"),
+    performedBy === undefined ? {} : { performedBy },
+  );
   const sql = generateBackfillSql(input);
   const outPath = flagValue(parsed, "out");
   if (outPath === undefined) {
     io.stdout(sql);
   } else {
-    await writeFile(outPath, sql, "utf8");
+    await writeFile(outPath, sql, { encoding: "utf8", mode: 0o600 });
   }
 }
 

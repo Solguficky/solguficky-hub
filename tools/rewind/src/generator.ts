@@ -1,6 +1,7 @@
 import { buildSnapshot } from "./compute.js";
 import {
   defaultTotalBudgetBytes,
+  isoTimestampPattern,
   maxAvatarBytes,
   parseSnapshot,
   serializeSnapshot,
@@ -34,6 +35,14 @@ export async function generateSnapshot(
 ): Promise<GenerateResult> {
   const { raw, config } = options;
   const generatedAt = options.generated_at ?? new Date().toISOString();
+  if (
+    !isoTimestampPattern.test(generatedAt) ||
+    Number.isNaN(Date.parse(generatedAt))
+  ) {
+    throw new Error(
+      "generated_at: нужна непустая строка ISO-8601 UTC, например 2026-12-30T21:00:00Z",
+    );
+  }
   const profiles = await resolveDisplayNames(raw.identities, {
     ...(options.fetcher === undefined ? {} : { fetcher: options.fetcher }),
     overrides: config.display_name_overrides ?? {},

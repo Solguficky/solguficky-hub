@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assertReadOnlySql,
+  defaultReadOnlyRole,
   guardReadOnlyExecutor,
   loadRawRewindData,
   parseRaffleJournal,
@@ -11,6 +12,7 @@ import {
   type RewindSources,
   raffleWinnerTicket,
   readerQueries,
+  verifyReadOnlyRole,
 } from "../src/reader.js";
 
 describe("read-only guard чтения PostgreSQL", () => {
@@ -313,6 +315,23 @@ describe("read-only guard чтения PostgreSQL", () => {
     expect(
       calls.every((call) => /^(SELECT|WITH)\b/i.test(call.sql.trim())),
     ).toBe(true);
+  });
+
+  it("проверяет роль соединения: по умолчанию ops_readonly, null отключает проверку", () => {
+    expect(defaultReadOnlyRole).toBe("ops_readonly");
+    expect(() => verifyReadOnlyRole("ops_readonly")).not.toThrow();
+    expect(() => verifyReadOnlyRole("ops_readonly", undefined)).not.toThrow();
+    expect(() =>
+      verifyReadOnlyRole("custom_role", "custom_role"),
+    ).not.toThrow();
+    expect(() => verifyReadOnlyRole("postgres", null)).not.toThrow();
+    expect(() => verifyReadOnlyRole("postgres")).toThrow(
+      ReadOnlyViolationError,
+    );
+    expect(() => verifyReadOnlyRole("postgres", "custom_role")).toThrow(
+      ReadOnlyViolationError,
+    );
+    expect(() => verifyReadOnlyRole("")).toThrow(ReadOnlyViolationError);
   });
 });
 

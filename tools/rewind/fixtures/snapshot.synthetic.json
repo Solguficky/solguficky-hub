@@ -577,18 +577,6 @@
           "initials": "Б",
           "shared_meetups": 6,
           "avatar_data_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-        },
-        {
-          "display_name": "Зоя",
-          "initials": "З",
-          "shared_meetups": 2,
-          "avatar_data_url": null
-        },
-        {
-          "display_name": "Ира",
-          "initials": "И",
-          "shared_meetups": 2,
-          "avatar_data_url": null
         }
       ],
       "memories": {
@@ -785,18 +773,6 @@
           "display_name": "Алиса",
           "initials": "А",
           "shared_meetups": 6,
-          "avatar_data_url": null
-        },
-        {
-          "display_name": "Зоя",
-          "initials": "З",
-          "shared_meetups": 2,
-          "avatar_data_url": null
-        },
-        {
-          "display_name": "Ира",
-          "initials": "И",
-          "shared_meetups": 2,
           "avatar_data_url": null
         }
       ],

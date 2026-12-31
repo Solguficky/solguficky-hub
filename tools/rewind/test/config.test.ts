@@ -101,6 +101,74 @@ describe("курируемый конфиг 2026", () => {
     ).toContain("avatars");
   });
 
+  it("запрещает отрицательные и дробные счётчики, @ и «Безмолвного пациента» в cover/типажах", async () => {
+    const base = JSON.parse(
+      await readFile(exampleConfigPath, "utf8"),
+    ) as Record<string, unknown>;
+    const facts = structuredClone(base["curated_facts"]) as Record<
+      string,
+      unknown
+    >;
+    const highlights = facts["highlights"] as Record<string, unknown>;
+    const cinema = highlights["cinema"] as Record<string, unknown>;
+    const negativeFacts = structuredClone(facts);
+    (
+      (negativeFacts["highlights"] as Record<string, unknown>)[
+        "cinema"
+      ] as Record<string, unknown>
+    )["total_films"] = -1;
+    const fractionalFacts = structuredClone(facts);
+    (
+      (fractionalFacts["highlights"] as Record<string, unknown>)[
+        "cinema"
+      ] as Record<string, unknown>
+    )["total_films"] = 1.5;
+    expect(cinema["total_films"]).toBe(24);
+
+    const parse = (patch: Record<string, unknown>) => {
+      let caught: ConfigError | undefined;
+      try {
+        parseCuratedConfig(JSON.stringify({ ...base, ...patch }));
+      } catch (cause) {
+        caught = cause as ConfigError;
+      }
+      expect(caught).toBeInstanceOf(ConfigError);
+      return caught!.problems.join("\n");
+    };
+    expect(parse({ curated_facts: negativeFacts })).toContain(
+      "неотрицательное число",
+    );
+    expect(parse({ curated_facts: fractionalFacts })).toContain("целое число");
+    expect(
+      parse({
+        curated_facts: { ...facts, cover_working_title: "@nick" },
+      }),
+    ).toContain("без @username");
+    expect(
+      parse({
+        curated_facts: {
+          ...facts,
+          cover_working_title: "Безмолвный пациент: итоги",
+        },
+      }),
+    ).toContain("Безмолвного пациента");
+    const overrides = structuredClone(base["archetype_overrides"]) as Record<
+      string,
+      Record<string, string>
+    >;
+    const firstKey = Object.keys(overrides)[0]!;
+    const badTitle = structuredClone(overrides);
+    badTitle[firstKey]!["title"] = "Типаж @nick";
+    expect(parse({ archetype_overrides: badTitle })).toContain(
+      "title и subtitle без @username",
+    );
+    const badSubtitle = structuredClone(overrides);
+    badSubtitle[firstKey]!["subtitle"] = "Подпись @nick";
+    expect(parse({ archetype_overrides: badSubtitle })).toContain(
+      "title и subtitle без @username",
+    );
+  });
+
   it("CLI generate без адресов БД отказывает до подключения, help печатает команды", async () => {
     const err: string[] = [];
     const out: string[] = [];
@@ -119,6 +187,9 @@ describe("курируемый конфиг 2026", () => {
     expect(helpCode).toBe(0);
     expect(out.join("")).toContain("backfill-sql");
     expect(out.join("")).toContain("matrix");
+    expect(out.join("")).toContain("--expected-db-role");
+    expect(out.join("")).toContain("--allow-non-readonly-role");
+    expect(out.join("")).toContain("--performed-by");
     const unknown = await runCli(["nope"], {
       stdout: (text) => out.push(text),
       stderr: (text) => err.push(text),
