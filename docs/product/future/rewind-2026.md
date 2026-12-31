@@ -125,7 +125,7 @@
 | 12 | `2026-06-21` | Сходка 21.06 | *(без категории)* | `""` | `guest_visit`, `informal` |
 | 13 | `2026-07-18` | Коттедж | Сезонная сходка | `seasonal` | `seasonal`, `summer`, `cottage`, `outdoors`, `cinema` |
 | 14 | `2026-08-08` | Игровой квиз #2 | Квизы | `quiz` | `quiz`, `gaming_quiz` |
-| 15 | `2026-08-15` | Книжный клуб #2 («День опричника») | Книжный клуб | `book_club` | `books`, `oprichnik` |
+| 15 | `2026-08-15` | Книжный клуб #2 («День опричника») | Книжный клуб | `book_club` | `books` |
 | 16 | `2026-08-29` | Джаз #2 | Джазогуфики | `jazz` | `jazz`, `music`, `dress_code` |
 | 17 | `2026-09-05` | Лесогуфики | Выезды на природу | `outdoors` | `outdoors`, `forest` |
 | 18 | `2026-09-26` | Бархоппинг #2 (осень) | Бархоппинг | `barhopping` | `barhopping`, `bars_autumn` |
@@ -138,7 +138,8 @@
 
 ### 4.1. Личные метрики сходок и пороги (`К-1`, `К-2`)
 
-- **Число посещённых сходок (`attended_count`):** считается строго по привязанным строкам `meetup_attendees.identity_id` на неотменённых сходках 2026 года.
+- **Белый список сходок и посещений (общий для всех метрик и `community.meetups`):** генератор `PER-979` берёт сходки 2026 года и строки `meetup_attendees` только по согласованному белому списку ровно из `20` `meetup_id` в `curated`-конфиге (`meetup_annotations`) и при этом проверяет каждую сходку в БД `meetups` на `visibility = 'visible' AND lifecycle <> 'cancelled'`. При любом расхождении (ID из списка отсутствует в БД, скрыт или отменён; в БД есть сходка 2026 вне списка) сборка останавливается с ошибкой, а не пропускает строку молча.
+- **Число посещённых сходок (`attended_count`):** считается строго по привязанным строкам `meetup_attendees.identity_id` на сходках 2026 года из белого списка выше.
 - **Любимые форматы (`favorite_kinds`):** форматы `kind` (только непустые `slug`), упорядоченные по убыванию числа посещений; сходки с `kind = ""` в «любимый формат» не выводятся.
 - **Самый активный месяц (`peak_month`):** календарный месяц 2026 года с максимумом посещений (при ничьей — более ранний месяц, правило в `PER-979`: детерминированно `count DESC, month ASC`; показывается только при `attended_count >= 2`).
 - **Число разных людей, с которыми пересекался лично (`unique_people_met`):** число уникальных других участников, присутствовавших вместе со зрителем хотя бы на одной общей сходке 2026 (учитываются как привязанные `identity_id`, так и уникальные `normalized_username` на тех же сходках, без раскрытия имён и без самого зрителя).
@@ -149,7 +150,10 @@
   - порог: **`>= 2` общих сходок** с этим человеком (только среди привязанных `identity_id`, без непривязанных ников);
   - максимум при ничьей: **до `2–3` человек** (`max 3`), детерминированная сортировка: `shared_meetups DESC, display_name ASC, identity_id ASC`;
   - поля: человеческое `display_name` (строго **без `@username`**), `initials` (детерминированный fallback 1–2 буквы), `shared_meetups`, опциональный inline `avatar_data_url` (`data:image/(webp|jpeg|png);base64,...`, жёсткий лимит **`<= 16 KiB`** на один аватар при общем бюджете снимка `< 1 MiB`);
-  - удаление субъекта по [RFC-009](../../rfcs/RFC-009-identity-access-data-retention.md): при стирании человека или его «Я не был» снимок пересобирается целиком (удаляется как собственная запись, так и упоминания человека в чужих `companions`), внешний `Secret` перезаписывается, и под `mini-app` перекатывается по новой `rewind_snapshot_revision`.
+  - пересборка снимка различает два случая:
+    - **стирание субъекта по [RFC-009](../../rfcs/RFC-009-identity-access-data-retention.md):** удаляется вся запись `personal_by_identity_id[identity_id]` и упоминания человека в чужих `companions`;
+    - **отзыв «Я не был» по [ADR-088](../../decisions/ADR-088-meetup-attendance.md):** пересчитываются посещения, условные воспоминания, типаж и `companions` без этой одной сходки, при этом остальные сходки и блок аукциона сохраняются.
+    В обоих случаях снимок пересобирается целиком, внешний `Secret` перезаписывается, и под `mini-app` перекатывается по новой `rewind_snapshot_revision`.
 
 ### 4.2. Личный аукцион и креаторы (`К-3`)
 
@@ -159,8 +163,8 @@
 |---|---|
 | Делал ставки (`bids_count > 0`), даже без покупок | Показать личные ставки; если есть покупки (`purchases_count > 0`) — добавить купленные лоты |
 | Создал хотя бы один лот (`creator != null`) | Показать его работы и благодарность креатору. В снимке хранятся **все 3 метрики** (`lots_count`, `sold_revenue_rub` строго по итоговым ценам проданных работ без суммирования ставок, `bids_count` на его лоты); UI показывает выбранный в монтажной [PER-977](https://linear.app/anticnvm/issue/per-977) набор |
-| Есть успешные прогнозы (`predictions_guessed > 0`), победа/билет розыгрыша или собранный сет | Показать успехи (включая номинацию «Пророк Аукциона» и собранные сеты) |
-| **Только** неудачные прогнозы (`bids_count = 0`, `purchases_count = 0`, `creator = null`, `raffle_won = false`, `lot_sets_collected = []`, `predictions_guessed = 0`) | **Скрыть личный блок аукциона целиком** (`personal.auction = null`). Если есть другие роли — сохранить их и опустить неудачные прогнозы |
+| Есть успешные прогнозы (`predictions_guessed > 0`), билет розыгрыша (`raffle != null`, даже невыигравший), победа в розыгрыше или собранный сет | Показать успехи (включая номинацию «Пророк Аукциона» и собранные сеты) |
+| **Только** неудачные прогнозы (`bids_count = 0`, `purchases_count = 0`, `creator = null`, `raffle = null`, `lot_sets_collected = []`, `predictions_guessed = 0`) | **Скрыть личный блок аукциона целиком** (`personal.auction = null`). Если есть другие роли — сохранить их и опустить неудачные прогнозы |
 | Не участвовал в аукционе | Только общие итоги аукциона (`personal.auction = null`) |
 
 Для фото лотов в снимке предусмотрено опциональное поле `image_asset` — относительный локальный путь вида `/app/rewind/assets/<slug>.<ext>`, совместимый с CSP `img-src 'self' data:`. Сами файлы ассетов добавляются в сборку образа при финальной вёрстке, если фото лотов останутся в монтажной [PER-977](https://linear.app/anticnvm/issue/per-977).
@@ -170,9 +174,9 @@
 | Сценарий (`edge_case`) | Поведение сторис и карточки `9:16` |
 |---|---|
 | `zero_activity` (`0` сходок, `0` аукциона) | Полная общая история года сообщества + тёплое персональное приглашение в 2027. Без неловких «0 сходок» и без ярлыка «наблюдатель». Полноценная карточка `9:16` «Сообщество 2026 + мой старт в 2027» |
-| `one_meetup` (`1` сходка, `0` аукциона) | Общая история + тёплый акцент на этой единственной встрече («Начало положено»). Без блоков ритма, пикового месяца, серий и «любимых форматов» |
+| `one_meetup` (`1` сходка, с аукционом или без) | Общая история + тёплый акцент на этой единственной встрече («Начало положено»); если есть аукцион — дополнительно личный блок аукциона по таблице 4.2. Без блоков ритма, пикового месяца, серий и «любимых форматов»; тёплый типаж первой встречи сохраняется независимо от наличия `personal.auction` |
 | `auction_only` (`0` сходок, есть личный аукцион) | Общая история + личный блок аукциона по таблице 4.2 + тёплое приглашение на живые встречи 2027 |
-| `active` (`>= 1` сходка + аукцион или `>= 2` сходок) | Полный персональный маршрут со всеми подходящими условными и личными кадрами |
+| `active` (`>= 2` сходки, с аукционом или без) | Полный персональный маршрут со всеми подходящими условными и личными кадрами |
 | `personal = null` (вошёл после заморозки или без привязанных записей в снимке) | Поведение идентично `zero_activity`: полная общая история + тёплое приглашение в 2027 + карточка сообщества (без неловких нулей) |
 
 ---
@@ -186,7 +190,7 @@
 1. **Специальный типаж / manual override (`source = "override"`):** явное переопределение по `identity_id` в конфиге генератора [PER-979](https://linear.app/anticnvm/issue/per-979) (опционально к запуску, если у владельца будет время на ручную редактуру).
 2. **Тёплые fallback-типажи (`source = "fallback"`):**
    - `zero_activity` / `personal = null` — тёплый образ нового участника / старта в 2027 (без ярлыка «наблюдатель»);
-   - `one_meetup` — тёплый образ первой встречи («Начало положено»);
+   - `one_meetup` (`attended_count === 1`, в том числе при наличии `personal.auction`) — тёплый образ первой встречи («Начало положено»), независимо от аукциона;
    - `auction_only` — образ участника/креатора/мецената аукциона с приглашением на сходки.
 3. **Детерминированный 2-частный конструктор (`source = "generated"`):** `прилагательное (окраска)` + `существительное (роль)` + короткая подпись.
    - **Роль (существительное)** определяется доминирующим `kind` (а если все посещённые сходки с `kind = ""` — по тегам, например `dnd` → ролевик):
@@ -249,17 +253,19 @@
 
 Схема согласована с существующим валидатором `apps/hub-bot/src/mini-app/snapshot.ts` и CSP `apps/hub-bot/src/mini-app/shell.ts`.
 
-### 7.1. Конверт и инварианты валидатора (`snapshot.ts`)
+### 7.1. Конверт: проверки валидатора (`snapshot.ts`) и контрактные инварианты (`PER-979` / `PER-981`)
 
-| Правило | Требование |
-|---|---|
-| Разрешённые ключи верхнего уровня | Набор ровно из `schema_version`, `year`, `generated_at`, `community`, `personal_by_identity_id`; неизвестные ключи отклоняются при загрузке, обязательны `schema_version`, `community` и `personal_by_identity_id` (канонически генератор пишет все 5; при отсутствии `year`/`generated_at` валидатор подставляет `2026` и `""`) |
-| Версия и год | `schema_version === 1`, `year === 2026`, `generated_at` — строка ISO-8601 UTC |
-| Ответ `GET /app/api/rewind/2026` | Сервер заменяет карту `personal_by_identity_id` на `personal: PersonalSnapshot \| null` одного авторизованного `identity_id` |
-| Лимит размера файла | Строго `< 1 MiB` (`< 1 048 576` байт UTF-8); файл `>= 1 MiB` отклоняется `loadSnapshot` / `parseSnapshot` |
-| Запрет ключей на любой глубине | Ключи `personal_by_identity_id` и `personal_by_username` **рекурсивно запрещены** внутри `community` и внутри каждой записи `personal_by_identity_id[id]` |
-| `avatar_data_url` (`К-1`) | Опциональная строка `^data:image/(webp\|jpeg\|png);base64,[A-Za-z0-9+/=]+$`, строго `<= 16 384` байт UTF-8 (`<= 16 KiB`) на один аватар; допустимо `null`. Совместимо с CSP `img-src 'self' data:`. Генератор контролирует суммарный размер файла `< 1 MiB` (при нехватке бюджета сжимает или обнуляет аватары с fallback на `initials`) |
-| `image_asset` (`К-3`) | Опциональная строка `^/app/rewind/assets/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*\.(webp\|png\|jpe?g\|svg)$`: каждый сегмент пути начинается с `[a-z0-9]`, поэтому сегменты `..` и скрытые исключены; внешние URL запрещены, допустимо `null`. Совместимо с CSP `img-src 'self' data:`. Раздача каталога `/app/rewind/assets/` добавляется в `server.ts` и `Containerfile` при реализации UI ([PER-981](https://linear.app/anticnvm/issue/per-981)) |
+| Правило | Требование | Где проверяется |
+|---|---|---|
+| Разрешённые ключи верхнего уровня | Набор ровно из `schema_version`, `year`, `generated_at`, `community`, `personal_by_identity_id`; неизвестные ключи отклоняются при загрузке, обязательны `schema_version`, `community` и `personal_by_identity_id` (при отсутствии `year`/`generated_at` валидатор подставляет `2026` и `""`) | Фактическая проверка `parseSnapshot` в `snapshot.ts`; канонически генератор `PER-979` пишет все 5 ключей |
+| Версия | `schema_version === 1` | Фактическая проверка `parseSnapshot` в `snapshot.ts` |
+| Год | `year === 2026` (целое положительное число) | Фактическая проверка `parseSnapshot` в `snapshot.ts` |
+| `generated_at` | Строка; канонически — ISO-8601 UTC | Тип `typeof generated_at === "string"` проверяет `parseSnapshot`; формат ISO-8601 UTC — контрактный инвариант генератора `PER-979` и клиента `PER-981` (валидатор формат не проверяет) |
+| Ответ `GET /app/api/rewind/2026` | Сервер заменяет карту `personal_by_identity_id` на `personal: PersonalSnapshot \| null` одного авторизованного `identity_id` | `snapshotResponseFor` и HTTP-граница `server.ts` |
+| Лимит размера файла | Строго `< 1 MiB` (`< 1 048 576` байт UTF-8); файл `>= 1 MiB` отклоняется | Фактическая проверка `loadSnapshot` (по `stat.size`) и `parseSnapshot` (`Buffer.byteLength`) в `snapshot.ts` |
+| Запрет ключей на любой глубине | Ключи `personal_by_identity_id` и `personal_by_username` **рекурсивно запрещены** внутри `community` и внутри каждой записи `personal_by_identity_id[id]` | Фактическая проверка `containsForbiddenNestedKey` в `snapshot.ts` |
+| `avatar_data_url` (`К-1`) | Опциональная строка `^data:image/(webp\|jpeg\|png);base64,[A-Za-z0-9+/=]+$`, строго `<= 16 384` байт UTF-8 (`<= 16 KiB`) на один аватар; допустимо `null`. Совместимо с CSP `img-src 'self' data:`. Генератор контролирует суммарный размер файла `< 1 MiB` (при нехватке бюджета сжимает или обнуляет аватары с fallback на `initials`) | Контрактный инвариант генератора `PER-979` (валидатор `snapshot.ts` формат и лимит `avatar_data_url` не проверяет); потребление — клиент `PER-981` |
+| `image_asset` (`К-3`) | Опциональная строка `^/app/rewind/assets/(?:[a-z0-9][a-z0-9._-]*/)*[a-z0-9][a-z0-9._-]*\.(webp\|png\|jpe?g\|svg)$`: каждый сегмент пути начинается с `[a-z0-9]`, поэтому сегменты `..` и скрытые исключены; внешние URL запрещены, допустимо `null`. Совместимо с CSP `img-src 'self' data:` | Контрактный инвариант генератора `PER-979` и клиента `PER-981` (валидатор `snapshot.ts` путь не проверяет); раздача каталога `/app/rewind/assets/` добавляется в `server.ts` и `Containerfile` при реализации UI ([PER-981](https://linear.app/anticnvm/issue/per-981)) |
 
 ### 7.2. Структура `community`
 
@@ -417,7 +423,7 @@ type PersonalSnapshot = {
       label: string;
       total_in_year: number;
     }>;                              // только kind с total_in_year >= 2 (К-2)
-    single_meetup_highlight: {       // заполнено только при edge_case === "one_meetup"
+    single_meetup_highlight: {       // заполнено при attended_count === 1 независимо от personal.auction
       meetup_id: string;
       date: string;
       title: string;
@@ -433,7 +439,7 @@ type PersonalSnapshot = {
   }>;                                // 0..3 элемента (детерминированная сортировка при ничьей)
   // Флаги условных воспоминаний (вычисляются генератором строго по attended_meetup_ids)
   memories: {
-    oprichnik_2026_08_15: boolean;   // true только при посещении 2026-08-15 (К-6)
+    oprichnik_2026_08_15: boolean;   // true только при посещении сходки 2026-08-15 по meetup_id (не по тегу, К-6)
     halloween_2026_10_31: boolean;   // true только при посещении Хэллоуина (не стрима)
     jazz_visits_count: 0 | 1 | 2;    // "Оба раза с тобой" только при === 2
     dnd_2026_02_28: boolean;
@@ -523,11 +529,11 @@ type PersonalSnapshot = {
 year: 2026
 frozen_at: "2026-12-30"
 auction_id: "<uuidv5>"
-meetup_annotations:
+meetup_annotations:                 # белый список ровно из 20 meetup_id (раздел 4.1)
   "<meetup_id>":
     kind_slug: "book_club"           # "" для 4 разовых сходок
     kind_label: "Книжный клуб"
-    tags: ["books", "oprichnik"]
+    tags: ["books"]
     public_title_override: null      # для 2026-04-05: "Книжный клуб #1"
 lot_creators:
   "<lot_id>": "<creator_identity_id>"
@@ -608,7 +614,7 @@ curated_facts:                       # не-БД факты: Тайный Сан
           "title": "Книжный клуб #2",
           "kind_slug": "book_club",
           "kind_label": "Книжный клуб",
-          "tags": ["books", "oprichnik"],
+          "tags": ["books"],
           "attendees_count": 8
         }
       ]
@@ -815,16 +821,16 @@ curated_facts:                       # не-БД факты: Тайный Сан
 
 | Сущность Rewind | Источник истины | Точные таблицы и колонки БД (миграции) | Связь с `identity_id` и особенности маппинга |
 |---|---|---|---|
-| Сходки 2026, даты, `kind` | БД `meetups` | `meetups`: `id`, `title`, `venue`, `kind` (`TEXT NOT NULL DEFAULT ''`), `lifecycle` (`planned\|held\|cancelled`), `visibility` (`hidden\|visible`), `version`, `schedule_start_date` (`001`, `003`, `011`) | Для Rewind берутся сходки 2026 с `lifecycle <> 'cancelled'`. Колонка `kind` требует тихой проливки (раздел 8.3); слой `tags` и `public_title_override` живут в `curated`-конфиге `PER-979` |
-| Посещения сходок | БД `meetups` | `meetup_attendees`: `id`, `meetup_id`, `identity_id`, `normalized_username`, `added_by`, `added_at`, `claimed_at`, `claim_token`, `claim_acknowledged_at`; `meetup_attendance_declines`: `(meetup_id, identity_id, declined_at)` (`012_meetup_attendance.sql`) | `CHECK ((identity_id IS NOT NULL) <> (normalized_username IS NOT NULL))`. В личные записи `personal_by_identity_id` попадают **только** строки с `identity_id IS NOT NULL` (запрет `personal_by_username` по [ADR-090](../../decisions/ADR-090-mini-app-architecture-and-shared-public-entry.md)). Строки с `normalized_username` учитываются только в общем числе пришедших (`attendees_count`) и обезличенном `unique_people_met` |
+| Сходки 2026, даты, `kind` | БД `meetups` | `meetups`: `id`, `title`, `venue`, `kind` (`TEXT NOT NULL DEFAULT ''`), `lifecycle` (`planned\|held\|cancelled`), `visibility` (`hidden\|visible`), `version`, `schedule_start_date` (`001`, `003`, `011`) | Для Rewind берутся только сходки 2026 из согласованного белого списка `20` `meetup_id` в `curated`-конфиге (`meetup_annotations`) с проверкой `visibility = 'visible' AND lifecycle <> 'cancelled'`; любой ID из списка, скрытый, отменённый или отсутствующий в БД, а также сходка 2026 вне списка останавливают сборку `PER-979` с ошибкой (раздел 4.1). Колонка `kind` требует тихой проливки (раздел 8.3); слой `tags` и `public_title_override` живут в `curated`-конфиге `PER-979` |
+| Посещения сходок | БД `meetups` | `meetup_attendees`: `id`, `meetup_id`, `identity_id`, `normalized_username`, `added_by`, `added_at`, `claimed_at`, `claim_token`, `claim_acknowledged_at`; `meetup_attendance_declines`: `(meetup_id, identity_id, declined_at)` (`012_meetup_attendance.sql`) | Выборка `meetup_attendees` ограничена теми же `20` `meetup_id` белого списка из `meetup_annotations` и проверкой `visibility = 'visible' AND lifecycle <> 'cancelled'` (раздел 4.1). `CHECK ((identity_id IS NOT NULL) <> (normalized_username IS NOT NULL))`. В личные записи `personal_by_identity_id` попадают **только** строки с `identity_id IS NOT NULL` (запрет `personal_by_username` по [ADR-090](../../decisions/ADR-090-mini-app-architecture-and-shared-public-entry.md)). Строки с `normalized_username` учитываются только в общем числе пришедших (`attendees_count`) и обезличенном `unique_people_met` |
 | Профили и допуск `access_hub` | БД `identity` | `profiles`: `id` (UUIDv7), `telegram_user_id` (`BIGINT UNIQUE`), `username` (`TEXT`, nullable, без уникальности), `blocked`; `identity_circles`, `identity_presets`, `identity_rights` + SQL-функция `identity_access_rights(p.id)` (`001`, `004`, `014`, `017`, `020`) | Активный состав для генератора: `NOT p.blocked AND 'access_hub' = ANY (identity_access_rights(p.id))` (то же условие, что в `CheckHubAccess`, `apps/identity/internal/server/check_hub_access.go:17-20`) |
-| Непогашенные белые ники | БД `identity` | `allowed_usernames`: `normalized_username`, `grants_circle`, `used_at`, `used_by`, `removed_at` (`006`, `010`, `014`, `017`) | Непогашенные записи (`used_at IS NULL AND removed_at IS NULL`) не имеют `identity_id` и не связаны FK с `profiles`/`meetup_attendees`. До первого входа в бот (`ResolveIdentity` гасит запись + `ClaimPendingAttendance` переводит видимые строки `meetup_attendees` на `identity_id`) и пересборки снимка участник получает `{ community, personal: null }` |
+| Непогашенные белые ники | БД `identity` | `allowed_usernames`: `normalized_username`, `grants_circle`, `used_at`, `used_by`, `removed_at` (`006`, `010`, `014`, `017`) | Непогашенные записи (`used_at IS NULL AND removed_at IS NULL`) не имеют `identity_id` и не связаны FK с `profiles`/`meetup_attendees`. До первого входа в бот (`ResolveIdentity` ещё не погасил `allowed_usernames`) неизвестный `telegram_user_id` получает от `mini-app` `403 Forbidden` без `community` (`server.ts:272-279`). Ответ `{ community, personal: null }` отдаётся только после допуска `access_hub`, если у `identity_id` ещё нет записи в снимке (до пересборки). После первого входа `ResolveIdentity` гасит запись, а `ClaimPendingAttendance` переводит видимые строки `meetup_attendees` на `identity_id` |
 | Имя `display_name` и аватары (`К-1`) | **Нет в БД сервисов** → Telegram Bot API + ручной конфиг | `profiles` хранит только `username` (`@ник`); `identity_applications.first_name` стирается при решении заявки (`011_source_channels.sql:50-52`); аватаров нет ни в одной БД репозитория | Генератор `PER-979` получает человеческое `display_name` (строго без `@username`) и опциональный аватар через Telegram Bot API (`getChat` / `getUserProfilePhotos` + `getFile` по `profiles.telegram_user_id`, сжатие до `<= 16 KiB` WebP/JPEG data URL) с возможностью ручного `display_name_overrides` и детерминированным fallback на `initials` |
-| Аукцион, лоты, финал | БД `auction` | `auction_view` (`auction_id`, `meetup_id`, `status`, `state jsonb`), `auction_lot` (`auction_id`, `lot_id`), `auction_lineup` (`auction_id`, `lot_id`, `position`), `lot_view` (`lot_id`, `auction_id`, `state jsonb`), `lot_catalog` (`title`, `description`, `image bytea`), `lot_photo` (`content bytea`, `media_type`) (`V2`, `V5`, `V7`, `V8`, `V12`, `V18`, `V19`) | В `lot_view.state` при `kind = 'Sold'` лежат `sold.winner` (`= identity_id`) и `sold.price`. Изображения лотов хранятся в БД как `bytea` (URL/файлов на диске нет) — при необходимости `PER-979` экспортирует их в `/app/rewind/assets/...` |
+| Аукцион, лоты, финал | БД `auction` | `auction_view` (`auction_id`, `meetup_id`, `status`, `state jsonb`), `auction_lot` (`auction_id`, `lot_id`), `auction_lineup` (`auction_id`, `lot_id`, `position`), `lot_view` (`lot_id`, `auction_id`, `state jsonb`), `lot_catalog` (`title`, `description`, `image bytea`), `lot_photo` (`content bytea`, `media_type`) (`V2`, `V5`, `V7`, `V8`, `V12`, `V18`, `V19`) | JSONB-колонка `lot_view.state` хранит сериализованный `StoredLot` (`sequence`, `state`, `auction`, `seen`), поэтому поля лежат во вложенном объекте `state`: `state.kind = 'Sold'`, `state.sold.winner` (`= identity_id`) и `state.sold.price.minorUnits` (целые минорные единицы, `/ 100` для рублей); в SQL от колонки `state` это `state->'state'->>'kind'`, `state->'state'->'sold'->>'winner'` и `state->'state'->'sold'->'price'->>'minorUnits'`. Изображения лотов хранятся в БД как `bytea` (URL/файлов на диске нет) — при необходимости `PER-979` экспортирует их в `/app/rewind/assets/...` |
 | Ставки (ручные, авто, зал `FLOOR`) | БД `auction` | `lot_bid`: `lot_id`, `sequence`, `bid_id`, `participant_id`, `minor_units`, `currency`, `origin` (`Manual\|Proxy`), `source` (`Bot\|Floor\|NULL`), `occurred_at`, `removed`; `lot_participant`: `(lot_id, participant_id, removed)` (`V5`, `V9`, `V15`, `V21`) | **`participant_id` всегда содержит `identity_id` участника**, включая ставки зала `source = 'Floor'` (`RequestMapping.scala:322-332`). Обязательно фильтровать `WHERE NOT removed` |
 | Покупки и счета | БД `auction` | `auction_invoice`: `invoice_id`, `auction_id`, `lot_id`, `winner_id`, `amount_minor`, `currency`, `status` (`AwaitingPayment\|Paid\|HandedOver\|Unredeemed`), `fulfillment`, `transferred` (`V17`, `V23`, `V24`, `V25`) | Связь по `winner_id` (`= identity_id`). Фильтровать `status <> 'Unredeemed'`. Итоговая цена в рублях = `amount_minor / 100` |
 | Прогнозы и номинации | БД `auction` | `auction_prediction` (`participant_id`, `round`, `nomination`, `lot_id`, `number`), `auction_result` (`participant_id`, `nomination`, `guessed`, `deviation`, `name`), `event_journal` (`persistence_id = 'results\|<auction_id>'`, событие `ResultsSettled`) (`V1`, `V13`, `V14`) | Личные итоги читаются прямо из `auction_result` по `participant_id = identity_id` (`WHERE guessed = true`). Сводные значения номинаций — из `event_journal` через `convert_from(event_payload, 'UTF8')::jsonb` (`jackson-json.compression.algorithm = off` в `application.conf:237`) |
-| Розыгрыш (`raffle`) | БД `auction` (**журнал / snapshot**) | `raffle_ticket` (`auction_id`, `number`, `display_name`, `erase_after` — **без `identity_id`**!); `event_journal` / `snapshot` (`persistence_id = 'raffle\|<auction_id>'`, `StoredPoolFixed.tickets`, `StoredRaffleDrawn`, `StoredWinnerAssigned`) (`V1`, `V10`, `RaffleJournal.scala:16-94`) | В `raffle_ticket` нет `identity_id`, а gRPC `GetRaffle` возвращает `my_ticket` только для одного `viewer`. Генератор `PER-979` читает билеты и победителя напрямую из `event_journal`/`snapshot` (`convert_from(..., 'UTF8')::jsonb`, `tickets[k - 1]` = `identity_id` билета `#k`) |
+| Розыгрыш (`raffle`) | БД `auction` (**журнал / snapshot**) | `raffle_ticket` (`auction_id`, `number`, `display_name`, `erase_after` — **без `identity_id`**!); `event_journal` / `snapshot` (`persistence_id = 'raffle\|<auction_id>'`: в snapshot `StoredRaffle.participants` — пул билетов, в событии `StoredPoolFixed.tickets`, а также `StoredRaffleDrawn` и `StoredWinnerAssigned`) (`V1`, `V10`, `RaffleJournal.scala:16-94`) | В `raffle_ticket` нет `identity_id`, а gRPC `GetRaffle` возвращает `my_ticket` только для одного `viewer`. Генератор `PER-979` читает билеты и победителя напрямую из `snapshot`, дочитывая поверх последнего `snapshot` события `event_journal` с `sequence_number > snapshot.sequence_number` (`convert_from(..., 'UTF8')::jsonb`; `participants[k - 1]` / `tickets[k - 1]` = `identity_id` билета `#k`). Номер победителя разделяется по режиму: ручной итог — `assigned.ticket` (`StoredWinnerAssigned.ticket`), автоматическая жеребьёвка — `Draw.winner(terms.seed, participants.size, drawn.randomness)` по `Raffle.scala:388` |
 | Сеты лотов | БД `auction` | `auction_lot_set`: `auction_id`, `lot_set_id`, `name`, `lot_ids uuid[]`, `settled`, `collector_id` (`V16`) | Прямая связь: `WHERE settled = true AND collector_id = identity_id` |
 | Креаторы (авторы) лотов (`К-3`) | **Нет в БД `auction` и контрактах** → ручной конфиг | В `lot_catalog`, `lot_view` и `contracts/proto/auction/` поля автора лота нет (подтверждено поиском по всему `apps/auction/`) | Ручной маппинг `lot_id -> creator_identity_id` в `curated`-конфиге `PER-979`; затем `lots_count`, `sold_revenue_rub` (из `lot_view`/`auction_invoice` проданных лотов) и `bids_count` (из `lot_bid WHERE NOT removed`) считаются автоматически |
 | Не-БД факты сообщества | Ручной `curated`-конфиг | Отсутствуют в БД сервисов | Тайный Санта (`9`), маршруты бархоппингов (`15` баров, `~7.6–10.9 км`), `24` фильма, `93` трека и жанры плейлистов, общие счётчики чата, лекторий/пироги Хэллоуина, D&D (`6 + ГМ`), команда квизов, донат-гол `60 000 ₽` |
@@ -840,32 +846,33 @@ curated_facts:                       # не-БД факты: Тайный Сан
 - **`meetup_attendees` ([ADR-088](../../decisions/ADR-088-meetup-attendance.md), `AttendanceStore.fs:1-3`):** таблицы `meetup_attendees` и `meetup_attendance_declines` живут **вне** неизменяемого журнала `meetup_events`, не порождают доменных событий и не публикуются в шину `MEETUPS_EVENTS`. Ни один сервис не подписан на изменения состава пришедших.
 - **`meetups.kind` (`ChangeMeetupAttributes.fs`, `MeetupStore.fs:189-260`, `DispatchStore.fs:62-85`):** отдельного RPC для `kind` нет; штатная правка идёт через `ChangeMeetupAttributes`, которая в одной транзакции обновляет `meetups` (`version = version + 1`) и пишет в `meetup_events` событие `meetup_changed` с `dispatched_at = NULL`.
 - **Потребители `MEETUPS_EVENTS` (`JetStreamTopology.cs:69-90`):**
-  1. `apps/notifications` (durable `notifications-meetups-events`, фильтр `events.meetups.>`): в `NotificationStore.AddForMeetupEvent` (`NotificationStore.cs:450-545`) любое событие `meetup_changed` сравнивается через `MeetupDiff.Between` по 8 полям (включая `Kind`). Если `Kind` изменился и сходка видимая (`visibility = 'visible'`), создаётся уведомление **`meetup_changed`** всем подписчикам из `meetup_subscription` (включая автоподписанных авторов и организаторов!), и бот шлёт в Telegram `Изменения в сходке / Изменилось: вид сходки`.
+  1. `apps/notifications` (durable `notifications-meetups-events`, фильтр `events.meetups.>`): в `NotificationStore.AddForMeetupEvent` (`NotificationStore.cs:450-545`) любое событие `meetup_changed` сравнивается через `MeetupDiff.Between` по 8 полям (включая `Kind`). Если `Kind` изменился и сходка видимая (`visibility = 'visible'`), создаётся уведомление **`meetup_changed`** подписчикам из `meetup_subscription` (включая автоподписанных авторов и организаторов), кроме самого исполнителя, заблокированных, лишённых `access_hub` и отключивших категорию `meetup_changed` (`NotificationStore.cs:54-71` — `SubscribersSql`, `NotificationStore.cs:1715` — `EnabledOf`), и бот шлёт в Telegram `Изменения в сходке / Изменилось: вид сходки`.
   2. `apps/auction` (durable `auction-meetups-events`): фильтр **строго** `events.meetups.meetup_cancelled`; события `meetup_changed` не получает.
   3. Прочие сервисы (`identity`, `achievements`, `hub-bot`, `mini-app`) на `MEETUPS_EVENTS` не подписаны.
 - **Триггеры неизменяемости `meetup_events` (`002_meetup_event_dispatch.sql`, `011_meetup_organizers.sql:29-43`):**
   - `meetup_events_record_immutable` (`MT001`) запрещает `UPDATE` канонических колонок (`dispatched_at` в список не входит); `meetup_events_row_undeletable` / `untruncatable` (`MT002`) запрещают `DELETE`/`TRUNCATE`.
-  - **`INSERT` новой строки с заранее заполненным `dispatched_at = now()` триггерами полностью разрешён.**
+  - **`INSERT` новой строки с заранее заполненным `dispatched_at = now()` триггерами технически разрешён, но противоречит норме [ADR-035](../../decisions/ADR-035-meetups-dispatch-mark-in-journal.md) (п. 28):** отметка `dispatched_at` ставится только после принятого для транспорта подтверждения публикации. Такой `INSERT` — обход нормы, а не штатный путь: он требует явного согласования исключения владельцем (либо штатной тихой публикации без уведомлений) в [PER-980](https://linear.app/anticnvm/issue/per-980); до решения применять его нельзя.
   - `OutboxDispatchWorker` выбирает очередь строго предикатом `WHERE dispatched_at IS NULL` (`DispatchStore.fs:67`, частичный индекс `meetup_events_pending_dispatch`), поэтому строка с непустым `dispatched_at` никогда не попадёт в NATS.
 
-#### Рекомендуемый безопасный алгоритм тихой заливки БД `meetups`
+#### Алгоритм тихой заливки БД `meetups` и его границы
 
 1. **Заливка ретро-посещений (`meetup_attendees`):**
-   - **Предпочтительно — через gRPC `AddMeetupAttendee`** (от имени администратора `manage_meetups`) с предварительным резолвом ников из таблицы админа в `identity` (`profiles` по `lower(username)`), чтобы известных активных `member` писать сразу как `identity_id` (`Bound`), а ещё не входивших в бот — как `normalized_username` (`Unbound`). Метод идемпотентен, уважает `meetup_attendance_declines`, не даёт записать на `Cancelled`, удаляет дубль `normalized_username` при привязке и берёт штатные advisory locks — и при этом **не порождает ни одного события и уведомления**.
-   - **Альтернатива — прямой SQL в `meetup_attendees`** (если нужно выставить `added_by = NULL`): обязан в транзакции проверить `lifecycle <> 'cancelled'`, `NOT EXISTS (... FROM meetup_attendance_declines ...)`, удалить совпадающий `normalized_username` при вставке `identity_id` и соблюдать `CHECK`-ограничения `012_meetup_attendance.sql` (`ON CONFLICT DO NOTHING`).
+   - **Единственный штатный путь — gRPC `AddMeetupAttendee`** (от имени администратора `manage_meetups`). Ник резолвится точным вызовом `IdentityService.SearchCommunityMembers` (`exact = true`), а не поиском по `profiles`: одиночный незаблокированный профиль круга `member` пишется сразу как `identity_id` (`Bound`), и в `AddMeetupAttendeeRequest.current_normalized_username` обязательно передаётся возвращённый ник (иначе совпавшая непривязанная строка не удалится); если профилей нет — пишется `normalized_username` (`Unbound`). Отказы [ADR-088](../../decisions/ADR-088-meetup-attendance.md) (`ADR-088:49-53`) обрабатываются без записи и уходят на ручной разбор: неоднозначность `>= 2` незаблокированных профилей, профиль вне круга `member` (включая гостя аукциона и ожидающего допуска) и заблокированный профиль. Метод идемпотентен, уважает `meetup_attendance_declines`, не даёт записать на `Cancelled`, удаляет дубль `normalized_username` при привязке и берёт штатные advisory locks — и при этом **не порождает ни одного события и уведомления**.
+   - **Прямой SQL в `meetup_attendees` не используется.** Если он всё же понадобится, он обязан строго до проверок `lifecycle`/`meetup_attendance_declines` и `INSERT`/`DELETE` воспроизводить тот же порядок блокировок, что `AttendanceStore.fs:587-638`: `lockSubjectShared` для `Bound` → `SELECT ... FROM meetups ... FOR SHARE` → `lockUsernamePair` → `lockPair`; без этого недопустима гонка с `DeclineOwnAttendance`, `CancelMeetup` и `ClaimPendingAttendance`.
 2. **Тихая заливка `meetups.kind` (строго НЕ через `ChangeMeetupAttributes` для видимых сходок!):**
    - **НЕ использовать `ChangeMeetupAttributes`** на `visibility = 'visible'`, иначе `Notifications` разошлёт подписчикам уведомления о правке вида сходки.
    - **НЕ делать голый `UPDATE meetups SET kind = ...` без `meetup_events`**, иначе нарушится инвариант Event Sourcing ([ADR-024](../../decisions/ADR-024-meetups-state-storage-with-domain-event-log.md)) и расхождение состояния с журналом.
-   - **Безопасный путь — одна транзакция SQL в БД `meetups` на каждую сходку (`WHERE kind IS DISTINCT FROM @new_kind AND lifecycle <> 'cancelled'`):**
+   - **Безопасный fallback по умолчанию (без нарушения ADR-035):** хранить `kind` только в `curated`-конфиге генератора [PER-979](https://linear.app/anticnvm/issue/per-979) (`meetup_annotations`) и не записывать его в `meetups` и `meetup_events`; снимок, метрики форматов и типажи строятся по конфигу.
+   - **Если владелец в [PER-980](https://linear.app/anticnvm/issue/per-980) явно согласует исключение из ADR-035 (или штатную тихую публикацию без уведомлений),** возможен путь одной транзакции SQL в БД `meetups` на каждую сходку (`WHERE kind IS DISTINCT FROM @new_kind AND lifecycle <> 'cancelled'`):
      1. `UPDATE meetups SET kind = @new_kind, version = version + 1 WHERE id = @id ... RETURNING ...` (получить все актуальные колонки и новую `version`);
      2. `INSERT INTO meetup_events (event_id, meetup_id, version, event_type, payload, performed_by, occurred_at, dispatched_at, request_id, material_id, person_id)` со значением `event_type = 'meetup_changed'`, `occurred_at = now()`, **`dispatched_at = now()`**, `request_id = NULL`, `material_id = NULL`, `person_id = NULL`, и полным каноническим JSON-снимком `payload` в формате `MeetupEventPayload.ofSnapshot` (`MeetupEventPayload.fs:101-162`, с обновлёнными `kind` и `version`, где `payload->>'version'` равен `meetup_events.version`, и **без** ключа `silent`).
-   - **Второй тихий шаг — синхронизация реплики в БД `notifications`:**
+   - **Синхронизация реплики в БД `notifications` (обязательная часть того же согласованного пути):** перед проливкой дождаться дренирования очереди `meetup_events WHERE dispatched_at IS NULL` и совпадения `meetup_replica.version = meetups.version`, а конкурентные правки сходок исключить блокировкой/оптимистичной проверкой версии до записи. Условие — строго равенство предыдущей версии:
      ```sql
      UPDATE meetup_replica
      SET kind = @new_kind, version = @new_version, applied_at = now()
-     WHERE meetup_id = @id AND version < @new_version;
+     WHERE meetup_id = @id AND version = @prev_version;  -- @prev_version = @new_version - 1
      ```
-     Триггеров на `meetup_replica` нет (`007_fact_replica.sql`); шаг предотвращает ложный аспект «Изменилось: вид сходки» в `MeetupDiff.Between`, если какую-то из этих сходок когда-либо отредактируют штатно позже.
+     После `UPDATE` проверять `rowcount = 1`; при `0` шаг не применён — перечитать версии и повторить проверку и шаг. Условие `version < @new_version` запрещено: оно перескакивает через ожидаемое событие более старой версии (например, правку `venue`), после чего `ReplicaStore.Apply` пометит его `Stale` и навсегда потеряет правку. Триггеров на `meetup_replica` нет (`007_fact_replica.sql`); шаг предотвращает ложный аспект «Изменилось: вид сходки» в `MeetupDiff.Between`, если какую-то из этих сходок когда-либо отредактируют штатно позже.
 
 ---
 
