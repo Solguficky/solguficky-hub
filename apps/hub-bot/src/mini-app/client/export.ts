@@ -1,8 +1,9 @@
-// Локальный экспорт PNG-карточки 9:16 (ADR-090 A5-А1 + Вариант А, PER-981):
-// Web Share API с файлом → скачивание blob через <a download> →
+// Локальный экспорт PNG-карточки 9:16 (ADR-090 A5-А1 + Вариант А, PER-981/978):
+// Web Share API с файлом → скачивание data: URL через <a download> →
 // Telegram.WebApp.downloadFile только при явном HTTPS URL → безопасная
 // подсказка для iOS/Android Telegram WebView. Никаких сетевых вызовов,
-// отправки картинки на сервер и публичных URL модуль не делает.
+// отправки картинки на сервер, публичных URL и временных URL-объектов модуль
+// не делает.
 export type ExportPlatform = "ios" | "android" | "desktop";
 
 export type ExportOutcome = {
@@ -39,8 +40,7 @@ export type ExportEnvironment = {
   navigator?: ShareNavigatorLike;
   document?: ExportDocumentLike | null;
   userAgent?: string;
-  createObjectUrl?: (blob: Blob) => string;
-  revokeObjectUrl?: (url: string) => void;
+  dataUrl?: string | null;
   telegramWebApp?: {
     downloadFile?: (params: { url: string; file_name: string }) => void;
   };
@@ -48,8 +48,9 @@ export type ExportEnvironment = {
   fileName?: string;
 };
 
-export const defaultShareCardFileName = "rewind-2026.png";
-export const shareCardTitle = "Солегуфики: итоги 2026";
+export const defaultShareCardFileName = "solegufiki-2026-our-year.png";
+export const myYearCardFileName = "solegufiki-2026-my-year.png";
+export const shareCardTitle = "Солегуфики: Распаковка 2026";
 
 export function detectExportPlatform(userAgent: string): ExportPlatform {
   const ua = userAgent.toLowerCase();
@@ -79,12 +80,26 @@ function isHttpsUrl(url: string | null | undefined): url is string {
   return typeof url === "string" && /^https:\/\//i.test(url);
 }
 
-function makeShareFile(blob: Blob, fileName: string): ShareFileLike {
-  return new File([blob], fileName, { type: "image/png" });
+function makeShareFile(content: Blob, fileName: string): ShareFileLike {
+  return new File([content], fileName, { type: "image/png" });
+}
+
+async function blobToDataUrl(content: Blob): Promise<string | null> {
+  try {
+    const bytes = new Uint8Array(await content.arrayBuffer());
+    let binary = "";
+    const chunk = 0x8000;
+    for (let index = 0; index < bytes.length; index += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+    }
+    return `data:${content.type || "image/png"};base64,${btoa(binary)}`;
+  } catch {
+    return null;
+  }
 }
 
 export async function exportShareCardPng(
-  blob: Blob,
+  content: Blob,
   env: ExportEnvironment = {},
 ): Promise<ExportOutcome> {
   const fileName = env.fileName ?? defaultShareCardFileName;
@@ -92,7 +107,7 @@ export async function exportShareCardPng(
 
   let file: File | null = null;
   try {
-    file = makeShareFile(blob, fileName);
+    file = makeShareFile(content, fileName);
   } catch {
     // Среда без конструктора File уходит в скачивание или подсказку.
   }
@@ -124,30 +139,27 @@ export async function exportShareCardPng(
 
   const anchor = env.document?.createElement("a") ?? null;
   if (anchor !== null) {
-    const createUrl =
-      env.createObjectUrl ?? ((value: Blob) => URL.createObjectURL(value));
-    const revokeUrl =
-      env.revokeObjectUrl ?? ((value: string) => URL.revokeObjectURL(value));
-    let url: string | null = null;
-    try {
-      url = createUrl(blob);
-      anchor.href = url;
-      anchor.download = fileName;
-      anchor.rel = "noopener";
-      env.document?.body?.appendChild(anchor);
-      anchor.click();
-      env.document?.body?.removeChild?.(anchor);
-      return {
-        method: "download",
-        fileName,
-        ...(platform === "desktop" ? {} : { hint: fallbackHintFor(platform) }),
-      };
-    } catch {
-      // Падение скачивания в WebView уходит в безопасный fallback ниже.
-    } finally {
-      if (url !== null) {
-        const pendingUrl = url;
-        setTimeout(() => revokeUrl(pendingUrl), 1000);
+    const href =
+      typeof env.dataUrl === "string" && env.dataUrl.startsWith("data:")
+        ? env.dataUrl
+        : await blobToDataUrl(content);
+    if (href !== null) {
+      try {
+        anchor.href = href;
+        anchor.download = fileName;
+        anchor.rel = "noopener";
+        env.document?.body?.appendChild(anchor);
+        anchor.click();
+        env.document?.body?.removeChild?.(anchor);
+        return {
+          method: "download",
+          fileName,
+          ...(platform === "desktop"
+            ? {}
+            : { hint: fallbackHintFor(platform) }),
+        };
+      } catch {
+        // Падение скачивания в WebView уходит в безопасный fallback ниже.
       }
     }
   }

@@ -44,13 +44,13 @@ describe("theme boundary", () => {
       name: "На бис",
       tokens: { ...baseDarkTheme.tokens, "--rw-accent": "#ff6b9d" },
       card: { ...baseDarkTheme.card, accent: "#ff6b9d" },
-      deck: { order: ["share_card", "cover"] },
+      deck: { order: ["final_cards", "cover"] },
     };
     applyTheme(root, custom);
 
     expect(properties.get("--rw-accent")).toBe("#ff6b9d");
     expect(root.dataset.rewindTheme).toBe("on-bis");
-    expect(custom.deck?.order).toEqual(["share_card", "cover"]);
+    expect(custom.deck?.order).toEqual(["final_cards", "cover"]);
   });
 
   it("registry resolves, overrides and extends renderers without engine edits", () => {

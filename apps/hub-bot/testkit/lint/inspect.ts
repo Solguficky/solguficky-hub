@@ -11,6 +11,7 @@ import {
   sectionLabels,
   sectionLines,
 } from "../../src/core/pictograms.js";
+import { rewindLabel } from "../../src/rewind.js";
 import type {
   Catalog,
   RuleName,
@@ -519,14 +520,19 @@ function checkRules(
       );
     if (current && button.style !== "primary")
       found.push(["style", "Текущая дата или время без primary"]);
+    // Решение владельца 31.12.2026: синий primary разрешён точечно сезонной
+    // web_app-кнопке Rewind; все остальные цветные кнопки по-прежнему запрещены.
+    const rewindButton =
+      button.web_app !== undefined && button.text === rewindLabel;
     if (
       button.style !== undefined &&
       !red &&
-      !(current && button.style === "primary")
+      !(current && button.style === "primary") &&
+      !(rewindButton && button.style === "primary")
     ) {
       found.push([
         "style",
-        `цвет ${button.style} у «${button.text}»: красится только «${confirmYesPrefix}…» необратимого подтверждения (danger)`,
+        `цвет ${button.style} у «${button.text}»: красится только «${confirmYesPrefix}…» необратимого подтверждения (danger) и сезонная кнопка Rewind (primary)`,
       ]);
     }
     const sign = strayPictogram(button.text, { screenId, kind: "button" });

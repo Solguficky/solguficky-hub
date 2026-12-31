@@ -7472,7 +7472,11 @@ describe("presentation adapter", () => {
       expect(sendMessageText(menuCall)).toContain("Итоги года:");
       expect(buttonLabels(menuCall)[0]).toBe("🎁 Распаковка 2026");
       expect(menuRows[0]).toEqual([
-        { text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } },
+        {
+          text: "🎁 Распаковка 2026",
+          web_app: { url: rewindUrl },
+          style: "primary",
+        },
       ]);
 
       await bot.handleUpdate(messageUpdate("/rewind"));
@@ -7496,7 +7500,13 @@ describe("presentation adapter", () => {
         "<b>🎁 Распаковка 2026</b>\n\nИтоги года: собрали главное за 2026 год сообщества — твои сходки, аукцион и рекорды.",
       );
       expect(rewindRows).toEqual([
-        [{ text: "🎁 Распаковка 2026", web_app: { url: rewindUrl } }],
+        [
+          {
+            text: "🎁 Распаковка 2026",
+            web_app: { url: rewindUrl },
+            style: "primary",
+          },
+        ],
         [{ text: "‹ Меню", callback_data: "v1:nav:start" }],
       ]);
     });

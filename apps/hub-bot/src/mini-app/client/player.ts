@@ -1,9 +1,13 @@
-import type { Slide } from "./deck.js";
+import {
+  barsInteractionId,
+  cinemaInteractionId,
+  portraitInteractionId,
+  type Slide,
+} from "./deck.js";
 import { type HapticPort, noopHaptics } from "./haptics.js";
 
-// Движок плеера сторис (PER-981, PER-951 §1.2): чистый TS без DOM —
-// привязка к DOM/Telegram живёт в `main.ts`, а таймер, навигация, паузы,
-// интерактивные слайды и жесты проверяются детерминированно в unit-тестах.
+// Движок плеера сторис (PER-981, PER-977, PER-978): неблокирующие
+// интерактивы, 2 такта внутри слайда, финал без таймера, 5 UX-правил.
 export type PauseReason = "hold" | "hidden" | "telegram_inactive" | "manual";
 
 export type StoryEvent =
@@ -14,9 +18,15 @@ export type StoryEvent =
       slide: Slide;
     }
   | { type: "progress"; index: number; progress: number[]; paused: boolean }
+  | { type: "beat"; index: number; beat: 0 | 1 }
   | { type: "completed" }
   | { type: "animation-skipped"; slideId: string }
-  | { type: "interaction-completed"; slideId: string; interactionId: string }
+  | {
+      type: "interaction-completed";
+      slideId: string;
+      interactionId: string;
+      auto?: boolean;
+    }
   | { type: "replayed" };
 
 export type StoryPlayerOptions = {
@@ -28,6 +38,8 @@ export type StoryPlayerOptions = {
   viewportWidth?: number;
   holdThresholdMs?: number;
   swipeThresholdPx?: number;
+  rouletteTitles?: readonly string[];
+  random?: () => number;
   now?: () => number;
   onEvent?: (event: StoryEvent) => void;
 };
@@ -43,6 +55,14 @@ const defaultHoldThresholdMs = 250;
 const defaultSwipeThresholdPx = 48;
 const defaultViewportWidth = 375;
 const moveTolerancePx = 10;
+
+// Пауза перед мягким раскрытием результата на автопоказе и минимальный
+// остаток кадра после ручного выбора (PER-977 §6).
+export const autoRevealMs: Readonly<Record<string, number>> = {
+  [barsInteractionId]: 2600,
+  [cinemaInteractionId]: 3400,
+  [portraitInteractionId]: 2600,
+};
 
 export type PointerRect = {
   left: number;
@@ -72,6 +92,8 @@ export class StoryPlayer {
   private readonly haptics: HapticPort;
   private readonly reducedMotion: boolean;
   private readonly completedInteractions: Set<string>;
+  private readonly rouletteTitles: readonly string[];
+  private readonly random: () => number;
   private viewportWidth: number;
   private readonly holdThresholdMs: number;
   private readonly swipeThresholdPx: number;
@@ -83,12 +105,18 @@ export class StoryPlayer {
   private elapsed = 0;
   private animationSkipped = false;
   private finished = false;
+  private beat: 0 | 1 = 0;
+  private barsAnswer: number | null = null;
+  private moviePick: string | null = null;
+  private portraitFlipped = false;
 
   constructor(options: StoryPlayerOptions) {
     this.slides = options.slides;
     this.haptics = options.haptics ?? noopHaptics;
     this.reducedMotion = options.reducedMotion === true;
     this.completedInteractions = new Set(options.completedInteractions ?? []);
+    this.rouletteTitles = options.rouletteTitles ?? [];
+    this.random = options.random ?? (() => Math.random());
     this.viewportWidth = options.viewportWidth ?? defaultViewportWidth;
     this.holdThresholdMs = options.holdThresholdMs ?? defaultHoldThresholdMs;
     this.swipeThresholdPx = options.swipeThresholdPx ?? defaultSwipeThresholdPx;
@@ -117,6 +145,10 @@ export class StoryPlayer {
     return this.elapsed;
   }
 
+  get currentBeat(): 0 | 1 {
+    return this.beat;
+  }
+
   get paused(): boolean {
     return this.pauseReasons.size > 0;
   }
@@ -127,6 +159,11 @@ export class StoryPlayer {
 
   get isFinished(): boolean {
     return this.finished;
+  }
+
+  get isTerminal(): boolean {
+    const slide = this.current;
+    return slide !== undefined && Math.max(0, slide.durationMs) === 0;
   }
 
   get animationDone(): boolean {
@@ -147,6 +184,24 @@ export class StoryPlayer {
     return [...this.completedInteractions];
   }
 
+  get currentBarsAnswer(): number | null {
+    if (this.barsAnswer !== null) return this.barsAnswer;
+    return this.completedInteractions.has(barsInteractionId) ? 15 : null;
+  }
+
+  get currentMoviePick(): string | null {
+    if (this.moviePick !== null) return this.moviePick;
+    if (!this.completedInteractions.has(cinemaInteractionId)) return null;
+    return this.rouletteTitles[0] ?? "Случайный фильм";
+  }
+
+  get currentPortraitFlipped(): boolean {
+    return (
+      this.portraitFlipped ||
+      this.completedInteractions.has(portraitInteractionId)
+    );
+  }
+
   setViewportWidth(width: number): void {
     if (Number.isFinite(width) && width > 0) {
       this.viewportWidth = width;
@@ -160,7 +215,7 @@ export class StoryPlayer {
       if (index < this.currentIndex) return 1;
       if (index > this.currentIndex) return 0;
       const duration = Math.max(0, slide.durationMs);
-      if (duration === 0) return this.elapsed >= 0 ? 1 : 0;
+      if (duration === 0) return 1;
       return clamp01(this.elapsed / duration);
     });
   }
@@ -170,18 +225,40 @@ export class StoryPlayer {
     if (this.pauseReasons.size > 0) return;
     const slide = this.current;
     if (slide === undefined) return;
-    // Интерактивный слайд не тикает, пока взаимодействие не завершено
-    // (PER-951 §1.2, правило 3).
-    if (this.interactionRequired) return;
+    const duration = Math.max(0, slide.durationMs);
+    // Финал без таймера: durationMs = 0 — кадр не перелистывается сам.
+    if (duration === 0) return;
     const delta = Number.isFinite(deltaMs) && deltaMs > 0 ? deltaMs : 0;
     if (delta === 0) return;
     this.elapsed += delta;
-    const duration = Math.max(0, slide.durationMs);
+    if (
+      slide.twoBeats === true &&
+      this.beat === 0 &&
+      this.elapsed >= duration / 2
+    ) {
+      this.beat = 1;
+      this.onEvent?.({
+        type: "beat",
+        index: this.currentIndex,
+        beat: this.beat,
+      });
+    }
+    this.autoRevealIfDue(slide, duration);
     if (this.elapsed >= duration) {
       this.moveTo(this.currentIndex + 1);
       return;
     }
     this.emitProgress();
+  }
+
+  private autoRevealIfDue(slide: Slide, duration: number): void {
+    const interaction = slide.interactive;
+    if (interaction === undefined) return;
+    if (this.completedInteractions.has(interaction.id)) return;
+    const revealAfter =
+      autoRevealMs[interaction.id] ?? Math.min(3000, duration * 0.5);
+    if (this.elapsed < revealAfter) return;
+    this.completeInteraction(interaction.id, true);
   }
 
   private emitProgress(): void {
@@ -211,6 +288,7 @@ export class StoryPlayer {
       this.finished = true;
       this.elapsed = 0;
       this.animationSkipped = false;
+      this.beat = 0;
       this.onEvent?.({
         type: "progress",
         index: this.currentIndex,
@@ -224,6 +302,7 @@ export class StoryPlayer {
     this.currentIndex = next;
     this.elapsed = 0;
     this.animationSkipped = false;
+    this.beat = 0;
     this.finished = false;
     this.haptics.impact("light");
     this.emitSlide(previous);
@@ -232,9 +311,7 @@ export class StoryPlayer {
   nextSlide(): void {
     if (this.slides.length === 0) return;
     if (this.finished) return;
-    // Обязательный интерактив нельзя перелистнуть ни таймером, ни жестом,
-    // пока взаимодействие не завершено; на повторе он уже завершён (правило 5).
-    if (this.interactionRequired) return;
+    if (this.isTerminal) return;
     this.moveTo(this.currentIndex + 1);
   }
 
@@ -243,6 +320,7 @@ export class StoryPlayer {
     if (this.currentIndex === 0) {
       this.elapsed = 0;
       this.animationSkipped = false;
+      this.beat = 0;
       this.emitProgress();
       return;
     }
@@ -261,10 +339,10 @@ export class StoryPlayer {
     return true;
   }
 
-  // Тап вправо/в центр: сначала мгновенно пропускает анимацию слайда
-  // (правило 4), и только следующий тап листает дальше.
+  // Тап вправо: пропускает анимацию, следующий тап листает (правило 4).
   tapNext(): void {
     if (this.finished || this.slides.length === 0) return;
+    if (this.isTerminal) return;
     if (!this.animationDone) {
       this.skipAnimation();
       return;
@@ -274,6 +352,129 @@ export class StoryPlayer {
 
   tapPrev(): void {
     this.prevSlide();
+  }
+
+  // Тап в центр: переключает 2-й такт либо пропускает анимацию/листает.
+  tapCenter(): void {
+    if (this.finished || this.slides.length === 0) return;
+    const slide = this.current;
+    if (slide === undefined) return;
+    if (slide.twoBeats === true) {
+      this.toggleBeat();
+      return;
+    }
+    this.tapNext();
+  }
+
+  toggleBeat(): void {
+    const slide = this.current;
+    if (slide === undefined || slide.twoBeats !== true) return;
+    if (this.isTerminal) return;
+    const duration = Math.max(0, slide.durationMs);
+    if (this.beat === 0) {
+      this.beat = 1;
+      this.elapsed = Math.max(this.elapsed, duration / 2);
+    } else {
+      this.beat = 0;
+      this.elapsed = 0;
+    }
+    this.animationSkipped = true;
+    this.onEvent?.({
+      type: "beat",
+      index: this.currentIndex,
+      beat: this.beat,
+    });
+    this.haptics.selectionChanged();
+    this.emitProgress();
+  }
+
+  answerBars(value: number): void {
+    if (!Number.isFinite(value)) return;
+    this.barsAnswer = value;
+    this.completeInteraction(barsInteractionId, false);
+  }
+
+  spinCinema(): void {
+    const titles = this.rouletteTitles.filter((title) => title.trim() !== "");
+    if (titles.length > 0) {
+      const pick = Math.min(
+        titles.length - 1,
+        Math.max(0, Math.floor(this.random() * titles.length)),
+      );
+      const chosen = titles[pick] ?? titles[0] ?? "";
+      this.moviePick =
+        chosen.startsWith("«") || chosen.startsWith('"')
+          ? chosen
+          : `«${chosen}»`;
+    } else {
+      this.moviePick = "«Случайный фильм»";
+    }
+    this.completeInteraction(cinemaInteractionId, false);
+  }
+
+  flipPortrait(): void {
+    this.portraitFlipped = true;
+    this.completeInteraction(portraitInteractionId, false);
+  }
+
+  completeInteraction(interactionId: string, auto: boolean): void {
+    const slide = this.current;
+    if (slide?.interactive?.id !== interactionId) return;
+    if (this.completedInteractions.has(interactionId)) return;
+    if (auto) {
+      if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
+      if (interactionId === cinemaInteractionId) {
+        if (this.moviePick === null) {
+          const titles = this.rouletteTitles.filter(
+            (title) => title.trim() !== "",
+          );
+          const chosen =
+            titles.length > 0
+              ? (titles[
+                  Math.min(
+                    titles.length - 1,
+                    Math.max(0, Math.floor(this.random() * titles.length)),
+                  )
+                ] ??
+                titles[0] ??
+                "")
+              : "Случайный фильм";
+          this.moviePick =
+            chosen.startsWith("«") || chosen.startsWith('"')
+              ? chosen
+              : `«${chosen}»`;
+        }
+      }
+      if (interactionId === portraitInteractionId) this.portraitFlipped = true;
+    } else {
+      if (interactionId === barsInteractionId) this.barsAnswer ??= 15;
+      if (interactionId === cinemaInteractionId)
+        this.moviePick ??= "«Случайный фильм»";
+      if (interactionId === portraitInteractionId) this.portraitFlipped = true;
+      const slideDuration = Math.max(0, slide.durationMs);
+      const readPause = autoRevealMs[interactionId] ?? 2600;
+      if (slideDuration > 0) {
+        this.elapsed = Math.min(
+          this.elapsed,
+          Math.max(0, slideDuration - readPause),
+        );
+      }
+    }
+    this.completedInteractions.add(interactionId);
+    this.onEvent?.({
+      type: "interaction-completed",
+      slideId: slide.id,
+      interactionId,
+      auto,
+    });
+    this.haptics.notification("success");
+    this.emitProgress();
+  }
+
+  markInteractionComplete(): void {
+    const interaction = this.current?.interactive;
+    if (interaction === undefined) return;
+    this.completeInteraction(interaction.id, false);
   }
 
   handleKey(key: string): boolean {
@@ -290,7 +491,6 @@ export class StoryPlayer {
 
   goToNextChapter(): boolean {
     if (this.finished || this.slides.length === 0) return false;
-    if (this.interactionRequired) return false;
     const slide = this.current;
     if (slide === undefined) return false;
     for (
@@ -332,29 +532,13 @@ export class StoryPlayer {
     return false;
   }
 
-  markInteractionComplete(): void {
-    const slide = this.current;
-    const interaction = slide?.interactive;
-    if (slide === undefined || interaction === undefined) return;
-    if (this.completedInteractions.has(interaction.id)) return;
-    this.completedInteractions.add(interaction.id);
-    this.onEvent?.({
-      type: "interaction-completed",
-      slideId: slide.id,
-      interactionId: interaction.id,
-    });
-    this.haptics.notification("success");
-    this.emitProgress();
-  }
-
-  // Правило 5: повторный просмотр не воспроизводит обязательные
-  // интерактивные препятствия — завершённые интерактивы помнятся.
   replay(): void {
     this.pauseReasons.clear();
     this.pointer = null;
     this.currentIndex = 0;
     this.elapsed = 0;
     this.animationSkipped = false;
+    this.beat = 0;
     this.finished = this.slides.length === 0;
     this.onEvent?.({ type: "replayed" });
     this.emitSlide(null);
@@ -409,16 +593,16 @@ export class StoryPlayer {
       this.emitProgress();
       return;
     }
-    // Долгое удержание пальца — это пауза, а не тап: отпускание не
-    // перелистывает слайд (правило 1).
     if (elapsed >= this.holdThresholdMs) {
       this.emitProgress();
       return;
     }
-    if (x < this.viewportWidth * 0.35) {
+    if (x < this.viewportWidth * 0.25) {
       this.tapPrev();
-    } else {
+    } else if (x > this.viewportWidth * 0.75) {
       this.tapNext();
+    } else {
+      this.tapCenter();
     }
     this.emitProgress();
   }
@@ -451,8 +635,6 @@ export class StoryPlayer {
   }
 }
 
-// Цикл requestAnimationFrame для браузера; тесты двигают плеер `advance`
-// напрямую, а этот помощник изолирует ограничение шага кадра.
 export function startStoryLoop(
   player: StoryPlayer,
   requestFrame: (callback: (time: number) => void) => number,

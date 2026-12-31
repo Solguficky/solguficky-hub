@@ -238,7 +238,11 @@ export function menuScreen(person: Viewer, current: MenuState): ShownScreen {
       : toCard(uuidToToken(nearest.id)).data;
   const keyboard = new InlineKeyboard();
   if (rewindUrl !== undefined) {
-    nextRow(keyboard).webApp(rewindLabel, rewindUrl);
+    // Решение владельца 31.12.2026: сезонная кнопка Rewind — синяя (primary).
+    nextRow(keyboard).webApp(
+      { text: rewindLabel, style: "primary" },
+      rewindUrl,
+    );
   }
   nextRow(keyboard)
     .text("Сходки", toMeetups.data)
@@ -268,7 +272,10 @@ export function rewindScreen(rewindUrl: string): ShownScreen {
     id: "rewind",
     text: screenText(rewindLabel, escapeHtml(rewindIntro)),
     keyboard: withNav(
-      new InlineKeyboard().webApp(rewindLabel, rewindUrl),
+      new InlineKeyboard().webApp(
+        { text: rewindLabel, style: "primary" },
+        rewindUrl,
+      ),
       toMenu,
     ),
     format: "HTML",

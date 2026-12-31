@@ -148,15 +148,25 @@ describe("mini-app HTTP boundary", () => {
       expect(response.status).toBe(200);
       expectNoStoreAndNoCookies(response);
       expect(response.headers.get("content-security-policy")).toContain(
-        "https://telegram.org",
+        "style-src 'self'",
       );
       expect(response.headers.get("content-security-policy")).toContain(
         "img-src 'self' data:",
       );
+      expect(response.headers.get("content-security-policy")).not.toContain(
+        "blob:",
+      );
       expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(body).not.toContain("Солегуфики");
       expect(body).not.toContain("Алиса");
       expect(body).not.toContain("Дарья");
+      expect(body).not.toContain("personal_by_identity_id");
+      if (
+        requestPath === "/app/rewind/" ||
+        requestPath === "/app/rewind/index.html"
+      ) {
+        expect(body).toContain("<title>Солегуфики: Распаковка 2026</title>");
+        expect(body).not.toContain("telegram-web-app.js");
+      }
     }
   });
 
