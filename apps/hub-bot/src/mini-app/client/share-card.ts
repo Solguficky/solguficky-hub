@@ -1,4 +1,5 @@
 import { portraitCandidatesForStory, sanitizeStoryText } from "./deck.js";
+import { pluralizeFact } from "./plural.js";
 import type {
   CommunitySnapshot,
   PersonalSnapshot,
@@ -10,6 +11,8 @@ import type {
 // плашка и 2–3 личные цифры. Строгий allowlist приватности: ноль личных сумм,
 // ноль выручки креатора, ноль напарников и чужих имён, ноль «0 сходок»,
 // никаких обещаний на 2027.
+
+export { pluralizeFact } from "./plural.js";
 
 export const releaseTitle = "Солегуфики: Распаковка 2026";
 
@@ -42,6 +45,9 @@ const phraseFallback: Readonly<
   top_drop: { label: "«Топ дроп»", count: 9 },
 };
 
+// Владелец закрепил четыре фразы (включая «Топ дроп» до сверки с
+// владельцем; это совпадения поиска по чату, а не число обзоров — PER-983
+// #21 сохраняет все четыре и не выдаёт совпадения за обзоры).
 export const chatPhraseOrder: readonly ChatPhraseId[] = [
   "ya_ne_pridu",
   "i_bez_nas",
@@ -79,6 +85,8 @@ export type OurYearPayload = {
   auctionRevenue: string;
   lotsSold: number;
   lotsTotal: number;
+  donationGoalRub: number;
+  donationGoalReached: boolean;
   bidsTotal: number;
   phrase: ChatPhrase;
   phrases: ChatPhrase[];
@@ -221,6 +229,8 @@ export function buildOurYearPayload(input: OurYearInput): OurYearPayload {
     auctionRevenue: `${community.auction.revenue_rub.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽`,
     lotsSold: community.auction.lots_sold,
     lotsTotal: community.auction.lots_total,
+    donationGoalRub: community.auction.donation_goal_rub,
+    donationGoalReached: community.auction.donation_goal_reached,
     bidsTotal: community.auction.bids_total,
     phrase,
     phrases,
@@ -234,6 +244,15 @@ export type MyYearFact = {
   unit2: string;
   label: string;
 };
+
+// Подпись факта для чипа на финале: формат «Книжный клуб · 2 раза»,
+// «1 собранный сет», «4 ставки» из единого источника склонений.
+export function factSummary(fact: MyYearFact): string {
+  if (fact.key === "favorite_kind") {
+    return `${fact.unit2} · ${fact.value} ${fact.unit1}`.trim();
+  }
+  return `${fact.value} ${fact.unit1} ${fact.unit2}`.trim();
+}
 
 export type MyYearPayload = {
   kind: "my";
@@ -252,19 +271,6 @@ export type MyYearInput = {
   portraitIndex?: number | undefined;
   factKeys?: readonly string[] | undefined;
 };
-
-function pluralizeFact(
-  value: number,
-  one: string,
-  few: string,
-  many: string,
-): string {
-  if (value % 10 === 1 && value % 100 !== 11) return one;
-  if ([2, 3, 4].includes(value % 10) && ![12, 13, 14].includes(value % 100)) {
-    return few;
-  }
-  return many;
-}
 
 function personalFacts(
   community: CommunitySnapshot,
@@ -304,7 +310,7 @@ function personalFacts(
     push({
       key: "favorite_kind",
       value: String(favorite.count),
-      unit1: "раз",
+      unit1: pluralizeFact(favorite.count, "раз", "раза", "раз"),
       unit2: favorite.label,
       label: "Любимый формат",
     });
@@ -402,8 +408,8 @@ function personalFacts(
         push({
           key: "creator_bids",
           value: String(onLots),
-          unit1: "ставок на",
-          unit2: "мои лоты",
+          unit1: pluralizeFact(onLots, "ставка", "ставки", "ставок"),
+          unit2: "на мои лоты",
           label: "Ставки на мои лоты",
         });
       }
@@ -424,7 +430,7 @@ function personalFacts(
       push({
         key: "lot_sets",
         value: String(sets),
-        unit1: "собранных",
+        unit1: pluralizeFact(sets, "собранный", "собранных", "собранных"),
         unit2: pluralizeFact(sets, "сет", "сета", "сетов"),
         label: "Собранные сеты",
       });
@@ -507,12 +513,10 @@ export function buildMyYearPayload(input: MyYearInput): MyYearPayload | null {
     "favorite_kind",
     "unique_people_met",
   ];
-  const defaultKeys = [...availableFacts]
-    .sort(
-      (left, right) => priority.indexOf(left.key) - priority.indexOf(right.key),
-    )
-    .slice(0, 3)
-    .map((fact) => fact.key);
+  const sortedFacts = [...availableFacts].sort(
+    (left, right) => priority.indexOf(left.key) - priority.indexOf(right.key),
+  );
+  const defaultKeys = sortedFacts.slice(0, 2).map((fact) => fact.key);
   const requestedKeys =
     input.factKeys === undefined ? defaultKeys : [...input.factKeys];
   const facts: MyYearFact[] = [];
@@ -526,7 +530,13 @@ export function buildMyYearPayload(input: MyYearInput): MyYearPayload | null {
     }
     if (facts.length >= 3) break;
   }
-  if (facts.length === 0) facts.push(availableFacts[0]!);
+  const minimum = Math.min(2, availableFacts.length);
+  for (const fact of sortedFacts) {
+    if (facts.length >= minimum) break;
+    if (!facts.some((existing) => existing.key === fact.key)) {
+      facts.push(fact);
+    }
+  }
   return {
     kind: "my",
     communityTitle: communityTitleOf(input.community),
@@ -552,8 +562,11 @@ export function shareCardText(payload: OurYearPayload | MyYearPayload): string {
       `${payload.tracksTotal} трека`,
       `${payload.filmsTotal} фильма`,
       payload.auctionRevenue,
-      `${payload.lotsSold} лота продано`,
-      `${payload.bidsTotal} ставки`,
+      `${payload.lotsSold} из ${payload.lotsTotal} лотов продано`,
+      payload.donationGoalReached
+        ? `донат ${payload.donationGoalRub.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽ закрыт`
+        : `цель ${payload.donationGoalRub.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽`,
+      `${payload.bidsTotal} ${pluralizeFact(payload.bidsTotal, "ставка", "ставки", "ставок")}`,
       `В чате ${payload.phrase.label} × ${payload.phrase.count}`,
       payload.phrase.reply,
     ].join("\n");

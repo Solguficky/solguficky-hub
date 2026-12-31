@@ -10,10 +10,7 @@ type FakeLabel = {
 };
 
 function fakeLabel(cap: number, naturalWidth: number | null): FakeLabel {
-  const attributes = new Map<string, string>([
-    ["textLength", String(cap)],
-    ["lengthAdjust", "spacingAndGlyphs"],
-  ]);
+  const attributes = new Map<string, string>([["data-cap", String(cap)]]);
   const label: FakeLabel = {
     attributes,
     getAttribute: (name) => attributes.get(name) ?? null,
@@ -51,7 +48,9 @@ describe("renderers: fitLabels", () => {
     }
     expect(long.getAttribute("textLength")).toBe("306");
     expect(long.getAttribute("lengthAdjust")).toBe("spacingAndGlyphs");
-    expect(unmeasured.getAttribute("textLength")).toBe("120");
-    expect(unmeasured.getAttribute("lengthAdjust")).toBe("spacingAndGlyphs");
+    // Скрытый/неизмеримый кадр не сжимается вслепую: кап остаётся в data-cap.
+    expect(unmeasured.getAttribute("textLength")).toBeNull();
+    expect(unmeasured.getAttribute("lengthAdjust")).toBeNull();
+    expect(unmeasured.getAttribute("data-cap")).toBe("120");
   });
 });

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   type ClientState,
   clientStateForResponse,
+  devProfilePreset,
   devProfilePresets,
   devProfilesEnabled,
   devProfileViews,
@@ -49,9 +50,15 @@ describe("client state", () => {
         expect(view.showRetry).toBe(true);
         expect(view.message).toContain("Загружаем");
       }
-      if (view.state === "ready" || view.state === "empty_personal") {
+      if (view.state === "ready") {
         expect(view.showRetry).toBe(false);
         expect(view.showStory).toBe(true);
+      }
+      if (view.state === "empty_personal") {
+        expect(view.showRetry).toBe(true);
+        expect(view.showStory).toBe(false);
+        expect(view.message).toBe("Подводим твои персональные итоги");
+        expect(view.hint).not.toBeNull();
       }
       if (
         view.state === "invalid_context" ||
@@ -64,11 +71,13 @@ describe("client state", () => {
       }
     }
     expect(stateView("invalid_context").message).toBe(
-      "Открой через бот сообщества",
+      "Открой итоги в боте сообщества",
     );
+    expect(stateView("invalid_context").hint).toContain("переоткрой");
     expect(stateView("access_denied").message).toBe(
       "Доступ только для участников сообщества",
     );
+    expect(stateView("access_denied").hint).toBeNull();
     expect(stateView("unavailable").message).not.toBe("");
     expect(stateView("loading").showStory).toBe(false);
   });
@@ -111,10 +120,14 @@ describe("client state", () => {
       expect(outcome.envelope.personal).toEqual(personal);
     }
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    const call = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const call = fetchMock.mock.calls[0] as unknown as [
+      string,
+      RequestInit & { cache?: string },
+    ];
     expect(call[0]).toBe("/app/api/rewind/2026");
     expect(call[1].method).toBe("GET");
     expect(call[1].credentials).toBe("omit");
+    expect(call[1].cache).toBe("no-store");
     expect((call[1].headers as Record<string, string>)["Authorization"]).toBe(
       "tma signed-init-data",
     );
@@ -128,6 +141,24 @@ describe("client state", () => {
     });
     expect(emptyOutcome.ok).toBe(true);
     if (emptyOutcome.ok) expect(emptyOutcome.state).toBe("empty_personal");
+
+    const zeroFetch = vi.fn(
+      async () =>
+        new Response(JSON.stringify(envelope({ edge_case: "zero_activity" })), {
+          status: 200,
+        }),
+    );
+    const zeroOutcome = await loadRewind({
+      initData: "signed-init-data",
+      fetchImpl: zeroFetch as unknown as typeof fetch,
+    });
+    expect(zeroOutcome.ok).toBe(true);
+    if (zeroOutcome.ok) {
+      expect(zeroOutcome.state).toBe("ready");
+      expect(zeroOutcome.envelope.personal).toEqual({
+        edge_case: "zero_activity",
+      });
+    }
   });
 
   it.each([
@@ -239,6 +270,18 @@ describe("dev profiles", () => {
     expect(presets[6]?.personal?.auction?.creator).not.toBeNull();
     expect(presets[6]?.personal?.auction?.bidding).toBeNull();
     expect(presets.every((preset) => preset.label !== "")).toBe(true);
+  });
+
+  it("сохраняет выбранный dev-пресет при повторе и откатывается к первому", () => {
+    const snapshot = parseDevSnapshot(fixture);
+    expect(snapshot).not.toBeNull();
+    if (snapshot === null) return;
+    const saved = devProfilePreset(snapshot, "personal-null");
+    expect(saved?.id).toBe("personal-null");
+    expect(saved?.personal).toBeNull();
+    expect(devProfilePreset(snapshot, "ticket-only")?.id).toBe("ticket-only");
+    expect(devProfilePreset(snapshot, "missing")?.id).toBe("active");
+    expect(devProfilePreset(snapshot, undefined)?.id).toBe("active");
   });
 
   it("opens the synthetic dev entry without initData only when dev profiles are enabled", () => {

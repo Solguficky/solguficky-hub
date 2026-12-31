@@ -53,4 +53,44 @@ describe("AppLifecycle", () => {
     lifecycle.startLoopIfPossible(true, false);
     expect(calls).toEqual(["stop", "start", "start", "stop"]);
   });
+
+  it("будит и приостанавливает экран ожидания без активного плеера", () => {
+    const waiting: boolean[] = [];
+    const loops: string[] = [];
+    const lifecycle = new AppLifecycle({
+      setTelegramActive: (active) => loops.push(`telegram:${String(active)}`),
+      stopLoop: () => loops.push("stop"),
+      startLoop: () => loops.push("start"),
+      setWaitingActive: (active) => waiting.push(active),
+    });
+    lifecycle.pageHide();
+    expect(waiting).toEqual([false]);
+    lifecycle.pageShow(false, false);
+    expect(waiting).toEqual([false, true]);
+    expect(loops).not.toContain("start");
+
+    lifecycle.telegramDeactivated();
+    expect(waiting).toEqual([false, true, false]);
+    lifecycle.telegramActivated();
+    expect(waiting).toEqual([false, true, false, true]);
+
+    lifecycle.setDocumentHidden(true);
+    expect(waiting).toEqual([false, true, false, true, false]);
+    lifecycle.setDocumentHidden(false);
+    expect(waiting).toEqual([false, true, false, true, false, true]);
+
+    lifecycle.setDocumentHidden(true);
+    lifecycle.telegramDeactivated();
+    lifecycle.telegramActivated();
+    expect(waiting.at(-1)).toBe(false);
+    lifecycle.setDocumentHidden(false);
+    expect(waiting.at(-1)).toBe(true);
+
+    lifecycle.pageHide();
+    lifecycle.setDocumentHidden(true);
+    lifecycle.setDocumentHidden(false);
+    expect(waiting.at(-1)).toBe(false);
+    lifecycle.pageShow(false, false);
+    expect(waiting.at(-1)).toBe(true);
+  });
 });

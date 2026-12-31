@@ -1,14 +1,22 @@
 import {
+  gufenFigureShapes,
+  hatShapes,
+  type Shape,
+  withTransform,
+} from "./mascot.js";
+import { pluralizeFact } from "./plural.js";
+import {
   portraitPalette,
   portraitSkinOf,
   portraitTitleLines,
 } from "./portrait-catalog.js";
 import type { MyYearPayload, OurYearPayload } from "./share-card.js";
 
-// Прямая отрисовка двух карточек 9:16 на 2D <canvas> 1080×1920 (PER-978):
+// Прямая отрисовка двух карточек 9:16 на 2D <canvas> 1080×1920 (PER-978/983):
 // без SVG→Image, без временных URL-объектов и без tainted canvas в Safari/iOS
-// WebView; бумажная фактура рисуется процедурно. Раскладка — чистые операции,
-// исполняемые над контекстом (его подменяют в unit-тестах).
+// WebView; бумажная фактура рисуется процедурно, векторные примитивы Гуфена
+// общие с SVG (mascot.ts) и рисуются через Path2D. Раскладка — чистые операции
+// над контекстом (его подменяют в unit-тестах).
 export const shareCardSize = { width: 1080, height: 1920 } as const;
 
 export const shareCardMargins = {
@@ -51,15 +59,19 @@ export type Canvas2DLike = {
   lineWidth: number;
   save(): void;
   restore(): void;
+  translate?(x: number, y: number): void;
+  rotate?(angle: number): void;
+  scale?(x: number, y: number): void;
   beginPath(): void;
   closePath(): void;
   moveTo(x: number, y: number): void;
   lineTo(x: number, y: number): void;
   arc(x: number, y: number, r: number, start: number, end: number): void;
-  fill(): void;
-  stroke(): void;
+  fill(path?: unknown): void;
+  stroke(path?: unknown): void;
   fillRect(x: number, y: number, width: number, height: number): void;
   fillText(text: string, x: number, y: number, maxWidth?: number): void;
+  measureText?(text: string): { width: number };
   createLinearGradient(
     x0: number,
     y0: number,
@@ -100,6 +112,7 @@ export type ShareCardDrawOp =
       radius?: number;
       stroke?: string;
       lineWidth?: number;
+      decorative?: boolean;
     }
   | {
       type: "circle";
@@ -109,6 +122,7 @@ export type ShareCardDrawOp =
       color: string;
       stroke?: string;
       lineWidth?: number;
+      decorative?: boolean;
     }
   | {
       type: "line";
@@ -118,6 +132,7 @@ export type ShareCardDrawOp =
       y2: number;
       color: string;
       lineWidth: number;
+      decorative?: boolean;
     }
   | {
       type: "text";
@@ -130,11 +145,178 @@ export type ShareCardDrawOp =
       color: string;
       align: "left" | "center" | "right";
       maxWidth: number;
+      decorative?: boolean;
     }
-  | { type: "grain"; seed: number; count: number; opacity: number };
+  | { type: "grain"; seed: number; count: number; opacity: number }
+  | { type: "shapes"; shapes: readonly Shape[]; decorative?: boolean };
 
 function fontOf(weight: number, size: number, font: CanvasFont): string {
   return `${weight} ${size}px ${font === "serif" ? "Georgia, serif" : "Arial, sans-serif"}`;
+}
+
+function measureWidth(
+  ctx: Canvas2DLike | undefined,
+  text: string,
+  size: number,
+  font: CanvasFont,
+  weight: number,
+): number {
+  if (ctx !== undefined && typeof ctx.measureText === "function") {
+    try {
+      ctx.save();
+      ctx.font = fontOf(weight, size, font);
+      const width = ctx.measureText(text).width;
+      ctx.restore();
+      if (Number.isFinite(width) && width > 0) return width;
+    } catch {
+      // Ниже — оценка ширины, если контекст не умеет measureText.
+    }
+  }
+  return Array.from(text).length * size * (font === "serif" ? 0.56 : 0.6);
+}
+
+function wrapByWidth(
+  ctx: Canvas2DLike | undefined,
+  text: string,
+  maxWidth: number,
+  size: number,
+  font: CanvasFont,
+  weight: number,
+  maxLines: number,
+): string[] {
+  const words = text.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) return [];
+  const rows: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current === "" ? word : `${current} ${word}`;
+    if (
+      current !== "" &&
+      measureWidth(ctx, candidate, size, font, weight) > maxWidth
+    ) {
+      rows.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current !== "") rows.push(current);
+  if (rows.length > maxLines) {
+    const head = rows.slice(0, maxLines - 1);
+    const rest = rows.slice(maxLines - 1).join(" ");
+    head.push(rest);
+    return head;
+  }
+  return rows;
+}
+
+function applyTransforms(ctx: Canvas2DLike, shape: Shape): void {
+  const transforms = shape.transforms;
+  if (transforms === undefined) return;
+  for (const transform of transforms) {
+    if (transform.tx !== undefined || transform.ty !== undefined) {
+      ctx.translate?.(transform.tx ?? 0, transform.ty ?? 0);
+    }
+    if (transform.rotate !== undefined) {
+      ctx.rotate?.((transform.rotate * Math.PI) / 180);
+    }
+    if (transform.scale !== undefined) {
+      ctx.scale?.(transform.scale, transform.scale);
+    }
+  }
+}
+
+function drawShape(ctx: Canvas2DLike, shape: Shape): void {
+  ctx.save();
+  applyTransforms(ctx, shape);
+  if (shape.kind === "path") {
+    const Path2DCtor = (
+      globalThis as unknown as { Path2D?: new (d: string) => unknown }
+    ).Path2D;
+    if (typeof Path2DCtor === "function") {
+      const path2d = new Path2DCtor(shape.d);
+      if (shape.fill !== "none" && shape.fill !== "") {
+        ctx.fillStyle = shape.fill;
+        ctx.fill(path2d);
+      }
+      if (shape.stroke !== undefined && shape.stroke !== "") {
+        ctx.strokeStyle = shape.stroke;
+        ctx.lineWidth = shape.strokeWidth ?? 2;
+        ctx.stroke(path2d);
+      }
+    }
+  } else if (shape.kind === "circle" || shape.kind === "ellipse") {
+    const rx = shape.kind === "circle" ? shape.r : shape.rx;
+    const ry = shape.kind === "circle" ? shape.r : shape.ry;
+    ctx.beginPath();
+    ctx.save();
+    if (rx !== ry) ctx.scale?.(1, ry / rx);
+    ctx.arc(shape.cx, shape.cy, rx, 0, Math.PI * 2);
+    ctx.restore();
+    if (shape.fill !== "none") {
+      ctx.fillStyle = shape.fill;
+      ctx.fill();
+    }
+    if (shape.stroke !== undefined && shape.stroke !== "") {
+      ctx.strokeStyle = shape.stroke;
+      ctx.lineWidth = shape.strokeWidth ?? 2;
+      ctx.stroke();
+    }
+  } else if (shape.kind === "rect") {
+    const radius = shape.radius ?? 0;
+    if (radius > 0 && typeof ctx.roundRect === "function") {
+      ctx.beginPath();
+      ctx.roundRect(shape.x, shape.y, shape.width, shape.height, radius);
+      if (shape.fill !== "none") {
+        ctx.fillStyle = shape.fill;
+        ctx.fill();
+      }
+      if (shape.stroke !== undefined && shape.stroke !== "") {
+        ctx.strokeStyle = shape.stroke;
+        ctx.lineWidth = shape.strokeWidth ?? 2;
+        ctx.stroke();
+      }
+    } else {
+      if (shape.fill !== "none") {
+        ctx.fillStyle = shape.fill;
+        ctx.fillRect(shape.x, shape.y, shape.width, shape.height);
+      }
+      if (shape.stroke !== undefined && shape.stroke !== "") {
+        ctx.strokeStyle = shape.stroke;
+        ctx.lineWidth = shape.strokeWidth ?? 2;
+        ctx.beginPath();
+        ctx.moveTo(shape.x, shape.y);
+        ctx.lineTo(shape.x + shape.width, shape.y);
+        ctx.lineTo(shape.x + shape.width, shape.y + shape.height);
+        ctx.lineTo(shape.x, shape.y + shape.height);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  } else if (shape.kind === "line") {
+    ctx.strokeStyle = shape.stroke;
+    ctx.lineWidth = shape.strokeWidth ?? 1;
+    ctx.beginPath();
+    ctx.moveTo(shape.x1, shape.y1);
+    ctx.lineTo(shape.x2, shape.y2);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = shape.fill;
+    ctx.font = fontOf(
+      shape.klass === "pen" ? 400 : 700,
+      shape.size,
+      shape.klass === "print" ? "serif" : "sans",
+    );
+    ctx.textAlign =
+      shape.anchor === "middle"
+        ? "center"
+        : shape.anchor === "end"
+          ? "right"
+          : "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(shape.text, shape.x, shape.y);
+  }
+  ctx.restore();
 }
 
 function drawOp(ctx: Canvas2DLike, op: ShareCardDrawOp): void {
@@ -173,6 +355,10 @@ function drawOp(ctx: Canvas2DLike, op: ShareCardDrawOp): void {
     ctx.restore();
     return;
   }
+  if (op.type === "shapes") {
+    for (const shape of op.shapes) drawShape(ctx, shape);
+    return;
+  }
   if (op.type === "rect") {
     ctx.save();
     const radius = op.radius ?? 0;
@@ -189,8 +375,10 @@ function drawOp(ctx: Canvas2DLike, op: ShareCardDrawOp): void {
         ctx.stroke();
       }
     } else {
-      ctx.fillStyle = op.color;
-      ctx.fillRect(op.x, op.y, op.width, op.height);
+      if (op.color !== "none") {
+        ctx.fillStyle = op.color;
+        ctx.fillRect(op.x, op.y, op.width, op.height);
+      }
       if (op.stroke !== undefined) {
         ctx.strokeStyle = op.stroke;
         ctx.lineWidth = op.lineWidth ?? 2;
@@ -251,18 +439,6 @@ export function drawShareCardOps(
   ctx.restore();
 }
 
-function drawLayout(
-  canvas: CanvasLike,
-  ops: readonly ShareCardDrawOp[],
-): boolean {
-  canvas.width = shareCardSize.width;
-  canvas.height = shareCardSize.height;
-  const ctx = canvas.getContext("2d");
-  if (ctx === null) return false;
-  drawShareCardOps(ctx, ops);
-  return true;
-}
-
 function baseBackground(
   stops: readonly CanvasStop[],
   seed: number,
@@ -282,7 +458,200 @@ function baseBackground(
 
 const monthLetters = "ЯФМАМИИАСОНД";
 
-export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
+function formatRub(value: number): string {
+  return `${value.toLocaleString("ru-RU").replace(/\u00a0/g, " ")} ₽`;
+}
+
+function decorativeFrame(ops: ShareCardDrawOp[]): void {
+  // Декоративная рамка вне смыслового блока и заполнение полей лучами,
+  // орнаментом и звёздами (PER-983 #11).
+  const frame = { x: 30, y: 178, width: 1020, height: 1260 } as const;
+  ops.push(
+    {
+      type: "rect",
+      x: frame.x,
+      y: frame.y,
+      width: frame.width,
+      height: frame.height,
+      color: "none",
+      radius: 24,
+      stroke: INK,
+      lineWidth: 6,
+      decorative: true,
+    },
+    {
+      type: "rect",
+      x: frame.x + 12,
+      y: frame.y + 12,
+      width: frame.width - 24,
+      height: frame.height - 24,
+      color: "none",
+      radius: 18,
+      stroke: INK,
+      lineWidth: 2,
+      decorative: true,
+    },
+  );
+  const cx = shareCardSize.width / 2;
+  const cy = shareCardSize.height / 2;
+  for (let index = 0; index < 32; index++) {
+    const angle = (index / 32) * Math.PI * 2;
+    const inner = index % 2 === 0 ? 0.9 : 0.955;
+    const outer = 0.995;
+    ops.push({
+      type: "line",
+      x1: cx + Math.cos(angle) * cx * inner,
+      y1: cy + Math.sin(angle) * cy * inner,
+      x2: cx + Math.cos(angle) * cx * outer,
+      y2: cy + Math.sin(angle) * cy * outer,
+      color: index % 2 === 0 ? INK : RED,
+      lineWidth: 4,
+      decorative: true,
+    });
+  }
+  // Орнамент в углах полей.
+  for (const [x, y] of [
+    [95, 130],
+    [985, 130],
+    [95, 1620],
+    [985, 1620],
+  ] as const) {
+    ops.push(
+      {
+        type: "circle",
+        x,
+        y,
+        radius: 14,
+        color: GOLD,
+        stroke: INK,
+        lineWidth: 3,
+        decorative: true,
+      },
+      {
+        type: "circle",
+        x,
+        y,
+        radius: 5,
+        color: INK,
+        decorative: true,
+      },
+    );
+  }
+  for (let x = 150; x <= 930; x += 60) {
+    ops.push({
+      type: "line",
+      x1: x,
+      y1: 1562,
+      x2: x + 18,
+      y2: 1590,
+      color: INK,
+      lineWidth: 4,
+      decorative: true,
+    });
+    ops.push({
+      type: "line",
+      x1: x + 18,
+      y1: 1590,
+      x2: x + 36,
+      y2: 1562,
+      color: INK,
+      lineWidth: 4,
+      decorative: true,
+    });
+  }
+}
+
+function miniGufenHeaderOps(centerX: number, centerY: number): ShareCardDrawOp {
+  const shapes = withTransform(
+    gufenFigureShapes({ hatKey: "cap", mode: "greet" }),
+    { tx: centerX, ty: centerY, scale: 0.5 },
+  );
+  return { type: "shapes", shapes };
+}
+
+function factIconOps(index: number, x: number, y: number): ShareCardDrawOp[] {
+  const ops: ShareCardDrawOp[] = [];
+  if (index === 0) {
+    // Маршрут: ломаная с точками.
+    ops.push(
+      {
+        type: "line",
+        x1: x - 20,
+        y1: y + 8,
+        x2: x - 6,
+        y2: y - 6,
+        color: INK,
+        lineWidth: 4,
+      },
+      {
+        type: "line",
+        x1: x - 6,
+        y1: y - 6,
+        x2: x + 6,
+        y2: y + 4,
+        color: INK,
+        lineWidth: 4,
+      },
+      {
+        type: "line",
+        x1: x + 6,
+        y1: y + 4,
+        x2: x + 20,
+        y2: y - 8,
+        color: INK,
+        lineWidth: 4,
+      },
+      { type: "circle", x: x - 20, y: y + 8, radius: 5, color: RED },
+      { type: "circle", x: x + 20, y: y - 8, radius: 5, color: RED },
+    );
+  } else if (index === 1) {
+    // Пластинка.
+    ops.push(
+      {
+        type: "circle",
+        x,
+        y,
+        radius: 18,
+        color: INK,
+        stroke: INK,
+        lineWidth: 3,
+      },
+      {
+        type: "circle",
+        x,
+        y,
+        radius: 10,
+        color: "none",
+        stroke: PAPER,
+        lineWidth: 2,
+      },
+      { type: "circle", x, y, radius: 4, color: GOLD },
+    );
+  } else {
+    // Катушка киноплёнки.
+    ops.push(
+      {
+        type: "circle",
+        x,
+        y,
+        radius: 18,
+        color: INK,
+        stroke: INK,
+        lineWidth: 3,
+      },
+      { type: "circle", x, y, radius: 8, color: PAPER },
+      { type: "circle", x: x - 9, y: y - 5, radius: 3, color: PAPER },
+      { type: "circle", x: x + 9, y: y - 5, radius: 3, color: PAPER },
+      { type: "circle", x, y: y + 10, radius: 3, color: PAPER },
+    );
+  }
+  return ops;
+}
+
+export function buildOurYearLayout(
+  payload: OurYearPayload,
+  ctx?: Canvas2DLike,
+): ShareCardDrawOp[] {
   const { left, right, top, bottom } = shareCardSafeArea;
   const width = right - left;
   const center = shareCardSize.width / 2;
@@ -294,81 +663,81 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
     ],
     2026,
   );
+  decorativeFrame(ops);
   ops.push(
-    {
-      type: "rect",
-      x: left,
-      y: top,
-      width,
-      height: bottom - top,
-      color: "none",
-      radius: 10,
-      stroke: INK,
-      lineWidth: 5,
-    },
     {
       type: "text",
       text: payload.communityTitle.toUpperCase(),
       x: left + 24,
-      y: top + 44,
-      size: 30,
+      y: top + 32,
+      size: 28,
       font: "sans",
       weight: 700,
       color: INK,
       align: "left",
-      maxWidth: width - 48,
+      maxWidth: width - 200,
     },
     {
       type: "line",
       x1: left + 24,
-      y1: top + 64,
+      y1: top + 82,
       x2: right - 24,
-      y2: top + 64,
+      y2: top + 82,
       color: INK,
       lineWidth: 3,
     },
+    miniGufenHeaderOps(966, top + 54),
     {
       type: "text",
       text: "Наш год",
       x: left + 24,
-      y: top + 170,
-      size: 100,
+      y: top + 172,
+      size: 92,
       font: "serif",
       weight: 700,
       color: INK,
       align: "left",
       maxWidth: width - 48,
     },
+  );
+
+  // Число и слово на общей baseline, слово — сразу после измеренного «20».
+  const numberText = String(payload.meetupsTotal);
+  const numberX = left + 24;
+  const numberBaseline = top + 332;
+  const numberSize = 150;
+  const numberWidth = measureWidth(ctx, numberText, numberSize, "serif", 700);
+  ops.push(
     {
       type: "text",
-      text: String(payload.meetupsTotal),
-      x: left + 24,
-      y: top + 310,
-      size: 150,
+      text: numberText,
+      x: numberX,
+      y: numberBaseline,
+      size: numberSize,
       font: "serif",
       weight: 700,
       color: RED,
       align: "left",
-      maxWidth: 260,
+      maxWidth: 420,
     },
     {
       type: "text",
       text: "сходок",
-      x: left + 300,
-      y: top + 300,
+      x: numberX + numberWidth + 20,
+      y: numberBaseline,
       size: 52,
       font: "sans",
       weight: 700,
       color: INK,
       align: "left",
-      maxWidth: 260,
+      maxWidth: width - numberWidth - 70,
     },
   );
 
   const panelX = left + 24;
-  const panelY = top + 345;
+  const panelY = top + 370;
   const panelW = width - 48;
-  const panelH = 240;
+  const panelH = 262;
   ops.push(
     {
       type: "rect",
@@ -394,8 +763,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: `${payload.consecutiveMonths} месяцев подряд`,
       x: panelX + 24,
-      y: panelY + 50,
-      size: 36,
+      y: panelY + 46,
+      size: 34,
       font: "sans",
       weight: 700,
       color: INK,
@@ -406,8 +775,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: "с января по октябрь",
       x: panelX + 24,
-      y: panelY + 86,
-      size: 30,
+      y: panelY + 82,
+      size: 28,
       font: "sans",
       weight: 400,
       color: INK,
@@ -417,9 +786,9 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
     {
       type: "rect",
       x: panelX + panelW - 250,
-      y: panelY + 24,
+      y: panelY + 18,
       width: 230,
-      height: 54,
+      height: 52,
       color: INK,
       radius: 10,
     },
@@ -427,39 +796,39 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: payload.peakMonthLine,
       x: panelX + panelW - 135,
-      y: panelY + 62,
-      size: 26,
+      y: panelY + 54,
+      size: 25,
       font: "sans",
       weight: 700,
       color: PAPER,
       align: "center",
-      maxWidth: 210,
+      maxWidth: 208,
     },
   );
-  const chartX = panelX + 40;
-  const chartStep = (panelW - 80) / 12;
+  const chartX = panelX + 28;
+  const chartStep = (panelW - 56) / 12;
   const baseline = panelY + panelH - 28;
   payload.months.forEach((entry, index) => {
-    const x = chartX + chartStep * index;
+    const x = chartX + (index + 0.5) * chartStep;
     ops.push({
       type: "text",
       text: monthLetters[index] ?? "",
       x,
       y: baseline,
-      size: 24,
+      size: 22,
       font: "sans",
       weight: 700,
       color: INK,
       align: "center",
-      maxWidth: chartStep - 4,
+      maxWidth: chartStep - 2,
     });
     if (entry.count <= 0) {
       ops.push({
         type: "line",
-        x1: x - 14,
-        y1: baseline - 34,
-        x2: x + 14,
-        y2: baseline - 34,
+        x1: x - 13,
+        y1: baseline - 32,
+        x2: x + 13,
+        y2: baseline - 32,
         color: "#bbb19e",
         lineWidth: 5,
       });
@@ -468,9 +837,9 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
     for (let bar = 0; bar < entry.count; bar++) {
       ops.push({
         type: "rect",
-        x: x - 16,
-        y: baseline - 60 - bar * 22,
-        width: 32,
+        x: x - 15,
+        y: baseline - 58 - bar * 21,
+        width: 30,
         height: 15,
         color: index === 1 ? RED : INK,
         radius: 4,
@@ -487,7 +856,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
     [`${payload.tracksTotal}`, "трека в двух", "плейлистах"],
     [`${payload.filmsTotal}`, "фильма", "в заявках"],
   ] as const;
-  const factsY = panelY + panelH + 26;
+  const factsY = panelY + panelH + 24;
+  const cardH = 196;
   const cardW = (panelW - 28) / 3;
   facts.forEach(([value, unit1, unit2], index) => {
     const x = panelX + index * (cardW + 14);
@@ -497,7 +867,7 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
         x,
         y: factsY + 6,
         width: cardW,
-        height: 232,
+        height: cardH,
         color: INK,
         radius: 16,
       },
@@ -506,17 +876,18 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
         x,
         y: factsY,
         width: cardW,
-        height: 232,
+        height: cardH,
         color: index === 0 ? GOLD : index === 1 ? SKY : "#9ee5d5",
         radius: 16,
         stroke: INK,
         lineWidth: 4,
       },
+      ...factIconOps(index, x + cardW / 2, factsY + 34),
       {
         type: "text",
         text: value,
         x: x + cardW / 2,
-        y: factsY + 104,
+        y: factsY + 126,
         size: 80,
         font: "serif",
         weight: 700,
@@ -528,7 +899,7 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
         type: "text",
         text: unit1,
         x: x + cardW / 2,
-        y: factsY + 150,
+        y: factsY + 160,
         size: 26,
         font: "sans",
         weight: 700,
@@ -540,7 +911,7 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
         type: "text",
         text: unit2,
         x: x + cardW / 2,
-        y: factsY + 184,
+        y: factsY + 186,
         size: 26,
         font: "sans",
         weight: 700,
@@ -551,8 +922,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
     );
   });
 
-  const auctionY = factsY + 260;
-  const auctionH = 170;
+  const auctionY = factsY + cardH + 24;
+  const auctionH = 150;
   ops.push(
     {
       type: "rect",
@@ -567,8 +938,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: "Аукцион",
       x: panelX + 24,
-      y: auctionY + 44,
-      size: 30,
+      y: auctionY + 40,
+      size: 28,
       font: "sans",
       weight: 700,
       color: GOLD,
@@ -579,57 +950,69 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: payload.auctionRevenue,
       x: panelX + 24,
-      y: auctionY + 118,
-      size: 64,
+      y: auctionY + 110,
+      size: 58,
       font: "serif",
       weight: 700,
       color: PAPER,
       align: "left",
-      maxWidth: 420,
+      maxWidth: 460,
     },
     {
       type: "line",
-      x1: panelX + 470,
-      y1: auctionY + 24,
-      x2: panelX + 470,
-      y2: auctionY + 146,
+      x1: panelX + 500,
+      y1: auctionY + 22,
+      x2: panelX + 500,
+      y2: auctionY + 128,
       color: "#7f94ad",
       lineWidth: 3,
     },
     {
       type: "text",
-      text: `${payload.lotsSold} лота продано`,
-      x: panelX + 500,
-      y: auctionY + 64,
-      size: 32,
+      text: `${payload.lotsSold} из ${payload.lotsTotal} лотов продано`,
+      x: panelX + 520,
+      y: auctionY + 48,
+      size: 26,
       font: "sans",
       weight: 700,
       color: PAPER,
       align: "left",
-      maxWidth: panelW - 524,
+      maxWidth: panelW - 540,
     },
     {
       type: "text",
-      text: `${payload.bidsTotal} ставки`,
-      x: panelX + 500,
-      y: auctionY + 118,
-      size: 30,
+      text: `${payload.bidsTotal} ${pluralizeFact(payload.bidsTotal, "ставка", "ставки", "ставок")}`,
+      x: panelX + 520,
+      y: auctionY + 84,
+      size: 26,
       font: "sans",
       weight: 400,
       color: PAPER,
       align: "left",
-      maxWidth: panelW - 524,
+      maxWidth: panelW - 540,
+    },
+    {
+      type: "text",
+      text: `${payload.donationGoalReached ? "донат" : "цель"} ${formatRub(payload.donationGoalRub)} ${payload.donationGoalReached ? "закрыт" : ""}`.trim(),
+      x: panelX + 520,
+      y: auctionY + 120,
+      size: 24,
+      font: "sans",
+      weight: 700,
+      color: GOLD,
+      align: "left",
+      maxWidth: panelW - 540,
     },
   );
 
-  const phraseY = auctionY + auctionH + 30;
+  const phraseY = auctionY + auctionH + 22;
   ops.push(
     {
       type: "rect",
       x: panelX + 20,
       y: phraseY + 6,
       width: panelW - 40,
-      height: 78,
+      height: 72,
       color: INK,
       radius: 14,
     },
@@ -638,7 +1021,7 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       x: panelX + 20,
       y: phraseY,
       width: panelW - 40,
-      height: 78,
+      height: 72,
       color: GOLD,
       radius: 14,
       stroke: INK,
@@ -648,8 +1031,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: `В чате ${payload.phrase.label} × ${payload.phrase.count}`,
       x: center,
-      y: phraseY + 54,
-      size: 38,
+      y: phraseY + 46,
+      size: 34,
       font: "sans",
       weight: 700,
       color: INK,
@@ -660,8 +1043,8 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: payload.phrase.reply,
       x: center,
-      y: phraseY + 130,
-      size: 36,
+      y: phraseY + 114,
+      size: 32,
       font: "sans",
       weight: 700,
       color: INK,
@@ -669,143 +1052,17 @@ export function buildOurYearLayout(payload: OurYearPayload): ShareCardDrawOp[] {
       maxWidth: panelW,
     },
   );
+  // Последняя строка не должна пересекать нижнюю границу safe area.
+  void bottom;
   return ops;
 }
 
-function propOps(key: string, x: number, y: number): ShareCardDrawOp[] {
-  const ops: ShareCardDrawOp[] = [];
-  const rect = (
-    dx: number,
-    dy: number,
-    w: number,
-    h: number,
-    color: string,
-    radius = 6,
-  ): void => {
-    ops.push({
-      type: "rect",
-      x: x + dx,
-      y: y + dy,
-      width: w,
-      height: h,
-      color,
-      radius,
-      stroke: INK,
-      lineWidth: 5,
-    });
-  };
-  const circleOp = (dx: number, dy: number, r: number, color: string): void => {
-    ops.push({
-      type: "circle",
-      x: x + dx,
-      y: y + dy,
-      radius: r,
-      color,
-      stroke: INK,
-      lineWidth: 5,
-    });
-  };
-  switch (key) {
-    case "book":
-    case "bluebook":
-      rect(-34, -58, 68, 82, key === "bluebook" ? "#5bafba" : "#ed5230", 8);
-      break;
-    case "drink":
-      rect(-30, -60, 60, 48, PAPER, 8);
-      rect(-18, -48, 36, 24, RED, 4);
-      break;
-    case "paddle":
-      circleOp(0, -74, 36, RED);
-      rect(-6, -42, 12, 62, GOLD, 4);
-      break;
-    case "brush":
-      rect(-6, -44, 12, 66, GOLD, 4);
-      rect(-14, -70, 28, 22, SKY, 6);
-      break;
-    case "die":
-      rect(-38, -76, 76, 76, "#e05131", 12);
-      break;
-    case "crystal":
-      circleOp(0, -48, 42, "#ac89eb");
-      break;
-    case "horn":
-      rect(-10, -70, 20, 58, GOLD, 10);
-      circleOp(18, -30, 18, GOLD);
-      break;
-    case "tree":
-      rect(-24, -64, 48, 42, "#67c799", 14);
-      rect(-12, -30, 24, 30, "#67c799", 6);
-      break;
-    case "question":
-      rect(-30, -64, 60, 52, GOLD, 10);
-      break;
-    case "mug":
-      rect(-30, -52, 60, 54, RED, 10);
-      circleOp(34, -26, 16, "none");
-      break;
-    case "bat":
-      rect(-44, -64, 88, 35, INK, 14);
-      break;
-    case "ticket":
-      rect(-30, -74, 60, 72, GOLD, 8);
-      break;
-    case "pad":
-      rect(-42, -56, 84, 42, SKY, 16);
-      break;
-    case "hammer":
-      rect(-5, -40, 10, 66, GOLD, 4);
-      rect(-44, -76, 88, 34, RED, 8);
-      break;
-    case "target":
-      circleOp(0, -44, 40, RED);
-      circleOp(0, -44, 24, PAPER);
-      circleOp(0, -44, 10, RED);
-      break;
-    case "box":
-      rect(-38, -62, 76, 60, "#f8a155", 8);
-      break;
-    case "gift":
-      rect(-36, -58, 72, 52, RED, 8);
-      rect(-42, -70, 84, 20, GOLD, 6);
-      break;
-    case "key":
-      circleOp(0, -64, 22, GOLD);
-      rect(-5, -44, 10, 44, GOLD, 4);
-      break;
-    case "ribbon":
-      circleOp(0, -52, 34, GOLD);
-      rect(-28, -28, 56, 24, RED, 8);
-      break;
-    case "map":
-      rect(-40, -64, 80, 62, PAPER, 8);
-      break;
-    case "compass":
-      circleOp(0, -44, 36, GOLD);
-      circleOp(0, -44, 20, PAPER);
-      break;
-    case "light":
-      rect(-26, -68, 52, 24, GOLD, 6);
-      rect(-34, -44, 68, 48, PAPER, 8);
-      break;
-    case "pumpkin":
-      circleOp(0, -44, 40, "#f9802a");
-      break;
-    case "tag":
-      rect(-32, -60, 64, 58, GOLD, 10);
-      break;
-    case "calendar":
-      rect(-32, -66, 64, 60, PAPER, 8);
-      rect(-32, -66, 64, 18, RED, 4);
-      break;
-    case "music":
-      circleOp(-12, -34, 16, INK);
-      rect(4, -74, 10, 44, INK, 4);
-      break;
-    default:
-      break;
-  }
-  return ops;
-}
+export const myYearMascot = {
+  x: shareCardSize.width / 2,
+  y: shareCardSafeArea.top + 560,
+  radius: 120,
+  hatScale: 1.75,
+} as const;
 
 export function hatOps(
   hat: string,
@@ -813,155 +1070,18 @@ export function hatOps(
   y: number,
   scale = 1,
 ): ShareCardDrawOp[] {
-  const ops: ShareCardDrawOp[] = [];
-  const px = (value: number): number => x + value * scale;
-  const py = (value: number): number => y + value * scale;
-  const sw = (value: number): number => value * scale;
-  const slw = (value: number): number => Math.max(2, value * scale);
-  const circleOp = (
-    dx: number,
-    dy: number,
-    radius: number,
-    color: string,
-    lineWidth = 6,
-  ): void => {
-    ops.push({
-      type: "circle",
-      x: px(dx),
-      y: py(dy),
-      radius: sw(radius),
-      color,
-      stroke: INK,
-      lineWidth: slw(lineWidth),
-    });
-  };
-  if (hat === "witch") {
-    ops.push({
-      type: "rect",
-      x: px(-95),
-      y: py(-300),
-      width: sw(190),
-      height: sw(26),
-      color: INK,
-      radius: sw(12),
-    });
-    ops.push({
-      type: "rect",
-      x: px(-55),
-      y: py(-260),
-      width: sw(110),
-      height: sw(150),
-      color: INK,
-      radius: sw(40),
-    });
-  } else if (hat === "cap") {
-    ops.push({
-      type: "rect",
-      x: px(-110),
-      y: py(-290),
-      width: sw(220),
-      height: sw(120),
-      color: RED,
-      radius: sw(52),
-      stroke: INK,
-      lineWidth: slw(6),
-    });
-    ops.push({
-      type: "rect",
-      x: px(-140),
-      y: py(-195),
-      width: sw(280),
-      height: sw(34),
-      color: PAPER,
-      radius: sw(16),
-      stroke: INK,
-      lineWidth: slw(6),
-    });
-    circleOp(130, -235, 30, PAPER);
-  } else if (hat === "phones") {
-    ops.push({
-      type: "rect",
-      x: px(-140),
-      y: py(-230),
-      width: sw(280),
-      height: sw(160),
-      color: "none",
-      radius: sw(80),
-      stroke: INK,
-      lineWidth: slw(14),
-    });
-    ops.push({
-      type: "rect",
-      x: px(-165),
-      y: py(-105),
-      width: sw(54),
-      height: sw(92),
-      color: RED,
-      radius: sw(22),
-      stroke: INK,
-      lineWidth: slw(6),
-    });
-    ops.push({
-      type: "rect",
-      x: px(111),
-      y: py(-105),
-      width: sw(54),
-      height: sw(92),
-      color: RED,
-      radius: sw(22),
-      stroke: INK,
-      lineWidth: slw(6),
-    });
-  } else if (hat === "beret") {
-    ops.push({
-      type: "circle",
-      x: px(-10),
-      y: py(-230),
-      radius: sw(120),
-      color: RED,
-      stroke: INK,
-      lineWidth: slw(6),
-    });
-    ops.push({
-      type: "rect",
-      x: px(-120),
-      y: py(-190),
-      width: sw(240),
-      height: sw(28),
-      color: INK,
-      radius: sw(12),
-    });
-  } else if (hat === "hat") {
-    ops.push({
-      type: "rect",
-      x: px(-75),
-      y: py(-330),
-      width: sw(150),
-      height: sw(230),
-      color: INK,
-      radius: sw(10),
-    });
-    ops.push({
-      type: "rect",
-      x: px(-120),
-      y: py(-155),
-      width: sw(240),
-      height: sw(28),
-      color: RED,
-      radius: sw(10),
-    });
-  }
-  return ops;
+  return [
+    {
+      type: "shapes",
+      shapes: withTransform(hatShapes(hat), { tx: x, ty: y, scale }),
+    },
+  ];
 }
 
-export const myYearMascot = {
-  x: shareCardSize.width / 2,
-  y: shareCardSafeArea.top + 590,
-  radius: 125,
-  hatScale: 0.72,
-} as const;
-
-export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
+export function buildMyYearLayout(
+  payload: MyYearPayload,
+  ctx?: Canvas2DLike,
+): ShareCardDrawOp[] {
   const { left, right, top, bottom } = shareCardSafeArea;
   const width = right - left;
   const center = shareCardSize.width / 2;
@@ -993,7 +1113,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: payload.communityTitle.toUpperCase(),
       x: left + 24,
-      y: top + 44,
+      y: top + 40,
       size: 30,
       font: "sans",
       weight: 700,
@@ -1004,9 +1124,9 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
     {
       type: "line",
       x1: left + 24,
-      y1: top + 64,
+      y1: top + 62,
       x2: right - 24,
-      y2: top + 64,
+      y2: top + 62,
       color: INK,
       lineWidth: 3,
     },
@@ -1014,7 +1134,7 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "text",
       text: titleA,
       x: center,
-      y: top + 140,
+      y: top + 142,
       size: 74,
       font: "serif",
       weight: 700,
@@ -1040,12 +1160,19 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
 
   const mascotX = myYearMascot.x;
   const mascotY = myYearMascot.y;
+  const mascotScale = myYearMascot.hatScale;
+  const mascotMode =
+    skin.actor === "regular"
+      ? "greet"
+      : skin.actor === "gigs"
+        ? "jazz"
+        : "idle";
   ops.push(
     {
       type: "circle",
       x: mascotX,
       y: mascotY,
-      radius: 125,
+      radius: 120,
       color: c3,
       stroke: INK,
       lineWidth: 4,
@@ -1054,109 +1181,104 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
       type: "circle",
       x: mascotX,
       y: mascotY,
-      radius: 108,
+      radius: 106,
       color: "#fffdf5",
-      stroke: INK,
-      lineWidth: 8,
-    },
-    {
-      type: "circle",
-      x: mascotX + 48,
-      y: mascotY - 14,
-      radius: 44,
-      color: GOLD,
       stroke: INK,
       lineWidth: 6,
     },
     {
-      type: "circle",
-      x: mascotX + 48,
-      y: mascotY - 14,
-      radius: 27,
-      color: "#fffdf5",
-      stroke: INK,
-      lineWidth: 5,
-    },
-    {
-      type: "circle",
-      x: mascotX + 45,
-      y: mascotY - 14,
-      radius: 14,
-      color: "#548ad3",
-      stroke: INK,
-      lineWidth: 3,
-    },
-    {
-      type: "line",
-      x1: mascotX - 95,
-      y1: mascotY + 57,
-      x2: mascotX - 24,
-      y2: mascotY + 74,
-      color: INK,
-      lineWidth: 12,
-    },
-    {
-      type: "line",
-      x1: mascotX + 24,
-      y1: mascotY + 74,
-      x2: mascotX + 95,
-      y2: mascotY + 57,
-      color: INK,
-      lineWidth: 12,
+      type: "shapes",
+      shapes: withTransform(
+        gufenFigureShapes({
+          hatKey: skin.hat,
+          actor: skin.actor,
+          leftItem: skin.left,
+          rightItem: skin.right,
+          mode: mascotMode,
+        }),
+        { tx: mascotX, ty: mascotY, scale: mascotScale },
+      ),
     },
   );
-  ops.push(...hatOps(skin.hat, mascotX, mascotY, myYearMascot.hatScale));
-  if (skin.left !== "-") {
-    ops.push(...propOps(skin.left, mascotX - 210, mascotY + 120));
-  }
-  if (skin.right !== "-") {
-    ops.push(...propOps(skin.right, mascotX + 210, mascotY + 120));
-  }
 
-  const tagY = mascotY + 170;
+  const tagY = mascotY + 164;
+  const tagSize = 38;
+  const tagMaxWidth = width - 110;
+  const tagLines = wrapByWidth(
+    ctx,
+    portrait.tag,
+    tagMaxWidth,
+    tagSize,
+    "sans",
+    700,
+    2,
+  );
+  const tagTextWidth = Math.max(
+    0,
+    ...tagLines.map((line) => measureWidth(ctx, line, tagSize, "sans", 700)),
+  );
+  const badgeWidth = Math.min(width - 40, Math.max(480, tagTextWidth + 88));
+  const badgeHeight = tagLines.length > 1 ? 112 : 76;
   ops.push(
     {
       type: "rect",
-      x: center - 240,
+      x: center - badgeWidth / 2,
       y: tagY + 6,
-      width: 480,
-      height: 72,
+      width: badgeWidth,
+      height: badgeHeight,
       color: INK,
       radius: 14,
     },
     {
       type: "rect",
-      x: center - 240,
+      x: center - badgeWidth / 2,
       y: tagY,
-      width: 480,
-      height: 72,
+      width: badgeWidth,
+      height: badgeHeight,
       color: GOLD,
       radius: 14,
       stroke: INK,
       lineWidth: 4,
     },
-    {
+  );
+  tagLines.forEach((line, index) => {
+    const baseline =
+      tagLines.length > 1
+        ? tagY + 45 + index * 40
+        : tagY + badgeHeight / 2 + 13;
+    ops.push({
       type: "text",
-      text: portrait.tag,
+      text: line,
       x: center,
-      y: tagY + 49,
-      size: 32,
+      y: baseline,
+      size: tagSize,
       font: "sans",
       weight: 700,
       color: INK,
       align: "center",
-      maxWidth: 440,
-    },
-  );
+      maxWidth: tagMaxWidth,
+    });
+  });
 
-  const replyLines = wrapLines(portrait.subtitle, 40, 3);
+  const replySize = 40;
+  const replyLineHeight = 46;
+  const replyLines = wrapByWidth(
+    ctx,
+    portrait.subtitle,
+    width - 80,
+    replySize,
+    "sans",
+    700,
+    3,
+  );
+  const replyStart = tagY + badgeHeight + 44;
   replyLines.forEach((line, index) => {
     ops.push({
       type: "text",
       text: line,
       x: center,
-      y: tagY + 110 + index * 40,
-      size: 32,
+      y: replyStart + index * replyLineHeight,
+      size: replySize,
       font: "sans",
       weight: index === replyLines.length - 1 ? 700 : 400,
       color: INK,
@@ -1165,97 +1287,115 @@ export function buildMyYearLayout(payload: MyYearPayload): ShareCardDrawOp[] {
     });
   });
 
-  const factsY = tagY + 240;
+  const replyBottom =
+    replyStart + Math.max(0, replyLines.length - 1) * replyLineHeight;
   const facts = payload.facts.slice(0, 3);
+  const factsY = replyBottom + 42;
   const columnWidth = width / Math.max(1, facts.length);
+  const unitSize = 36;
+  const unitLineHeight = 40;
   facts.forEach((fact, index) => {
     const x = left + columnWidth * (index + 0.5);
     if (index > 0) {
       ops.push({
         type: "line",
         x1: left + columnWidth * index,
-        y1: factsY - 26,
+        y1: factsY - 8,
         x2: left + columnWidth * index,
-        y2: factsY + 154,
+        y2: Math.min(bottom - 34, factsY + 150),
         color: INK,
         lineWidth: 3,
       });
     }
-    ops.push(
-      {
-        type: "text",
-        text: fact.value,
-        x,
-        y: factsY + 76,
-        size: 92,
-        font: "serif",
-        weight: 700,
-        color: "#c42d22",
-        align: "center",
-        maxWidth: columnWidth - 24,
-      },
-      {
-        type: "text",
-        text: fact.unit1,
-        x,
-        y: factsY + 118,
-        size: 28,
-        font: "sans",
-        weight: 700,
-        color: INK,
-        align: "center",
-        maxWidth: columnWidth - 24,
-      },
-      {
-        type: "text",
-        text: fact.unit2,
-        x,
-        y: factsY + 152,
-        size: 28,
-        font: "sans",
-        weight: 700,
-        color: INK,
-        align: "center",
-        maxWidth: columnWidth - 24,
-      },
+    ops.push({
+      type: "text",
+      text: fact.value,
+      x,
+      y: factsY + 58,
+      size: 82,
+      font: "serif",
+      weight: 700,
+      color: "#c42d22",
+      align: "center",
+      maxWidth: columnWidth - 24,
+    });
+    const unit1Lines = wrapByWidth(
+      ctx,
+      fact.unit1,
+      columnWidth - 24,
+      unitSize,
+      "sans",
+      700,
+      2,
     );
+    const unit2Lines = wrapByWidth(
+      ctx,
+      fact.unit2,
+      columnWidth - 24,
+      unitSize,
+      "sans",
+      700,
+      2,
+    );
+    let y = factsY + 94;
+    for (const line of unit1Lines) {
+      ops.push({
+        type: "text",
+        text: line,
+        x,
+        y,
+        size: unitSize,
+        font: "sans",
+        weight: 700,
+        color: INK,
+        align: "center",
+        maxWidth: columnWidth - 24,
+      });
+      y += unitLineHeight;
+    }
+    for (const line of unit2Lines) {
+      ops.push({
+        type: "text",
+        text: line,
+        x,
+        y: y - 4,
+        size: unitSize,
+        font: "sans",
+        weight: 700,
+        color: INK,
+        align: "center",
+        maxWidth: columnWidth - 24,
+      });
+      y += unitLineHeight;
+    }
   });
   return ops;
 }
 
-function wrapLines(text: string, maxChars: number, maxLines: number): string[] {
-  const words = text.split(/\s+/).filter((word) => word !== "");
-  const rows: string[] = [];
-  let current = "";
-  for (const word of words) {
-    const candidate = current === "" ? word : `${current} ${word}`;
-    if (
-      candidate.length > maxChars &&
-      current !== "" &&
-      rows.length < maxLines - 1
-    ) {
-      rows.push(current);
-      current = word;
-    } else {
-      current = candidate;
-    }
-  }
-  if (current !== "") rows.push(current);
-  return rows.slice(0, maxLines);
+function renderLayout(
+  canvas: CanvasLike,
+  build: (ctx: Canvas2DLike) => ShareCardDrawOp[],
+): boolean {
+  canvas.width = shareCardSize.width;
+  canvas.height = shareCardSize.height;
+  const ctx = canvas.getContext("2d");
+  if (ctx === null) return false;
+  drawShareCardOps(ctx, build(ctx));
+  return true;
 }
 
 export function renderOurYearToCanvas(
   canvas: CanvasLike,
   payload: OurYearPayload,
 ): boolean {
-  return drawLayout(canvas, buildOurYearLayout(payload));
+  return renderLayout(canvas, (ctx) => buildOurYearLayout(payload, ctx));
 }
 
 export function renderMyYearToCanvas(
   canvas: CanvasLike,
   payload: MyYearPayload,
 ): boolean {
-  return drawLayout(canvas, buildMyYearLayout(payload));
+  return renderLayout(canvas, (ctx) => buildMyYearLayout(payload, ctx));
 }
 
 // Совместимое имя прежней границы: рендерит карточку по готовой раскладке.

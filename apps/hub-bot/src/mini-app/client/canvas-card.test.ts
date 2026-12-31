@@ -153,7 +153,9 @@ describe("canvas-card: размеры и safe area", () => {
       if (
         op.type === "gradientRect" ||
         op.type === "grain" ||
-        op.type === "line"
+        op.type === "line" ||
+        op.type === "shapes" ||
+        op.decorative === true
       ) {
         continue;
       }
@@ -173,7 +175,8 @@ describe("canvas-card: размеры и safe area", () => {
 
   it("«Наш год» содержит всю утверждённую подробную афишу", () => {
     const payload = buildOurYearPayload({ community: fixture.community });
-    const text = textOf(buildOurYearLayout(payload));
+    const ops = buildOurYearLayout(payload);
+    const text = textOf(ops);
     expect(text).toContain("СОЛЕГУФИКИ: РАСПАКОВКА 2026");
     expect(text).toContain("Наш год");
     expect(text).toContain("20");
@@ -188,10 +191,12 @@ describe("canvas-card: размеры и safe area", () => {
     expect(text).toContain("24");
     expect(text).toContain("фильма");
     expect(text).toContain("60 089 ₽");
-    expect(text).toContain("22 лота продано");
+    expect(text).toContain("22 из 23 лотов продано");
+    expect(text).toContain("донат 60 000 ₽ закрыт");
     expect(text).toContain("323 ставки");
     expect(text).toContain("В чате «Я не приду» × 36");
     expect(text).toContain("А всё-таки собрались!");
+    expect(ops.some((op) => op.type === "shapes")).toBe(true);
     expect(text).not.toContain("Обещание");
     expect(text).not.toContain("2027");
     expect(text).not.toContain("Прийти на первую сходку");
@@ -227,12 +232,15 @@ describe("canvas-card: «Твой год»", () => {
     expect(ops.some((op) => op.type === "grain")).toBe(true);
     expect(ops.some((op) => op.type === "circle")).toBe(true);
     expect(ops.some((op) => op.type === "rect")).toBe(true);
+    expect(ops.some((op) => op.type === "shapes")).toBe(true);
     const { left, right, top, bottom } = shareCardSafeArea;
     for (const op of ops) {
       if (
         op.type === "gradientRect" ||
         op.type === "grain" ||
-        op.type === "line"
+        op.type === "line" ||
+        op.type === "shapes" ||
+        op.decorative === true
       ) {
         continue;
       }
@@ -370,38 +378,42 @@ describe("canvas-card: «Твой год»", () => {
         myYearMascot.hatScale,
       );
       expect(hats.length).toBeGreaterThan(0);
-      const hatTop = Math.min(
-        ...hats.map((op) => {
-          if (op.type === "circle") {
-            return op.y - op.radius - (op.lineWidth ?? 0) / 2;
-          }
-          if (op.type === "rect") {
-            return (
-              op.y - (op.stroke === undefined ? 0 : (op.lineWidth ?? 0) / 2)
-            );
-          }
-          return op.type === "text" ? op.y - op.size : Number.POSITIVE_INFINITY;
-        }),
-      );
-      expect(hatTop).toBeGreaterThanOrEqual(titleBottom + 16);
+      const hatOp = hats[0];
+      expect(hatOp?.type).toBe("shapes");
+      if (hatOp?.type !== "shapes") throw new Error("hat is not shapes");
       const serialized = JSON.stringify(ops);
-      for (const op of hats) {
-        expect(serialized).toContain(JSON.stringify(op));
+      for (const shape of hatOp.shapes) {
+        expect(serialized).toContain(JSON.stringify(shape));
       }
+      // Верх шляп (самая высокая точка — около 103 локальных единиц) ниже
+      // заголовка с зазором не меньше 16 px.
+      const hatTop = myYearMascot.y - 110 * myYearMascot.hatScale;
+      expect(hatTop).toBeGreaterThanOrEqual(titleBottom + 16);
 
-      const pupils = ops.filter(
-        (op) => op.type === "circle" && op.color === "#548ad3",
+      const mascotShapes = ops.filter(
+        (op): op is Extract<ShareCardDrawOp, { type: "shapes" }> =>
+          op.type === "shapes",
+      );
+      expect(mascotShapes).toHaveLength(1);
+      const pupils = mascotShapes[0]!.shapes.filter(
+        (shape) => shape.kind === "circle" && shape.fill === "#548ad3",
       );
       expect(pupils).toHaveLength(1);
       expect(pupils[0]).toMatchObject({
-        type: "circle",
-        x: myYearMascot.x + 45,
-        y: myYearMascot.y - 14,
-        radius: 14,
+        kind: "circle",
+        cx: 0,
+        cy: 0,
+        r: 15.2,
       });
 
       for (const op of ops) {
-        if (op.type === "gradientRect" || op.type === "grain") continue;
+        if (
+          op.type === "gradientRect" ||
+          op.type === "grain" ||
+          op.type === "shapes"
+        ) {
+          continue;
+        }
         if (op.type === "line") {
           expect(Math.min(op.x1, op.x2)).toBeGreaterThanOrEqual(left);
           expect(Math.max(op.x1, op.x2)).toBeLessThanOrEqual(right);
